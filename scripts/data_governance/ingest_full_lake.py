@@ -288,6 +288,17 @@ def _prepare_source_file(cid: str, src_desc: Any, tmp_dir: Path, max_frames: int
     raise ValueError(f"Unknown lake source kind: {kind}")
 
 
+def _stream_key(rec: dict) -> tuple:
+    return (
+        rec.get("split"),
+        rec.get("source_content_id"),
+        rec.get("res_label"),
+        rec.get("codec"),
+        rec.get("mode"),
+        rec.get("crf"),
+    )
+
+
 def ingest_one_clip(
     cid: str,
     split: str,
@@ -298,19 +309,19 @@ def ingest_one_clip(
     streams_out: list[dict],
     tmp_dir: Path,
     max_frames: int = 120,
-) -> bool:
+) -> dict | None:
     if cid in manifest_map:
-        return False
+        return None
 
     norm_y4m = tmp_dir / f"{cid}_1080p.y4m"
     try:
         meta = normalize_clip_to_1080p_y4m(src_path, norm_y4m, max_frames=max_frames)
         if meta is None:
-            return False
+            return None
 
         if split == "train" and is_duplicate_of_eval(meta, eval_records):
             print(f"[Dedup-Skip] {cid} too close to val/test", flush=True)
-            return False
+            return None
 
         # Decode GT Y tensor once for compact GT MP4 encoding
         y_gt = decode_y_planes_uint8(norm_y4m, max_frames=max_frames, threads=2)
@@ -388,7 +399,7 @@ def ingest_one_clip(
 
         del y_gt
         streams_out.extend(enc_records)
-        manifest_map[cid] = {
+        return {
             "source_content_id": cid,
             "dataset": cid.split("_")[0],
             "split": split,
@@ -400,7 +411,6 @@ def ingest_one_clip(
             "frame_count": meta["frame_count"],
             "perceptual_hash_keyframes": meta["perceptual_hash_keyframes"],
         }
-        return True
     finally:
         norm_y4m.unlink(missing_ok=True)
 
@@ -421,15 +431,16 @@ def main() -> None:
         if streams_path.exists()
         else []
     )
-    streams_by_id: dict[str, dict] = {}
-    for s in raw_streams:
-        sid = s.get("stream_id")
-        if sid:
-            streams_by_id[sid] = s
+    streams_by_key: dict[tuple, dict] = {_stream_key(s): s for s in raw_streams}
+    initial_stream_count = len(streams_by_key)
 
     def _flush_manifests() -> None:
+        if len(streams_by_key) < initial_stream_count:
+            raise RuntimeError(
+                f"Refusing to flush streams.jsonl: {len(streams_by_key)} < initial {initial_stream_count}"
+            )
         atomic_write_text(manifest_path, json.dumps(list(manifest_map.values()), indent=2))
-        ordered_streams = list(streams_by_id.values())
+        ordered_streams = list(streams_by_key.values())
         payload = "\n".join(json.dumps(s) for s in ordered_streams) + ("\n" if ordered_streams else "")
         atomic_write_text(streams_path, payload)
 
@@ -453,7 +464,7 @@ def main() -> None:
             clip_tmp.mkdir(parents=True, exist_ok=True)
             try:
                 src_file, _ = _prepare_source_file(cid, src_desc, clip_tmp, max_frames=args.max_frames)
-                ok = ingest_one_clip(
+                entry = ingest_one_clip(
                     cid=cid,
                     split=split,
                     src_path=src_file,
@@ -464,10 +475,11 @@ def main() -> None:
                     tmp_dir=clip_tmp,
                     max_frames=args.max_frames,
                 )
-                if ok:
-                    added += 1
+                if entry is not None:
                     for rec in new_streams:
-                        streams_by_id[rec["stream_id"]] = rec
+                        streams_by_key[_stream_key(rec)] = rec
+                    manifest_map[cid] = entry
+                    added += 1
                     if added % 10 == 0:
                         _flush_manifests()
                     free_gb = local_free_gb()
@@ -487,7 +499,7 @@ def main() -> None:
 
         _flush_manifests()
         print(
-            f"[Ingest-Done] Added {added} new clips. Total manifest clips={len(manifest_map)}, streams={len(streams_by_id)}",
+            f"[Ingest-Done] Added {added} new clips. Total manifest clips={len(manifest_map)}, streams={len(streams_by_key)}",
             flush=True,
         )
     finally:
