@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# video-chaofen: Real-Time GDrive Sync, Keepalive & Cross-Instance Reproduction
+# Based on agent-colab.md (3-layer persistence + anti-disconnect architecture)
+#
+# Usage:
+#   bash colab_sync.sh [--restore | --sync | --daemon | --keepalive |
+#                       --pack-dataset [subdir] | --status | --verify |
+#                       --stop-daemons | --snippets]
+# ==============================================================================
+set -euo pipefail
+
+PROJECT_NAME="video-chaofen"
+LOCAL_ROOT="/root/workspace/${PROJECT_NAME}"
+MODE="${1:---restore}"
+ARG2="${2:-}"
+
+# 1. Auto-detect & normalize Google Drive mount point
+resolve_gdrive_base() {
+    if [ -d "/content/gdrive/MyDrive" ]; then
+        echo "/content/gdrive/MyDrive"
+    elif [ -d "/content/drive/MyDrive" ]; then
+        mkdir -p /content/gdrive
+        ln -sfn /content/drive/MyDrive /content/gdrive/MyDrive 2>/dev/null || true
+        echo "/content/gdrive/MyDrive"
+    else
+        return 1
+    fi
+}
+
+if ! GDRIVE_BASE="$(resolve_gdrive_base)"; then
+    echo "[ERROR] Google Drive 未挂载，请先在 Colab 执行 drive.mount('/content/drive')!"
+    exit 1
+fi
+
+GDRIVE_ROOT="${GDRIVE_BASE}/colab/${PROJECT_NAME}"
+SYNC_DAEMON_TAG="${PROJECT_NAME}_gdrive_sync_daemon"
+KEEPALIVE_PATTERN="src/keepalive.py.*--project ${PROJECT_NAME}"
+
+sync_root_files() {
+    local src_dir="$1"
+    local dst_dir="$2"
+    shopt -s nullglob
+    for f in "${src_dir}"/*.md "${src_dir}"/.gitignore "${src_dir}"/colab_sync.sh \
+             "${src_dir}"/requirements_lock.txt "${src_dir}"/requirements_project.txt; do
+        [ -f "$f" ] && cp -uf "$f" "${dst_dir}/$(basename "$f")"
+    done
+    shopt -u nullglob
+}
+
+sync_dataset_manifests() {
+    local src_dir="$1/dataset"
+    local dst_dir="$2/dataset"
+    [ -d "$src_dir" ] || return 0
+    mkdir -p "$dst_dir"
+    shopt -s nullglob
+    for f in "${src_dir}"/*.jsonl "${src_dir}"/*.json "${src_dir}"/*.csv \
+             "${src_dir}"/*.txt "${src_dir}"/*.yaml "${src_dir}"/*.yml; do
+        [ -f "$f" ] && cp -uf "$f" "${dst_dir}/$(basename "$f")"
+    done
+    shopt -u nullglob
+}
+
+backup_git_repo() {
+    if [ -d "${LOCAL_ROOT}/.git" ]; then
+        tar -czf "${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" -C "${LOCAL_ROOT}" .git 2>/dev/null && \
+            mv -f "${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" "${GDRIVE_ROOT}/git_repo_backup.tar.gz"
+    fi
+}
+
+sync_to_gdrive() {
+    echo "[Sync] ${LOCAL_ROOT} -> ${GDRIVE_ROOT} ..."
+    mkdir -p "${LOCAL_ROOT}"/{src,dataset,checkpoints,logs,outputs}
+    mkdir -p "${GDRIVE_ROOT}"/{src,dataset,checkpoints,logs,outputs}
+
+    # Source code & root docs
+    if [ -d "${LOCAL_ROOT}/src" ]; then
+        rsync -a --update --exclude='__pycache__' --exclude='*.pyc' --exclude='*.tmp*' \
+            "${LOCAL_ROOT}/src/" "${GDRIVE_ROOT}/src/" 2>/dev/null || \
+            cp -ruf "${LOCAL_ROOT}/src/"* "${GDRIVE_ROOT}/src/" 2>/dev/null || true
+    fi
+    sync_root_files "${LOCAL_ROOT}" "${GDRIVE_ROOT}"
+    sync_dataset_manifests "${LOCAL_ROOT}" "${GDRIVE_ROOT}"
+
+    if [ -f "${HOME}/.gitconfig" ]; then
+        cp -uf "${HOME}/.gitconfig" "${GDRIVE_ROOT}/.gitconfig" 2>/dev/null || true
+    fi
+
+    # Atomic Git repo backup
+    backup_git_repo
+
+    # Incremental sync for checkpoints, logs, outputs (never sync loose dataset files)
+    for subdir in checkpoints logs outputs; do
+        if [ -d "${LOCAL_ROOT}/${subdir}" ]; then
+            rsync -a --update --inplace --exclude='*.tmp*' --exclude='*.pid' \
+                "${LOCAL_ROOT}/${subdir}/" "${GDRIVE_ROOT}/${subdir}/" 2>/dev/null || \
+                cp -ruf "${LOCAL_ROOT}/${subdir}/"* "${GDRIVE_ROOT}/${subdir}/" 2>/dev/null || true
+        fi
+    done
+
+    sync
+    echo "[Sync] Done."
+}
+
+start_sync_daemon() {
+    if pgrep -f "${SYNC_DAEMON_TAG}" >/dev/null 2>&1; then
+        echo "[Daemon] 30s 云盘同步守护进程已在运行 (PID: $(pgrep -f "${SYNC_DAEMON_TAG}" | tr '\n' ' '))."
+        return 0
+    fi
+
+    cat > "/tmp/${SYNC_DAEMON_TAG}.sh" <<EOS
+#!/usr/bin/env bash
+LOCAL_ROOT="${LOCAL_ROOT}"
+GDRIVE_ROOT="${GDRIVE_ROOT}"
+CYCLE=0
+while true; do
+    sleep 30
+    [ -d "\${GDRIVE_ROOT}" ] || continue
+    mkdir -p "\${GDRIVE_ROOT}"/{src,dataset,checkpoints,logs,outputs} 2>/dev/null || true
+
+    if [ -d "\${LOCAL_ROOT}/src" ]; then
+        rsync -a --update --exclude='__pycache__' --exclude='*.pyc' --exclude='*.tmp*' \
+            "\${LOCAL_ROOT}/src/" "\${GDRIVE_ROOT}/src/" 2>/dev/null || true
+    fi
+    for subdir in checkpoints logs outputs; do
+        if [ -d "\${LOCAL_ROOT}/\${subdir}" ]; then
+            rsync -a --update --inplace --exclude='*.tmp*' --exclude='*.pid' \
+                "\${LOCAL_ROOT}/\${subdir}/" "\${GDRIVE_ROOT}/\${subdir}/" 2>/dev/null || true
+        fi
+    done
+
+    shopt -s nullglob
+    for f in "\${LOCAL_ROOT}"/*.md "\${LOCAL_ROOT}"/.gitignore "\${LOCAL_ROOT}"/colab_sync.sh \
+             "\${LOCAL_ROOT}"/requirements_lock.txt "\${LOCAL_ROOT}"/requirements_project.txt; do
+        [ -f "\$f" ] && cp -uf "\$f" "\${GDRIVE_ROOT}/\$(basename "\$f")" 2>/dev/null || true
+    done
+    for f in "\${LOCAL_ROOT}/dataset"/*.jsonl "\${LOCAL_ROOT}/dataset"/*.json \
+             "\${LOCAL_ROOT}/dataset"/*.csv "\${LOCAL_ROOT}/dataset"/*.txt; do
+        [ -f "\$f" ] && cp -uf "\$f" "\${GDRIVE_ROOT}/dataset/\$(basename "\$f")" 2>/dev/null || true
+    done
+    shopt -u nullglob
+
+    # Refresh git_repo_backup.tar.gz every ~5 minutes (10 cycles)
+    if [ \$((CYCLE % 10)) -eq 0 ] && [ -d "\${LOCAL_ROOT}/.git" ]; then
+        tar -czf "\${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" -C "\${LOCAL_ROOT}" .git 2>/dev/null && \
+            mv -f "\${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" "\${GDRIVE_ROOT}/git_repo_backup.tar.gz" 2>/dev/null || true
+    fi
+
+    CYCLE=\$((CYCLE + 1))
+    sync
+done
+EOS
+    chmod +x "/tmp/${SYNC_DAEMON_TAG}.sh"
+    setsid -f "/tmp/${SYNC_DAEMON_TAG}.sh" </dev/null >/dev/null 2>&1 || true
+    sleep 0.3
+    echo "[Daemon] 已启动 30s 后台云盘同步守护进程 (${SYNC_DAEMON_TAG}, PID: $(pgrep -f "${SYNC_DAEMON_TAG}" | tr '\n' ' '))."
+}
+
+start_keepalive_daemon() {
+    if pgrep -f "${KEEPALIVE_PATTERN}" >/dev/null 2>&1; then
+        echo "[Keepalive] 服务器保活守护进程已在运行 (PID: $(pgrep -f "${KEEPALIVE_PATTERN}" | tr '\n' ' '))."
+        return 0
+    fi
+    if [ ! -f "${LOCAL_ROOT}/src/keepalive.py" ]; then
+        echo "[WARN] 未找到 ${LOCAL_ROOT}/src/keepalive.py，跳过启动保活守护进程。"
+        return 1
+    fi
+    mkdir -p "${LOCAL_ROOT}/logs"
+    setsid -f python3 -u "${LOCAL_ROOT}/src/keepalive.py" \
+        --project "${PROJECT_NAME}" \
+        --local-root "${LOCAL_ROOT}" \
+        --interval 45 </dev/null >/dev/null 2>&1 || true
+    sleep 0.5
+    echo "[Keepalive] 已启动服务器保活 & 看门狗守护进程 (PID: $(pgrep -f "${KEEPALIVE_PATTERN}" | tr '\n' ' '))."
+}
+
+stop_daemons() {
+    echo "[Stop] 正在停止后台同步与保活守护进程..."
+    pkill -f "${SYNC_DAEMON_TAG}" 2>/dev/null || true
+    pkill -f "${KEEPALIVE_PATTERN}" 2>/dev/null || true
+    rm -f "${LOCAL_ROOT}/logs/keepalive.pid"
+    echo "[Stop] 完成。"
+}
+
+pack_dataset() {
+    local subdir="${1:-processed}"
+    local target_dir="${LOCAL_ROOT}/dataset/${subdir}"
+    if [ ! -d "${target_dir}" ]; then
+        echo "[ERROR] 本地数据集目录不存在: ${target_dir}"
+        exit 1
+    fi
+    mkdir -p "${GDRIVE_ROOT}/dataset"
+    local archive="${GDRIVE_ROOT}/dataset/${subdir}.tar.gz"
+    echo "[Pack] 正在打包 ${target_dir} -> ${archive} ..."
+    if command -v pigz >/dev/null 2>&1; then
+        tar -cf - -C "${LOCAL_ROOT}/dataset" "${subdir}" | pigz -1 > "${archive}.tmp"
+    else
+        tar -czf "${archive}.tmp" -C "${LOCAL_ROOT}/dataset" "${subdir}"
+    fi
+    mv -f "${archive}.tmp" "${archive}"
+    sync
+    echo "[Pack] 数据集已原子归档到云盘: ${archive}"
+}
+
+restore_from_gdrive() {
+    echo "======================================================================"
+    echo " ${PROJECT_NAME}: Cross-Instance Restore & Keepalive Setup"
+    echo " Local Workspace : ${LOCAL_ROOT}"
+    echo " Google Drive    : ${GDRIVE_ROOT}"
+    echo "======================================================================"
+
+    mkdir -p "${LOCAL_ROOT}"/{src,dataset,checkpoints,logs,outputs}
+    mkdir -p "${GDRIVE_ROOT}"/{src,dataset,checkpoints,logs,outputs}
+
+    # 1. Restore source code & root docs
+    echo "[1/6] 恢复源码与文档..."
+    if [ -d "${GDRIVE_ROOT}/src" ]; then
+        rsync -a --update --exclude='__pycache__' "${GDRIVE_ROOT}/src/" "${LOCAL_ROOT}/src/" 2>/dev/null || \
+            cp -ruf "${GDRIVE_ROOT}/src/"* "${LOCAL_ROOT}/src/" 2>/dev/null || true
+    fi
+    sync_root_files "${GDRIVE_ROOT}" "${LOCAL_ROOT}"
+    chmod +x "${LOCAL_ROOT}/colab_sync.sh" 2>/dev/null || true
+
+    # 2. Restore Git config & repository history
+    echo "[2/6] 恢复 Git 配置与提交历史..."
+    if [ -f "${GDRIVE_ROOT}/.gitconfig" ] && [ ! -f "${HOME}/.gitconfig" ]; then
+        cp -uf "${GDRIVE_ROOT}/.gitconfig" "${HOME}/.gitconfig"
+    fi
+    if [ -f "${GDRIVE_ROOT}/git_repo_backup.tar.gz" ] && [ ! -d "${LOCAL_ROOT}/.git" ]; then
+        tar -xzf "${GDRIVE_ROOT}/git_repo_backup.tar.gz" -C "${LOCAL_ROOT}"
+    fi
+
+    # 3. Restore dataset manifests & archived datasets
+    echo "[3/6] 恢复数据集清单与压缩归档..."
+    sync_dataset_manifests "${GDRIVE_ROOT}" "${LOCAL_ROOT}"
+    shopt -s nullglob
+    for archive in "${GDRIVE_ROOT}/dataset"/*.tar.gz; do
+        base_name="$(basename "${archive}" .tar.gz)"
+        if [ ! -d "${LOCAL_ROOT}/dataset/${base_name}" ]; then
+            echo "  -> 解压 ${archive} -> ${LOCAL_ROOT}/dataset/${base_name} ..."
+            if command -v pigz >/dev/null 2>&1; then
+                pigz -dc "${archive}" | tar -x -C "${LOCAL_ROOT}/dataset"
+            else
+                tar -xzf "${archive}" -C "${LOCAL_ROOT}/dataset"
+            fi
+        fi
+    done
+    shopt -u nullglob
+
+    # 4. Restore checkpoints, logs, outputs
+    echo "[4/6] 恢复模型权重、日志与输出..."
+    for subdir in checkpoints logs outputs; do
+        if [ -d "${GDRIVE_ROOT}/${subdir}" ]; then
+            rsync -a --update --exclude='*.tmp*' --exclude='*.pid' \
+                "${GDRIVE_ROOT}/${subdir}/" "${LOCAL_ROOT}/${subdir}/" 2>/dev/null || true
+        fi
+    done
+
+    # 5. Check GPU & Python environment (do not overwrite Colab CUDA PyTorch)
+    echo "[5/6] 检查 GPU 与基础依赖..."
+    python3 -c "import torch; print(f'  -> PyTorch {torch.__version__} | CUDA={torch.cuda.is_available()} | GPU={torch.cuda.get_device_name(0) if torch.cuda.is_available() else \"none\"}')" || true
+    if [ -f "${LOCAL_ROOT}/requirements_project.txt" ] && [ -s "${LOCAL_ROOT}/requirements_project.txt" ]; then
+        echo "  -> 安装项目额外依赖 (requirements_project.txt)..."
+        pip install -q -r "${LOCAL_ROOT}/requirements_project.txt"
+    fi
+
+    # 6. Start daemons
+    echo "[6/6] 启动实时云盘同步 & 服务器保活守护进程..."
+    start_sync_daemon
+    start_keepalive_daemon
+
+    echo "----------------------------------------------------------------------"
+    echo "[OK] 工作区已在 ${LOCAL_ROOT} 恢复就绪！"
+    print_status
+}
+
+print_status() {
+    echo "=== Workspace Status (${PROJECT_NAME}) ==="
+    echo "Local Root  : ${LOCAL_ROOT}"
+    echo "GDrive Root : ${GDRIVE_ROOT}"
+    echo "Sync Daemon : $(pgrep -af "${SYNC_DAEMON_TAG}" 2>/dev/null || echo 'NOT RUNNING')"
+    echo "Keepalive   : $(pgrep -af "${KEEPALIVE_PATTERN}" 2>/dev/null || echo 'NOT RUNNING')"
+    if [ -d "${LOCAL_ROOT}/.git" ]; then
+        echo "Git HEAD    : $(git -C "${LOCAL_ROOT}" log -1 --oneline 2>/dev/null || echo 'no commits')"
+    fi
+    if [ -f "${LOCAL_ROOT}/logs/keepalive_heartbeat.json" ]; then
+        echo "Heartbeat   : $(tr -d '\n' < "${LOCAL_ROOT}/logs/keepalive_heartbeat.json" | head -c 260)"
+        echo ""
+    fi
+}
+
+verify_setup() {
+    echo "=== Verifying Infrastructure (${PROJECT_NAME}) ==="
+    sync_to_gdrive
+    start_sync_daemon
+    start_keepalive_daemon
+    python3 "${LOCAL_ROOT}/src/gdrive_sync.py" --project "${PROJECT_NAME}" --local-root "${LOCAL_ROOT}" --test
+    python3 "${LOCAL_ROOT}/src/keepalive.py" --project "${PROJECT_NAME}" --local-root "${LOCAL_ROOT}" --once
+    print_status
+    echo "[OK] 所有基础设施校验通过！"
+}
+
+case "${MODE}" in
+    --restore)      restore_from_gdrive ;;
+    --sync)         sync_to_gdrive ;;
+    --daemon)       start_sync_daemon ;;
+    --keepalive)    start_keepalive_daemon ;;
+    --pack-dataset) pack_dataset "${ARG2}" ;;
+    --status)       print_status ;;
+    --verify)       verify_setup ;;
+    --stop-daemons) stop_daemons ;;
+    --snippets)     python3 "${LOCAL_ROOT}/src/keepalive.py" --print-snippets ;;
+    *)
+        echo "用法: bash colab_sync.sh [--restore | --sync | --daemon | --keepalive | --pack-dataset [subdir] | --status | --verify | --stop-daemons | --snippets]"
+        exit 1
+        ;;
+esac

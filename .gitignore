@@ -1,0 +1,58 @@
+# Datasets & large media assets
+dataset/
+!dataset/.gitkeep
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.7z
+
+# Checkpoints & exported models
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.tflite
+*.engine
+
+# Logs & runtime outputs
+logs/
+outputs/
+*.log
+*.tmp
+*.tmp.*
+*.pid
+
+# Video / Image artifacts
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.bmp
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.yuv
+*.y4m
+*.h264
+*.h265
+*.hevc
+*.264
+*.265
+
+# Python & IDE caches
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+*.swp
+*.swo
+git_repo_backup.tar.gz

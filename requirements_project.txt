@@ -1,0 +1,2 @@
+# Project-specific extra dependencies (installed on top of Colab's preinstalled PyTorch/CUDA).
+# Add only packages missing from base Colab runtime here so --restore won't overwrite torch/cu130.
