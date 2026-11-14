@@ -202,6 +202,36 @@ pack_dataset() {
     echo "[Pack] 数据集已原子归档到云盘: ${archive}"
 }
 
+offload_raw_to_gdrive() {
+    local src_raw="${LOCAL_ROOT}/dataset/raw_y4m"
+    local dst_raw="${GDRIVE_ROOT}/dataset/raw_y4m"
+    if [ ! -d "${src_raw}" ]; then
+        echo "[Offload] 本地无 raw_y4m 目录，无需迁移。"
+        return 0
+    fi
+    mkdir -p "${dst_raw}"
+    echo "[Offload] 正在将 raw_y4m 同步至云盘 (${dst_raw}) 并释放本地空间..."
+    rsync -a --update "${src_raw}/" "${dst_raw}/"
+    sync
+    rm -rf "${src_raw}"
+    mkdir -p "${src_raw}"
+    echo "[Offload] 已完成，本地已释放空间。需要时可运行: bash colab_sync.sh --fetch-raw [filename]"
+}
+
+fetch_raw_from_gdrive() {
+    local target="${1:-}"
+    local src_raw="${GDRIVE_ROOT}/dataset/raw_y4m"
+    local dst_raw="${LOCAL_ROOT}/dataset/raw_y4m"
+    mkdir -p "${dst_raw}"
+    if [ -n "${target}" ]; then
+        echo "[Fetch] 从云盘按需拉取 ${target} ..."
+        cp -uf "${src_raw}/${target}" "${dst_raw}/${target}"
+    else
+        echo "[Fetch] 从云盘拉取全部 raw_y4m ..."
+        rsync -a --update "${src_raw}/" "${dst_raw}/"
+    fi
+}
+
 restore_from_gdrive() {
     echo "======================================================================"
     echo " ${PROJECT_NAME}: Cross-Instance Restore & Keepalive Setup"
@@ -310,12 +340,14 @@ case "${MODE}" in
     --daemon)       start_sync_daemon ;;
     --keepalive)    start_keepalive_daemon ;;
     --pack-dataset) pack_dataset "${ARG2}" ;;
+    --offload-raw)  offload_raw_to_gdrive ;;
+    --fetch-raw)    fetch_raw_from_gdrive "${ARG2}" ;;
     --status)       print_status ;;
     --verify)       verify_setup ;;
     --stop-daemons) stop_daemons ;;
     --snippets)     python3 "${LOCAL_ROOT}/src/keepalive.py" --print-snippets ;;
     *)
-        echo "用法: bash colab_sync.sh [--restore | --sync | --daemon | --keepalive | --pack-dataset [subdir] | --status | --verify | --stop-daemons | --snippets]"
+        echo "用法: bash colab_sync.sh [--restore | --sync | --daemon | --keepalive | --pack-dataset [subdir] | --offload-raw | --fetch-raw [file] | --status | --verify | --stop-daemons | --snippets]"
         exit 1
         ;;
 esac
