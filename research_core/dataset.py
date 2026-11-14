@@ -1,11 +1,8 @@
 """High-speed PyTorch Dataset for CodecSR-Client (VOD + Live VBV, x2 & x1.5).
 
-Pre-decodes or caches display-ordered (PTS-ordered) Y-planes in uint8 to local RAM/disk
-so RTX PRO 6000 training is never bottlenecked by software video decoding.
-Supports:
-- Short temporal windows (T=3) for occlusion-masked L_temporal
-- Precomputed RAFT flow & M_valid (scaled cleanly from 540p base_size to 1080p)
-- Segment-level QP + codec_id prior with 15% training dropout (Section 4.3)
+Supports compact local NVMe storage (encoded LR MP4 + full-range short-GOP GT MP4 +
+compact_int8_v1 RAFT) accelerated by a non-evicting /dev/shm mmap tensor pool, as well
+as legacy lossless uint8 .pt caches (e.g., for val evaluation).
 """
 
 from __future__ import annotations
@@ -13,24 +10,31 @@ from __future__ import annotations
 import json
 import random
 from pathlib import Path
+from typing import Sequence
 
-import av
+import numpy as np
 import torch
-import torch.nn.functional as F
 from torch.utils.data import Dataset
 
+from research_core.compact_storage import (
+    SHM_GT_MIN_FREE_BYTES,
+    SHM_LR_MIN_FREE_BYTES,
+    SHM_POOL_DIR,
+    decode_y_planes_uint8,
+    decode_y_window_uint8,
+    extract_raft_window,
+    maybe_cache_y_in_shm,
+    raft_num_pairs,
+)
 
-def decode_y_planes_uint8(video_path: Path, max_frames: int = 120) -> torch.Tensor:
-    """Decode display-ordered Y-plane frames as uint8 tensor of shape (N, H, W)."""
-    frames = []
-    with av.open(str(video_path)) as container:
-        stream = container.streams.video[0]
-        for idx, frame in enumerate(container.decode(stream)):
-            if idx >= max_frames:
-                break
-            y = frame.to_ndarray(format="gray")
-            frames.append(torch.from_numpy(y.copy()))
-    return torch.stack(frames, dim=0)
+__all__ = ["CodecSRClipDataset", "decode_y_planes_uint8", "worker_init_fn"]
+
+
+def worker_init_fn(worker_id: int) -> None:
+    """Seed Python and NumPy RNGs independently per DataLoader worker."""
+    seed = int(torch.initial_seed() % (2**32))
+    random.seed(seed)
+    np.random.seed(seed)
 
 
 class CodecSRClipDataset(Dataset):
@@ -38,7 +42,7 @@ class CodecSRClipDataset(Dataset):
 
     def __init__(
         self,
-        streams_jsonl: Path,
+        streams_jsonl: Path | Sequence[Path],
         manifest_json: Path,
         raft_dir: Path,
         split: str = "train",
@@ -49,6 +53,9 @@ class CodecSRClipDataset(Dataset):
         samples_per_epoch: int = 2000,
         prior_dropout: float = 0.15,
         cache_dir: Path | None = None,
+        prefer_local_cache: bool = True,
+        gt_compact_dir: Path | None = None,
+        shm_pool_dir: Path | None = SHM_POOL_DIR,
     ):
         super().__init__()
         self.split = split
@@ -62,48 +69,123 @@ class CodecSRClipDataset(Dataset):
         self.prior_dropout = prior_dropout if split == "train" else 0.0
 
         manifest = {m["source_content_id"]: m for m in json.loads(manifest_json.read_text(encoding="utf-8"))}
-        all_streams = [json.loads(line) for line in streams_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
-        self.streams = [
+        jsonl_paths = [streams_jsonl] if isinstance(streams_jsonl, (str, Path)) else list(streams_jsonl)
+        all_streams: list[dict] = []
+        seen_keys: set[tuple] = set()
+        for jp in jsonl_paths:
+            jp = Path(jp)
+            if not jp.exists():
+                continue
+            for line in jp.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                rec = json.loads(line)
+                dedup_key = (
+                    rec.get("split"),
+                    rec.get("source_content_id"),
+                    rec.get("res_label"),
+                    rec.get("codec"),
+                    rec.get("mode"),
+                    rec.get("crf"),
+                )
+                if dedup_key not in seen_keys:
+                    seen_keys.add(dedup_key)
+                    all_streams.append(rec)
+
+        candidate_streams = [
             s for s in all_streams
             if s["split"] == split and s["res_label"] == res_label
         ]
-        if not self.streams:
+        if not candidate_streams:
             raise RuntimeError(f"No streams found for split={split}, res={res_label}")
-
-        self.gt_paths: dict[str, Path] = {}
-        self.lr_paths: dict[str, Path] = {}
-        self.raft_paths: dict[str, Path] = {}
-        self._mmap_cache: dict[str, torch.Tensor | dict] = {}
 
         if cache_dir is None:
             cache_dir = Path("/root/workspace/video-chaofen/dataset/y_cache")
-        cache_dir.mkdir(parents=True, exist_ok=True)
+        if gt_compact_dir is None:
+            gt_compact_dir = cache_dir.parent / "gt_compact"
+        self.shm_pool_dir = Path(shm_pool_dir) if shm_pool_dir is not None else None
 
-        # Build .pt Y-plane caches on disk if missing, but store only Paths (mmap-loaded on demand)
-        cids = sorted({s["source_content_id"] for s in self.streams})
-        for cid in cids:
-            gt_cache_file = cache_dir / f"gt_{cid}_{max_frames}.pt"
-            if not gt_cache_file.exists():
-                y_gt = decode_y_planes_uint8(Path(manifest[cid]["file_path"]), max_frames=max_frames)
-                tmp_f = gt_cache_file.with_suffix(".pt.tmp")
-                torch.save(y_gt, tmp_f)
-                tmp_f.replace(gt_cache_file)
-            self.gt_paths[cid] = gt_cache_file
+        self.gt_sources: dict[str, tuple[str, Path]] = {}
+        self.lr_sources: dict[str, tuple[str, Path]] = {}
+        self.raft_paths: dict[str, Path] = {}
+        self.stream_max_frames: dict[str, int] = {}
+        self._mmap_cache: dict[str, torch.Tensor | dict] = {}
 
-            raft_p = raft_dir / f"{cid}_raft.pt"
-            if raft_p.exists():
-                self.raft_paths[cid] = raft_p
+        missing_cids: set[str] = set()
+        local_streams: list[dict] = []
+        valid_streams: list[dict] = []
+        skipped_missing = 0
 
-        for s in self.streams:
+        for s in candidate_streams:
+            cid = s["source_content_id"]
+            if cid in missing_cids:
+                skipped_missing += 1
+                continue
+
+            if cid not in self.gt_sources:
+                pt_gt = cache_dir / f"gt_{cid}_{max_frames}.pt"
+                mp4_gt = gt_compact_dir / f"gt_{cid}_{max_frames}.mp4"
+                raw_gt = Path(manifest[cid]["file_path"]) if cid in manifest else None
+
+                if pt_gt.exists():
+                    self.gt_sources[cid] = ("pt", pt_gt)
+                elif mp4_gt.exists():
+                    self.gt_sources[cid] = ("video", mp4_gt)
+                elif raw_gt is not None and raw_gt.exists():
+                    self.gt_sources[cid] = ("video", raw_gt)
+                else:
+                    missing_cids.add(cid)
+                    skipped_missing += 1
+                    continue
+
+                raft_p = raft_dir / f"{cid}_raft.pt"
+                if raft_p.exists():
+                    self.raft_paths[cid] = raft_p
+
             enc_p = Path(s["encoded_path"])
             key = str(enc_p)
-            lr_cache_file = cache_dir / f"lr_{enc_p.stem}_{max_frames}.pt"
-            if not lr_cache_file.exists():
-                y_lr = decode_y_planes_uint8(enc_p, max_frames=max_frames)
-                tmp_f = lr_cache_file.with_suffix(".pt.tmp")
-                torch.save(y_lr, tmp_f)
-                tmp_f.replace(lr_cache_file)
-            self.lr_paths[key] = lr_cache_file
+            if key not in self.lr_sources:
+                pt_lr = cache_dir / f"lr_{enc_p.stem}_{max_frames}.pt"
+                if pt_lr.exists():
+                    self.lr_sources[key] = ("pt", pt_lr)
+                elif enc_p.exists():
+                    self.lr_sources[key] = ("video", enc_p)
+                else:
+                    skipped_missing += 1
+                    continue
+
+            m_frames = int(manifest[cid]["frame_count"]) if cid in manifest and "frame_count" in manifest[cid] else max_frames
+            s_frames = int(s.get("frame_count", m_frames))
+            self.stream_max_frames[key] = max(self.clip_len, min(s_frames, m_frames, max_frames))
+
+            _, gt_p = self.gt_sources[cid]
+            _, lr_p = self.lr_sources[key]
+            raft_p = self.raft_paths.get(cid)
+            is_local = (
+                not gt_p.is_symlink()
+                and not lr_p.is_symlink()
+                and (raft_p is None or not raft_p.is_symlink())
+            )
+            valid_streams.append(s)
+            if is_local:
+                local_streams.append(s)
+
+        if not valid_streams:
+            raise RuntimeError(f"No valid cached streams found for split={split}, res={res_label}")
+
+        if prefer_local_cache and split == "train" and local_streams:
+            self.streams = local_streams
+        else:
+            self.streams = valid_streams
+
+        n_cids = len({s["source_content_id"] for s in self.streams})
+        tot_cids = len({s["source_content_id"] for s in valid_streams})
+        print(
+            f"[Dataset] split={split} res={res_label}: selected {len(self.streams)}/{len(valid_streams)} streams "
+            f"({n_cids}/{tot_cids} clips, local_only={prefer_local_cache and split == 'train' and bool(local_streams)}, "
+            f"skipped_missing={skipped_missing})",
+            flush=True,
+        )
 
     def _get_mmap(self, path: Path) -> torch.Tensor | dict:
         k = str(path)
@@ -111,6 +193,41 @@ class CodecSRClipDataset(Dataset):
             # mmap=True shares OS page cache across all MPS processes & DataLoader workers (near-zero RSS)
             self._mmap_cache[k] = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
         return self._mmap_cache[k]
+
+    def _read_clip_window(
+        self,
+        kind: str,
+        path: Path,
+        shm_name: str,
+        t0: int,
+        count: int,
+        min_free_bytes: int,
+    ) -> torch.Tensor:
+        pt_path: Path | None = None
+        if kind == "pt":
+            pt_path = path
+        elif self.shm_pool_dir is not None:
+            shm_file = self.shm_pool_dir / shm_name
+            if shm_file.exists():
+                pt_path = shm_file
+            elif self.split == "train":
+                pt_path = maybe_cache_y_in_shm(
+                    path,
+                    shm_file,
+                    max_frames=self.max_frames,
+                    min_free_bytes=min_free_bytes,
+                )
+
+        if pt_path is not None:
+            vid = self._get_mmap(pt_path)
+            eff_t0 = min(t0, max(0, int(vid.shape[0]) - count))
+            win = vid[eff_t0 : eff_t0 + count]
+            if win.shape[0] < count:
+                pad = win[-1:].repeat(count - win.shape[0], 1, 1)
+                win = torch.cat([win, pad], dim=0)
+            return win
+
+        return decode_y_window_uint8(path, t0=t0, count=count, threads=2)
 
     def __len__(self) -> int:
         return self.samples_per_epoch if self.split == "train" else len(self.streams)
@@ -122,13 +239,38 @@ class CodecSRClipDataset(Dataset):
             s = self.streams[idx]
 
         cid = s["source_content_id"]
-        lr_vid = self._get_mmap(self.lr_paths[s["encoded_path"]])
-        gt_vid = self._get_mmap(self.gt_paths[cid])
-        n_frames = min(lr_vid.shape[0], gt_vid.shape[0])
+        enc_key = s["encoded_path"]
+        lr_kind, lr_path = self.lr_sources[enc_key]
+        gt_kind, gt_path = self.gt_sources[cid]
+        n_frames = self.stream_max_frames[enc_key]
 
         if self.split == "train":
             t0 = random.randint(0, max(0, n_frames - self.clip_len))
-            lr_h, lr_w = lr_vid.shape[-2:]
+        else:
+            t0 = min(10, max(0, n_frames - self.clip_len))
+
+        lr_win = self._read_clip_window(
+            lr_kind,
+            lr_path,
+            f"lr_{Path(enc_key).stem}_{self.max_frames}.pt",
+            t0=t0,
+            count=self.clip_len,
+            min_free_bytes=SHM_LR_MIN_FREE_BYTES,
+        )
+        gt_win = self._read_clip_window(
+            gt_kind,
+            gt_path,
+            f"gt_{cid}_{self.max_frames}.pt",
+            t0=t0,
+            count=self.clip_len,
+            min_free_bytes=SHM_GT_MIN_FREE_BYTES,
+        )
+
+        num_pairs = self.clip_len - 1
+        raft = self._get_mmap(self.raft_paths[cid]) if cid in self.raft_paths else None
+
+        if self.split == "train":
+            lr_h, lr_w = lr_win.shape[-2:]
             # Align crop coordinates cleanly so HR coords are always even (matching 540p RAFT grid)
             step = 4 if abs(self.scale - 1.5) < 1e-4 else 2
             y0 = random.randrange(0, max(1, lr_h - self.lr_patch + 1), step)
@@ -136,35 +278,36 @@ class CodecSRClipDataset(Dataset):
             hy0 = int(round(y0 * self.scale))
             hx0 = int(round(x0 * self.scale))
 
-            lr_clip = lr_vid[t0 : t0 + self.clip_len, y0 : y0 + self.lr_patch, x0 : x0 + self.lr_patch].unsqueeze(1).float() / 255.0
-            gt_clip = gt_vid[t0 : t0 + self.clip_len, hy0 : hy0 + self.hr_patch, hx0 : hx0 + self.hr_patch].unsqueeze(1).float() / 255.0
+            lr_clip = lr_win[:, y0 : y0 + self.lr_patch, x0 : x0 + self.lr_patch].unsqueeze(1).float() / 255.0
+            gt_clip = gt_win[:, hy0 : hy0 + self.hr_patch, hx0 : hx0 + self.hr_patch].unsqueeze(1).float() / 255.0
 
-            raft = self._get_mmap(self.raft_paths[cid]) if cid in self.raft_paths else None
-            if raft is not None and t0 + self.clip_len - 1 <= raft["flow"].shape[0]:
-                # RAFT stored at 540x960 -> scale to 1080p (x2) and crop HR region
-                fy0, fx0 = hy0 // 2, hx0 // 2
-                fh, fw = self.hr_patch // 2, self.hr_patch // 2
-                flow_sub = raft["flow"][t0 : t0 + self.clip_len - 1, :, fy0 : fy0 + fh, fx0 : fx0 + fw].float()
-                mask_sub = raft["valid_mask"][t0 : t0 + self.clip_len - 1, :, fy0 : fy0 + fh, fx0 : fx0 + fw].float()
-                flow_hr = F.interpolate(flow_sub, size=(self.hr_patch, self.hr_patch), mode="bilinear", align_corners=False) * 2.0
-                mask_hr = F.interpolate(mask_sub, size=(self.hr_patch, self.hr_patch), mode="nearest")
+            if raft is not None and t0 + num_pairs <= raft_num_pairs(raft):
+                crop_540 = (hy0 // 2, hx0 // 2, self.hr_patch // 2, self.hr_patch // 2)
+                flow_hr, mask_hr = extract_raft_window(
+                    raft,
+                    t0=t0,
+                    num_pairs=num_pairs,
+                    out_size=(self.hr_patch, self.hr_patch),
+                    crop_540=crop_540,
+                )
             else:
-                flow_hr = torch.zeros(self.clip_len - 1, 2, self.hr_patch, self.hr_patch)
-                mask_hr = torch.ones(self.clip_len - 1, 1, self.hr_patch, self.hr_patch)
+                flow_hr = torch.zeros(num_pairs, 2, self.hr_patch, self.hr_patch)
+                mask_hr = torch.ones(num_pairs, 1, self.hr_patch, self.hr_patch)
         else:
-            # Validation: evaluate fixed central clip of length clip_len on full frame
-            t0 = min(10, max(0, n_frames - self.clip_len))
-            lr_clip = lr_vid[t0 : t0 + self.clip_len].unsqueeze(1).float() / 255.0
-            gt_clip = gt_vid[t0 : t0 + self.clip_len].unsqueeze(1).float() / 255.0
-            raft = self._get_mmap(self.raft_paths[cid]) if cid in self.raft_paths else None
-            if raft is not None and t0 + self.clip_len - 1 <= raft["flow"].shape[0]:
-                flow_sub = raft["flow"][t0 : t0 + self.clip_len - 1].float()
-                mask_sub = raft["valid_mask"][t0 : t0 + self.clip_len - 1].float()
-                flow_hr = F.interpolate(flow_sub, size=gt_clip.shape[-2:], mode="bilinear", align_corners=False) * 2.0
-                mask_hr = F.interpolate(mask_sub, size=gt_clip.shape[-2:], mode="nearest")
+            lr_clip = lr_win.unsqueeze(1).float() / 255.0
+            gt_clip = gt_win.unsqueeze(1).float() / 255.0
+
+            if raft is not None and t0 + num_pairs <= raft_num_pairs(raft):
+                flow_hr, mask_hr = extract_raft_window(
+                    raft,
+                    t0=t0,
+                    num_pairs=num_pairs,
+                    out_size=(int(gt_clip.shape[-2]), int(gt_clip.shape[-1])),
+                    crop_540=None,
+                )
             else:
-                flow_hr = torch.zeros(self.clip_len - 1, 2, *gt_clip.shape[-2:])
-                mask_hr = torch.ones(self.clip_len - 1, 1, *gt_clip.shape[-2:])
+                flow_hr = torch.zeros(num_pairs, 2, *gt_clip.shape[-2:])
+                mask_hr = torch.ones(num_pairs, 1, *gt_clip.shape[-2:])
 
         # Segment-level prior: [segment_qp_mean / 51.0, codec_id] with 15% random dropout
         if random.random() < self.prior_dropout:

@@ -41,7 +41,21 @@ def main() -> None:
     for s in val_streams:
         cid = s["source_content_id"]
         if cid not in gt_cache:
-            gt_cache[cid] = decode_y_planes_uint8(Path(manifest[cid]["file_path"]), max_frames=args.max_frames)
+            raw_p = Path(manifest[cid]["file_path"])
+            if raw_p.exists():
+                gt_cache[cid] = decode_y_planes_uint8(raw_p, max_frames=args.max_frames)
+            else:
+                pt_p = PROJECT_ROOT / "dataset" / "y_cache" / f"gt_{cid}_120.pt"
+                cmp_p = PROJECT_ROOT / "dataset" / "gt_compact" / f"gt_{cid}_120.mp4"
+                gd_raw_p = Path("/content/gdrive/MyDrive/colab/video-chaofen/dataset/raw_y4m") / raw_p.name
+                if pt_p.exists():
+                    gt_cache[cid] = torch.load(pt_p, map_location="cpu", weights_only=True)[: args.max_frames]
+                elif cmp_p.exists():
+                    gt_cache[cid] = decode_y_planes_uint8(cmp_p, max_frames=args.max_frames)
+                elif gd_raw_p.exists():
+                    gt_cache[cid] = decode_y_planes_uint8(gd_raw_p, max_frames=args.max_frames)
+                else:
+                    raise FileNotFoundError(f"No GT source found for val clip {cid}")
 
     fsr_x2 = FSR1Baseline(scale=2.0).to(device)
     fsr_x15 = FSR1Baseline(scale=1.5).to(device)

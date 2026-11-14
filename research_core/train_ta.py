@@ -9,8 +9,12 @@ Features:
 
 from __future__ import annotations
 
+import os
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
 import argparse
 import csv
+import shutil
 import time
 from pathlib import Path
 
@@ -18,7 +22,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from client_sdk.baselines.fsr1 import FSR1Baseline, lanczos3_upscale
-from research_core.dataset import CodecSRClipDataset
+from research_core.dataset import CodecSRClipDataset, worker_init_fn
 from research_core.losses_distill.losses import (
     CharbonnierLoss,
     EdgeGradientLoss,
@@ -36,6 +40,13 @@ from src.gdrive_sync import (
 
 
 PROJECT_ROOT = Path("/root/workspace/video-chaofen")
+
+
+def _safe_sync_gdrive(extra_rel_paths: list[str]) -> None:
+    try:
+        sync_epoch_to_gdrive(PROJECT_ROOT, extra_rel_paths=extra_rel_paths)
+    except Exception as exc:
+        print(f"[WARN] GDrive sync skipped due to transient error: {exc}", flush=True)
 
 
 @torch.no_grad()
@@ -96,6 +107,8 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--save-every-steps", type=int, default=50, help="Save & sync checkpoint every N steps")
     parser.add_argument("--save-every-sec", type=int, default=120, help="Save & sync checkpoint every T seconds")
+    parser.add_argument("--num-workers", type=int, default=8, help="DataLoader worker processes")
+    parser.add_argument("--include-gdrive-cache", action="store_true", help="Include GDrive-symlinked caches in training")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
@@ -103,8 +116,12 @@ def main() -> None:
     tag = f"ta_{args.res}"
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+    stream_sources = [
+        PROJECT_ROOT / "manifests" / "encoded_streams.jsonl",
+        PROJECT_ROOT / "manifests" / "streams.jsonl",
+    ]
     train_ds = CodecSRClipDataset(
-        streams_jsonl=PROJECT_ROOT / "manifests" / "encoded_streams.jsonl",
+        streams_jsonl=stream_sources,
         manifest_json=PROJECT_ROOT / "manifests" / "dataset_manifest.json",
         raft_dir=PROJECT_ROOT / "dataset" / "raft_flow",
         split="train",
@@ -113,18 +130,31 @@ def main() -> None:
         lr_patch=args.lr_patch,
         samples_per_epoch=args.samples_per_epoch,
         cache_dir=PROJECT_ROOT / "dataset" / "y_cache",
+        prefer_local_cache=not args.include_gdrive_cache,
     )
     val_ds = CodecSRClipDataset(
-        streams_jsonl=PROJECT_ROOT / "manifests" / "encoded_streams.jsonl",
+        streams_jsonl=stream_sources,
         manifest_json=PROJECT_ROOT / "manifests" / "dataset_manifest.json",
         raft_dir=PROJECT_ROOT / "dataset" / "raft_flow",
         split="val",
         res_label=args.res,
         clip_len=3,
         cache_dir=PROJECT_ROOT / "dataset" / "y_cache",
+        prefer_local_cache=True,
     )
 
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True, drop_last=True)
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=args.batch_size,
+        shuffle=True,
+        num_workers=args.num_workers,
+        pin_memory=True,
+        drop_last=True,
+        persistent_workers=(args.num_workers > 0),
+        prefetch_factor=(3 if args.num_workers > 0 else None),
+        multiprocessing_context=("spawn" if args.num_workers > 0 else None),
+        worker_init_fn=worker_init_fn,
+    )
     val_loader = DataLoader(val_ds, batch_size=1, shuffle=False, num_workers=0)
 
     model = TANet(scale=scale, channels=64, num_blocks=10, use_prior=True).to(device)
@@ -149,6 +179,7 @@ def main() -> None:
     resume_step_in_epoch = 0
     global_step = 0
     best_psnr = -1.0
+    resumed = False
     if args.resume and latest_ckpt.exists():
         state = torch.load(latest_ckpt, map_location=device, weights_only=False)
         model.load_state_dict(state["model"])
@@ -163,11 +194,20 @@ def main() -> None:
         else:
             start_epoch = state["epoch"]
             resume_step_in_epoch = state.get("step_in_epoch", 0)
+        resumed = True
         print(
             f"[Resume] Loaded {latest_ckpt} at epoch={state['epoch']} step={resume_step_in_epoch} "
             f"completed={state.get('epoch_completed', True)} (best_psnr={best_psnr:.3f})",
             flush=True,
         )
+
+    if not resumed and csv_path.exists():
+        arch_dir = logs_dir / "initial_run"
+        arch_dir.mkdir(parents=True, exist_ok=True)
+        arch_dst = arch_dir / csv_path.name
+        if arch_dst.exists():
+            arch_dst = arch_dir / f"{csv_path.stem}_{int(time.time())}.csv"
+        shutil.move(str(csv_path), str(arch_dst))
 
     if not csv_path.exists():
         with open(csv_path, "w", newline="", encoding="utf-8") as f:
@@ -212,7 +252,10 @@ def main() -> None:
             global_step += 1
 
             now = time.time()
-            if (args.save_every_steps > 0 and step % args.save_every_steps == 0) or (now - last_save_time >= args.save_every_sec):
+            if step < len(train_loader) and (
+                (args.save_every_steps > 0 and step % args.save_every_steps == 0)
+                or (now - last_save_time >= args.save_every_sec)
+            ):
                 mid_payload = {
                     "epoch": epoch,
                     "step_in_epoch": step,
@@ -225,7 +268,7 @@ def main() -> None:
                     "rng_state": capture_rng_state(),
                 }
                 atomic_torch_save(mid_payload, latest_ckpt)
-                sync_epoch_to_gdrive(PROJECT_ROOT, extra_rel_paths=[f"checkpoints/{tag}_latest.pt"])
+                _safe_sync_gdrive([f"checkpoints/{tag}_latest.pt"])
                 last_save_time = now
 
         resume_step_in_epoch = 0
@@ -274,7 +317,7 @@ def main() -> None:
             atomic_torch_save(ckpt_payload, best_ckpt)
             extra_sync.append(f"checkpoints/{tag}_best.pt")
 
-        sync_epoch_to_gdrive(PROJECT_ROOT, extra_rel_paths=extra_sync)
+        _safe_sync_gdrive(extra_sync)
         last_save_time = time.time()
 
 

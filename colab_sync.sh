@@ -36,14 +36,16 @@ fi
 GDRIVE_ROOT="${GDRIVE_BASE}/colab/${PROJECT_NAME}"
 SYNC_DAEMON_TAG="${PROJECT_NAME}_gdrive_sync_daemon"
 KEEPALIVE_PATTERN="src/keepalive.py.*--project ${PROJECT_NAME}"
+SHARD_SYNC_PATTERN="compact_shard_sync_daemon.py"
 
 sync_root_files() {
     local src_dir="$1"
     local dst_dir="$2"
     shopt -s nullglob
     for f in "${src_dir}"/*.md "${src_dir}"/.gitignore "${src_dir}"/colab_sync.sh \
+             "${src_dir}"/resume_on_new_instance.sh \
              "${src_dir}"/requirements_lock.txt "${src_dir}"/requirements_project.txt; do
-        [ -f "$f" ] && cp -uf "$f" "${dst_dir}/$(basename "$f")"
+        [ -f "$f" ] && cp -uf "$f" "${dst_dir}/$(basename "$f")" 2>/dev/null || true
     done
     shopt -u nullglob
 }
@@ -56,15 +58,15 @@ sync_dataset_manifests() {
     shopt -s nullglob
     for f in "${src_dir}"/*.jsonl "${src_dir}"/*.json "${src_dir}"/*.csv \
              "${src_dir}"/*.txt "${src_dir}"/*.yaml "${src_dir}"/*.yml; do
-        [ -f "$f" ] && cp -uf "$f" "${dst_dir}/$(basename "$f")"
+        [ -f "$f" ] && cp -uf "$f" "${dst_dir}/$(basename "$f")" 2>/dev/null || true
     done
     shopt -u nullglob
 }
 
 backup_git_repo() {
     if [ -d "${LOCAL_ROOT}/.git" ]; then
-        tar -czf "${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" -C "${LOCAL_ROOT}" .git 2>/dev/null && \
-            mv -f "${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" "${GDRIVE_ROOT}/git_repo_backup.tar.gz"
+        (tar -czf "${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" -C "${LOCAL_ROOT}" .git 2>/dev/null && \
+            mv -f "${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" "${GDRIVE_ROOT}/git_repo_backup.tar.gz") || true
         rsync -a --delete "${LOCAL_ROOT}/.git/" "${GDRIVE_ROOT}/.git/" 2>/dev/null || true
     fi
 }
@@ -102,7 +104,7 @@ sync_to_gdrive() {
         fi
     done
 
-    sync
+    sync || true
     echo "[Sync] Done."
 }
 
@@ -132,6 +134,7 @@ while true; do
 
     shopt -s nullglob
     for f in "\${LOCAL_ROOT}"/*.md "\${LOCAL_ROOT}"/.gitignore "\${LOCAL_ROOT}"/colab_sync.sh \
+             "\${LOCAL_ROOT}"/resume_on_new_instance.sh \
              "\${LOCAL_ROOT}"/requirements_lock.txt "\${LOCAL_ROOT}"/requirements_project.txt; do
         [ -f "\$f" ] && cp -uf "\$f" "\${GDRIVE_ROOT}/\$(basename "\$f")" 2>/dev/null || true
     done
@@ -175,11 +178,27 @@ start_keepalive_daemon() {
     echo "[Keepalive] 已启动服务器保活 & 看门狗守护进程 (PID: $(pgrep -f "${KEEPALIVE_PATTERN}" | tr '\n' ' '))."
 }
 
+start_shard_sync_daemon() {
+    if pgrep -f "${SHARD_SYNC_PATTERN}" >/dev/null 2>&1; then
+        echo "[ShardSync] 紧凑数据集分片同步守护进程已在运行 (PID: $(pgrep -f "${SHARD_SYNC_PATTERN}" | tr '\n' ' '))."
+        return 0
+    fi
+    if [ ! -f "${LOCAL_ROOT}/scripts/data_governance/compact_shard_sync_daemon.py" ]; then
+        echo "[WARN] 未找到 compact_shard_sync_daemon.py，跳过启动分片同步。"
+        return 0
+    fi
+    mkdir -p "${LOCAL_ROOT}/logs"
+    setsid -f bash -c "cd '${LOCAL_ROOT}' && PYTHONPATH='${LOCAL_ROOT}' python3 -u '${LOCAL_ROOT}/scripts/data_governance/compact_shard_sync_daemon.py'" </dev/null >/dev/null 2>&1 || true
+    sleep 0.5
+    echo "[ShardSync] 已启动紧凑数据集分片同步守护进程 (PID: $(pgrep -f "${SHARD_SYNC_PATTERN}" | tr '\n' ' '))."
+}
+
 stop_daemons() {
     echo "[Stop] 正在停止后台同步与保活守护进程..."
     pkill -f "${SYNC_DAEMON_TAG}" 2>/dev/null || true
     pkill -f "${KEEPALIVE_PATTERN}" 2>/dev/null || true
-    rm -f "${LOCAL_ROOT}/logs/keepalive.pid"
+    pkill -f "${SHARD_SYNC_PATTERN}" 2>/dev/null || true
+    rm -f "${LOCAL_ROOT}/logs/keepalive.pid" "${LOCAL_ROOT}/logs/compact_shard_sync.pid"
     echo "[Stop] 完成。"
 }
 
@@ -265,22 +284,49 @@ restore_from_gdrive() {
         tar -xzf "${GDRIVE_ROOT}/git_repo_backup.tar.gz" -C "${LOCAL_ROOT}"
     fi
 
-    # 3. Restore dataset manifests & archived datasets
-    echo "[3/6] 恢复数据集清单与压缩归档..."
+    # 3. Restore dataset manifests, compact shards & archived datasets
+    echo "[3/6] 恢复数据集清单与紧凑分片归档..."
     sync_dataset_manifests "${GDRIVE_ROOT}" "${LOCAL_ROOT}"
-    shopt -s nullglob
-    for archive in "${GDRIVE_ROOT}/dataset"/*.tar.gz; do
-        base_name="$(basename "${archive}" .tar.gz)"
-        if [ ! -d "${LOCAL_ROOT}/dataset/${base_name}" ]; then
-            echo "  -> 解压 ${archive} -> ${LOCAL_ROOT}/dataset/${base_name} ..."
-            if command -v pigz >/dev/null 2>&1; then
-                pigz -dc "${archive}" | tar -x -C "${LOCAL_ROOT}/dataset"
-            else
-                tar -xzf "${archive}" -C "${LOCAL_ROOT}/dataset"
-            fi
+    local shard_dir="${GDRIVE_ROOT}/dataset/compact_shards"
+    local shard_track="${LOCAL_ROOT}/dataset/.restored_shards.txt"
+    local restored_compact=0
+    touch "${shard_track}"
+    if [ -d "${shard_dir}" ]; then
+        if [ -f "${shard_dir}/shard_index.json" ]; then
+            cp -uf "${shard_dir}/shard_index.json" "${LOCAL_ROOT}/dataset/.compact_shard_index.json" 2>/dev/null || true
         fi
-    done
-    shopt -u nullglob
+        shopt -s nullglob
+        for tar_p in "${shard_dir}/val_y_cache.tar" "${shard_dir}"/shard_*.tar; do
+            [ -f "${tar_p}" ] || continue
+            restored_compact=1
+            local fname fsize sig
+            fname="$(basename "${tar_p}")"
+            fsize="$(stat -c%s "${tar_p}" 2>/dev/null || wc -c < "${tar_p}")"
+            sig="${fname}:${fsize}"
+            if grep -Fxq "${sig}" "${shard_track}"; then
+                continue
+            fi
+            echo "  -> 解压紧凑分片 ${fname} (${fsize} bytes) -> ${LOCAL_ROOT} ..."
+            tar -xf "${tar_p}" -C "${LOCAL_ROOT}"
+            echo "${sig}" >> "${shard_track}"
+        done
+        shopt -u nullglob
+    fi
+    if [ "${restored_compact}" -eq 0 ]; then
+        shopt -s nullglob
+        for archive in "${GDRIVE_ROOT}/dataset"/*.tar.gz; do
+            base_name="$(basename "${archive}" .tar.gz)"
+            if [ ! -d "${LOCAL_ROOT}/dataset/${base_name}" ]; then
+                echo "  -> 解压 ${archive} -> ${LOCAL_ROOT}/dataset/${base_name} ..."
+                if command -v pigz >/dev/null 2>&1; then
+                    pigz -dc "${archive}" | tar -x -C "${LOCAL_ROOT}/dataset"
+                else
+                    tar -xzf "${archive}" -C "${LOCAL_ROOT}/dataset"
+                fi
+            fi
+        done
+        shopt -u nullglob
+    fi
 
     # 4. Restore checkpoints, logs, outputs
     echo "[4/6] 恢复模型权重、日志与输出..."
@@ -300,9 +346,10 @@ restore_from_gdrive() {
     fi
 
     # 6. Start daemons
-    echo "[6/6] 启动实时云盘同步 & 服务器保活守护进程..."
+    echo "[6/6] 启动实时云盘同步、数据集分片同步 & 服务器保活守护进程..."
     start_sync_daemon
     start_keepalive_daemon
+    start_shard_sync_daemon
 
     echo "----------------------------------------------------------------------"
     echo "[OK] 工作区已在 ${LOCAL_ROOT} 恢复就绪！"
@@ -315,6 +362,7 @@ print_status() {
     echo "GDrive Root : ${GDRIVE_ROOT}"
     echo "Sync Daemon : $(pgrep -af "${SYNC_DAEMON_TAG}" 2>/dev/null || echo 'NOT RUNNING')"
     echo "Keepalive   : $(pgrep -af "${KEEPALIVE_PATTERN}" 2>/dev/null || echo 'NOT RUNNING')"
+    echo "Shard Sync  : $(pgrep -af "${SHARD_SYNC_PATTERN}" 2>/dev/null || echo 'NOT RUNNING')"
     if [ -d "${LOCAL_ROOT}/.git" ]; then
         echo "Git HEAD    : $(git -C "${LOCAL_ROOT}" log -1 --oneline 2>/dev/null || echo 'no commits')"
     fi

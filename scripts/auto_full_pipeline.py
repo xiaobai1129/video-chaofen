@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import time
@@ -52,13 +53,56 @@ def initial_train_done() -> tuple[bool, str]:
 
 def run_step(cmd: list[str], name: str) -> None:
     print(f"[{now_str()}] [STEP] Starting {name}: {' '.join(cmd)}", flush=True)
-    subprocess.run(cmd, cwd=str(ROOT), check=True)
+    env = os.environ.copy()
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    subprocess.run(cmd, cwd=str(ROOT), env=env, check=True)
     print(f"[{now_str()}] [STEP] Finished {name}", flush=True)
+
+
+def run_sync_safe(name: str) -> None:
+    try:
+        run_step(["bash", "colab_sync.sh", "--sync"], name)
+    except Exception as exc:
+        print(f"[{now_str()}] [WARN] {name} failed (continuing pipeline): {exc}", flush=True)
+
+
+def ensure_shard_sync_daemon() -> None:
+    if pgrep_count("compact_shard_sync_daemon.py") > 0:
+        print(f"[{now_str()}] [ShardSync] Daemon already running.", flush=True)
+        return
+    cmd = f"cd '{ROOT}' && PYTHONPATH='{ROOT}' python3 -u scripts/data_governance/compact_shard_sync_daemon.py"
+    subprocess.Popen(
+        ["setsid", "-f", "bash", "-c", cmd],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    time.sleep(1)
+    print(
+        f"[{now_str()}] [ShardSync] Started compact shard sync daemon (procs={pgrep_count('compact_shard_sync_daemon.py')}).",
+        flush=True,
+    )
+
+
+def select_stage3_batch_size() -> str:
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=5,
+        ).strip()
+        vram_mib = int(float(out.splitlines()[0].strip()))
+        return "48" if vram_mib >= 66560 else "24"
+    except Exception:
+        return "48"
 
 
 def archive_initial_run() -> None:
     ckpt_arch = ROOT / "checkpoints" / "initial_run"
     rep_arch = ROOT / "reports" / "initial_run"
+    if ckpt_arch.exists() and any(ckpt_arch.glob("*.pt")):
+        print(f"[{now_str()}] [Archive] Initial run already archived; skipping move to preserve resume checkpoints.", flush=True)
+        return
     ckpt_arch.mkdir(parents=True, exist_ok=True)
     rep_arch.mkdir(parents=True, exist_ok=True)
 
@@ -82,36 +126,61 @@ def main() -> None:
 
     print(f"[{now_str()}] [AutoPipeline] BOTH GATES PASSED! Starting full-scale transition...", flush=True)
     archive_initial_run()
-    run_step(["bash", "colab_sync.sh", "--sync"], "Sync initial run archive")
+    run_sync_safe("Sync initial run archive")
 
-    # Ingest full lake (Xiph + UVG + Inter4K up to 1000 clips) with 55GB local disk guard
+    # Ensure continuous compact shard sync daemon is running before ingestion
+    ensure_shard_sync_daemon()
+
+    # Ingest full lake (Xiph + Inter4K + MCL-JCV + UVG) in pure-local compact format
     run_step(
         ["python3", "-u", "scripts/data_governance/ingest_full_lake.py", "--max-inter4k", "1000", "--max-frames", "120"],
         "Ingest full data lake",
     )
-    run_step(["bash", "colab_sync.sh", "--sync"], "Sync manifests after full-lake ingestion")
+    try:
+        run_step(
+            ["python3", "-u", "scripts/data_governance/compact_shard_sync_daemon.py", "--flush"],
+            "Flush remaining compact dataset shards to GDrive",
+        )
+    except Exception as exc:
+        print(f"[{now_str()}] [WARN] Final shard flush failed (continuing pipeline): {exc}", flush=True)
+    run_sync_safe("Sync manifests after full-lake ingestion")
 
     # Stage 3: Formal full-scale Teacher (TA-Net 540p, 120 epochs x 10,240 samples/epoch)
+    ta_bs = select_stage3_batch_size()
+    print(f"[{now_str()}] [Stage 3] Selected TA-Net batch-size={ta_bs}", flush=True)
     run_step(
         [
             "python3", "-u", "research_core/train_ta.py",
-            "--res", "540p", "--epochs", "120", "--batch-size", "48", "--lr-patch", "224",
-            "--samples-per-epoch", "10240", "--save-every-steps", "25", "--save-every-sec", "120", "--resume",
+            "--res", "540p", "--epochs", "120", "--batch-size", ta_bs, "--lr-patch", "224",
+            "--samples-per-epoch", "10240", "--num-workers", "8",
+            "--save-every-steps", "25", "--save-every-sec", "120", "--resume",
         ],
         "Formal Stage 3: TA-Net 540p (120 epochs)",
     )
-    run_step(["bash", "colab_sync.sh", "--sync"], "Sync converged TA-Net teacher")
+    run_sync_safe("Sync converged TA-Net teacher")
 
     # Stage 4: Formal full-scale 4-way CUDA MPS Distillation from converged TA-Net
     run_step(["bash", "scripts/launch_formal_stage4_mps.sh"], "Launch Formal Stage 4 MPS distillation (150 epochs)")
 
-    # Wait for full-scale Stage 4 training to complete
+    # Wait for full-scale Stage 4 training to complete (require two consecutive zero checks 10s apart)
     while True:
         tr_ok, tr_msg = initial_train_done()
         print(f"[{now_str()}] [FormalStage4Watch] {tr_msg}", flush=True)
         if tr_ok:
-            break
+            time.sleep(10)
+            tr_ok2, tr_msg2 = initial_train_done()
+            print(f"[{now_str()}] [FormalStage4Watch-Confirm] {tr_msg2}", flush=True)
+            if tr_ok2:
+                break
         time.sleep(60)
+
+    failed_markers = sorted((ROOT / "logs").glob("formal_client_*.failed"))
+    if failed_markers:
+        print(
+            f"[{now_str()}] [WARN] Stage 4 failed markers present: "
+            + ", ".join(m.name for m in failed_markers),
+            flush=True,
+        )
 
     # Stage 5-7: Reparameterize + Shader Export + ABR Simulation
     for script in [
@@ -124,7 +193,7 @@ def main() -> None:
         except Exception as exc:
             print(f"[{now_str()}] [WARN] {script[-1]} failed: {exc}", flush=True)
 
-    run_step(["bash", "colab_sync.sh", "--sync"], "Final GDrive sync")
+    run_sync_safe("Final GDrive sync")
     print(f"[{now_str()}] [AutoPipeline] ALL STAGES COMPLETED!", flush=True)
 
 

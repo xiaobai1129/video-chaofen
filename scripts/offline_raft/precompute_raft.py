@@ -17,6 +17,8 @@ import torch
 import torch.nn.functional as F
 from torchvision.models.optical_flow import Raft_Large_Weights, raft_large
 
+from research_core.compact_storage import raft_num_pairs, save_compact_raft
+
 
 def compute_fb_occlusion_mask(
     flow_fwd: torch.Tensor,
@@ -48,19 +50,21 @@ def precompute_sequence_raft(
     y4m_path: Path,
     out_path: Path,
     max_frames: int = 120,
-    batch_size: int = 8,
+    batch_size: int = 40,
     proc_h: int = 544,
     proc_w: int = 960,
     device: torch.device = torch.device("cuda"),
+    compact: bool = True,
 ) -> dict:
-    """Load display-ordered frames from y4m_path and save flow_{t->t-1} (fp16) + valid_mask (uint8)."""
+    """Load display-ordered frames from y4m_path and save flow_{t->t-1} + valid_mask."""
     if out_path.exists():
         data = torch.load(out_path, map_location="cpu", weights_only=True)
-        return {"path": str(out_path), "pairs": int(data["flow"].shape[0]), "status": "cached"}
+        return {"path": str(out_path), "pairs": raft_num_pairs(data), "status": "cached"}
 
     frames = []
     with av.open(str(y4m_path)) as container:
         stream = container.streams.video[0]
+        stream.thread_type = "AUTO"
         for idx, frame in enumerate(container.decode(stream)):
             if idx >= max_frames:
                 break
@@ -101,9 +105,12 @@ def precompute_sequence_raft(
     flow_cat = torch.cat(flows, dim=0)
     mask_cat = torch.cat(masks, dim=0)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_suffix(".pt.tmp")
-    torch.save({"flow": flow_cat, "valid_mask": mask_cat, "base_size": (540, 960)}, tmp_path)
-    tmp_path.replace(out_path)
+    if compact:
+        save_compact_raft(flow_cat, mask_cat, out_path)
+    else:
+        tmp_path = out_path.with_suffix(".pt.tmp")
+        torch.save({"flow": flow_cat, "valid_mask": mask_cat, "base_size": (540, 960)}, tmp_path)
+        tmp_path.replace(out_path)
     return {"path": str(out_path), "pairs": int(flow_cat.shape[0]), "status": "computed"}
 
 
@@ -112,7 +119,7 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, default=Path("/root/workspace/video-chaofen/manifests/dataset_manifest.json"))
     parser.add_argument("--out-dir", type=Path, default=Path("/root/workspace/video-chaofen/dataset/raft_flow"))
     parser.add_argument("--max-frames", type=int, default=120)
-    parser.add_argument("--batch-size", type=int, default=12)
+    parser.add_argument("--batch-size", type=int, default=40)
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
