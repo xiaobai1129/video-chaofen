@@ -1,0 +1,32 @@
+# Stage 1 & Stage 5 Encoding Recipe Grid (VOD & Live VBV)
+color_contract:
+  primaries: bt709
+  transfer: bt709
+  matrix: bt709
+  range: tv # Limited range Y in [16, 235], UV in [16, 240]
+  chroma_sample_location: left
+
+resolutions:
+  360p: [640, 360]
+  540p: [960, 540]
+  720p: [1280, 720]
+  1080p: [1920, 1080]
+
+vod:
+  gop_seconds: 2.0
+  bframes: 3
+  crfs: [22, 26, 30, 34, 38]
+  x264_preset: medium
+  x265_preset: medium
+
+live_vbv:
+  gop_seconds: 2.0
+  bframes: 0
+  crfs: [26, 32, 36]
+  x264_preset: veryfast
+  x265_preset: veryfast
+  vbv_kbps:
+    360p: [450, 900]
+    540p: [900, 1800]
+    720p: [1800, 3600]
+    1080p: [3600, 7200]
