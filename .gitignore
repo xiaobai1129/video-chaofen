@@ -44,6 +44,9 @@ outputs/
 *.264
 *.265
 
+# Compiled binaries & large tools
+tools/vmaf
+
 # Python & IDE caches
 __pycache__/
 *.py[cod]

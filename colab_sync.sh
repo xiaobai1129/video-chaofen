@@ -73,12 +73,15 @@ sync_to_gdrive() {
     mkdir -p "${LOCAL_ROOT}"/{src,dataset,checkpoints,logs,outputs}
     mkdir -p "${GDRIVE_ROOT}"/{src,dataset,checkpoints,logs,outputs}
 
-    # Source code & root docs
-    if [ -d "${LOCAL_ROOT}/src" ]; then
-        rsync -a --update --exclude='__pycache__' --exclude='*.pyc' --exclude='*.tmp*' \
-            "${LOCAL_ROOT}/src/" "${GDRIVE_ROOT}/src/" 2>/dev/null || \
-            cp -ruf "${LOCAL_ROOT}/src/"* "${GDRIVE_ROOT}/src/" 2>/dev/null || true
-    fi
+    # Source code, configs, manifests, scripts, tools & root docs
+    for code_dir in src manifests configs scripts research_core client_sdk abr_simulator reports tools; do
+        if [ -d "${LOCAL_ROOT}/${code_dir}" ]; then
+            mkdir -p "${GDRIVE_ROOT}/${code_dir}"
+            rsync -a --update --exclude='__pycache__' --exclude='*.pyc' --exclude='*.tmp*' \
+                "${LOCAL_ROOT}/${code_dir}/" "${GDRIVE_ROOT}/${code_dir}/" 2>/dev/null || \
+                cp -ruf "${LOCAL_ROOT}/${code_dir}/"* "${GDRIVE_ROOT}/${code_dir}/" 2>/dev/null || true
+        fi
+    done
     sync_root_files "${LOCAL_ROOT}" "${GDRIVE_ROOT}"
     sync_dataset_manifests "${LOCAL_ROOT}" "${GDRIVE_ROOT}"
 
@@ -118,13 +121,10 @@ while true; do
     [ -d "\${GDRIVE_ROOT}" ] || continue
     mkdir -p "\${GDRIVE_ROOT}"/{src,dataset,checkpoints,logs,outputs} 2>/dev/null || true
 
-    if [ -d "\${LOCAL_ROOT}/src" ]; then
-        rsync -a --update --exclude='__pycache__' --exclude='*.pyc' --exclude='*.tmp*' \
-            "\${LOCAL_ROOT}/src/" "\${GDRIVE_ROOT}/src/" 2>/dev/null || true
-    fi
-    for subdir in checkpoints logs outputs; do
+    for subdir in src manifests configs scripts research_core client_sdk abr_simulator reports checkpoints logs outputs; do
         if [ -d "\${LOCAL_ROOT}/\${subdir}" ]; then
-            rsync -a --update --inplace --exclude='*.tmp*' --exclude='*.pid' \
+            mkdir -p "\${GDRIVE_ROOT}/\${subdir}" 2>/dev/null || true
+            rsync -a --update --inplace --exclude='__pycache__' --exclude='*.pyc' --exclude='*.tmp*' --exclude='*.pid' \
                 "\${LOCAL_ROOT}/\${subdir}/" "\${GDRIVE_ROOT}/\${subdir}/" 2>/dev/null || true
         fi
     done
@@ -212,12 +212,16 @@ restore_from_gdrive() {
     mkdir -p "${LOCAL_ROOT}"/{src,dataset,checkpoints,logs,outputs}
     mkdir -p "${GDRIVE_ROOT}"/{src,dataset,checkpoints,logs,outputs}
 
-    # 1. Restore source code & root docs
-    echo "[1/6] 恢复源码与文档..."
-    if [ -d "${GDRIVE_ROOT}/src" ]; then
-        rsync -a --update --exclude='__pycache__' "${GDRIVE_ROOT}/src/" "${LOCAL_ROOT}/src/" 2>/dev/null || \
-            cp -ruf "${GDRIVE_ROOT}/src/"* "${LOCAL_ROOT}/src/" 2>/dev/null || true
-    fi
+    # 1. Restore source code, configs, manifests, scripts, tools & root docs
+    echo "[1/6] 恢复源码、配置、清单与文档..."
+    for code_dir in src manifests configs scripts research_core client_sdk abr_simulator reports tools; do
+        if [ -d "${GDRIVE_ROOT}/${code_dir}" ]; then
+            mkdir -p "${LOCAL_ROOT}/${code_dir}"
+            rsync -a --update --exclude='__pycache__' "${GDRIVE_ROOT}/${code_dir}/" "${LOCAL_ROOT}/${code_dir}/" 2>/dev/null || \
+                cp -ruf "${GDRIVE_ROOT}/${code_dir}/"* "${LOCAL_ROOT}/${code_dir}/" 2>/dev/null || true
+        fi
+    done
+    chmod +x "${LOCAL_ROOT}/tools/vmaf" 2>/dev/null || true
     sync_root_files "${GDRIVE_ROOT}" "${LOCAL_ROOT}"
     chmod +x "${LOCAL_ROOT}/colab_sync.sh" 2>/dev/null || true
 
