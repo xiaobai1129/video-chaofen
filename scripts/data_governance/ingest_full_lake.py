@@ -14,6 +14,7 @@ Processes clips in streaming fashion with a strict local-disk free-space guard (
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shutil
@@ -201,7 +202,8 @@ def ingest_one_clip(
         ("720p", "libx265", "vod", {"crf": 28}),
         ("720p", "libx264", "live", {"kbps": 1800}),
     ]
-    for res_label, codec, mode, param in job_specs:
+    def _run_encode_and_cache(spec: tuple[str, str, str, dict]) -> dict:
+        res_label, codec, mode, param = spec
         tag = f"crf{param['crf']}" if mode == "vod" else f"vbv{param['kbps']}k"
         stream_id = f"{cid}_{res_label}_{codec}_{mode}_{tag}"
         tmp_mp4 = tmp_dir / f"{stream_id}.mp4"
@@ -231,7 +233,10 @@ def ingest_one_clip(
         enc_local = ROOT / "dataset" / "encoded" / split / f"{stream_id}.mp4"
         final_enc = store_with_disk_guard(tmp_mp4, enc_local, f"encoded/{split}/{stream_id}.mp4")
         rec["encoded_path"] = str(final_enc)
-        streams_out.append(rec)
+        return rec
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as enc_pool:
+        streams_out.extend(list(enc_pool.map(_run_encode_and_cache, job_specs)))
 
     manifest_map[cid] = {
         "source_content_id": cid,
