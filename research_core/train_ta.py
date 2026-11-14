@@ -1,0 +1,232 @@
+"""Stage 3: Train Single-Frame Teacher Assistant (TA-Net, ~1.17M params) on RTX PRO 6000 96G.
+
+Features:
+- BF16 mixed precision + large context patches + short temporal window (T=3) for L_temporal
+- Auto-resume from checkpoints/ta_x{scale}_latest.pt
+- Atomic epoch-end sync to Google Drive via src/gdrive_sync.py
+- Val evaluation vs Lanczos3 & AMD FSR 1.0
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import time
+from pathlib import Path
+
+import torch
+from torch.utils.data import DataLoader
+
+from client_sdk.baselines.fsr1 import FSR1Baseline, lanczos3_upscale
+from research_core.dataset import CodecSRClipDataset
+from research_core.losses_distill.losses import (
+    CharbonnierLoss,
+    EdgeGradientLoss,
+    FFTFreqLoss,
+    OcclusionTemporalLoss,
+)
+from research_core.upper_bound.models import TANet
+from scripts.eval_protocol.metrics import compute_e_temporal, compute_psnr
+from src.gdrive_sync import sync_epoch_to_gdrive
+
+
+PROJECT_ROOT = Path("/root/workspace/video-chaofen")
+
+
+@torch.no_grad()
+def evaluate_ta(
+    model: TANet,
+    val_loader: DataLoader,
+    fsr1: FSR1Baseline,
+    device: torch.device,
+) -> dict[str, float]:
+    model.eval()
+    psnr_ta, psnr_lanc, psnr_fsr = [], [], []
+    etemp_ta, etemp_fsr = [], []
+
+    for batch in val_loader:
+        lr = batch["lr"].to(device)        # (B, T, 1, h, w)
+        gt = batch["gt"].to(device)        # (B, T, 1, H, W)
+        flow = batch["flow"].to(device)    # (B, T-1, 2, H, W)
+        mask = batch["valid_mask"].to(device)
+        prior = batch["prior"].to(device)
+        b, t = lr.shape[:2]
+
+        preds_ta = []
+        preds_fsr = []
+        for i in range(t):
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                p_ta = model(lr[:, i], prior).float()
+            p_la = lanczos3_upscale(lr[:, i], model.scale)
+            p_fs = fsr1(lr[:, i])
+            preds_ta.append(p_ta)
+            preds_fsr.append(p_fs)
+
+            for bi in range(b):
+                gt_u8 = (gt[bi, i, 0].cpu().numpy() * 255.0).round().clip(0, 255)
+                psnr_ta.append(compute_psnr((p_ta[bi, 0].cpu().numpy() * 255.0).round().clip(0, 255), gt_u8))
+                psnr_lanc.append(compute_psnr((p_la[bi, 0].cpu().numpy() * 255.0).round().clip(0, 255), gt_u8))
+                psnr_fsr.append(compute_psnr((p_fs[bi, 0].cpu().numpy() * 255.0).round().clip(0, 255), gt_u8))
+
+        for i in range(1, t):
+            etemp_ta.append(compute_e_temporal(preds_ta[i], preds_ta[i - 1], gt[:, i], gt[:, i - 1], flow[:, i - 1], mask[:, i - 1]))
+            etemp_fsr.append(compute_e_temporal(preds_fsr[i], preds_fsr[i - 1], gt[:, i], gt[:, i - 1], flow[:, i - 1], mask[:, i - 1]))
+
+    return {
+        "val_psnr_ta": sum(psnr_ta) / len(psnr_ta),
+        "val_psnr_lanczos": sum(psnr_lanc) / len(psnr_lanc),
+        "val_psnr_fsr1": sum(psnr_fsr) / len(psnr_fsr),
+        "val_etemp_ta": sum(etemp_ta) / len(etemp_ta),
+        "val_etemp_fsr1": sum(etemp_fsr) / len(etemp_fsr),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Train Stage 3 TA-Net")
+    parser.add_argument("--res", default="540p", choices=["540p", "720p"])
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--lr-patch", type=int, default=192)
+    parser.add_argument("--samples-per-epoch", type=int, default=1600)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--resume", action="store_true")
+    args = parser.parse_args()
+
+    scale = 2.0 if args.res == "540p" else 1.5
+    tag = f"ta_{args.res}"
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    train_ds = CodecSRClipDataset(
+        streams_jsonl=PROJECT_ROOT / "manifests" / "encoded_streams.jsonl",
+        manifest_json=PROJECT_ROOT / "manifests" / "dataset_manifest.json",
+        raft_dir=PROJECT_ROOT / "dataset" / "raft_flow",
+        split="train",
+        res_label=args.res,
+        clip_len=3,
+        lr_patch=args.lr_patch,
+        samples_per_epoch=args.samples_per_epoch,
+        cache_dir=PROJECT_ROOT / "dataset" / "y_cache",
+    )
+    val_ds = CodecSRClipDataset(
+        streams_jsonl=PROJECT_ROOT / "manifests" / "encoded_streams.jsonl",
+        manifest_json=PROJECT_ROOT / "manifests" / "dataset_manifest.json",
+        raft_dir=PROJECT_ROOT / "dataset" / "raft_flow",
+        split="val",
+        res_label=args.res,
+        clip_len=3,
+        cache_dir=PROJECT_ROOT / "dataset" / "y_cache",
+    )
+
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=4, pin_memory=True, drop_last=True)
+    val_loader = DataLoader(val_ds, batch_size=1, shuffle=False, num_workers=2)
+
+    model = TANet(scale=scale, channels=64, num_blocks=10, use_prior=True).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
+
+    l_char = CharbonnierLoss()
+    l_fft = FFTFreqLoss()
+    l_edge = EdgeGradientLoss()
+    l_temp = OcclusionTemporalLoss()
+    fsr1 = FSR1Baseline(scale=scale).to(device)
+
+    ckpt_dir = PROJECT_ROOT / "checkpoints"
+    logs_dir = PROJECT_ROOT / "logs"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    latest_ckpt = ckpt_dir / f"{tag}_latest.pt"
+    best_ckpt = ckpt_dir / f"{tag}_best.pt"
+    csv_path = logs_dir / f"{tag}_metrics.csv"
+
+    start_epoch = 1
+    best_psnr = -1.0
+    if args.resume and latest_ckpt.exists():
+        state = torch.load(latest_ckpt, map_location=device, weights_only=False)
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+        scheduler.load_state_dict(state["scheduler"])
+        start_epoch = state["epoch"] + 1
+        best_psnr = state.get("best_psnr", -1.0)
+        print(f"[Resume] Loaded {latest_ckpt} at epoch {state['epoch']} (best_psnr={best_psnr:.3f})", flush=True)
+
+    if not csv_path.exists():
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(["epoch", "train_loss", "val_psnr_ta", "val_psnr_fsr1", "val_psnr_lanczos", "val_etemp_ta", "val_etemp_fsr1", "epoch_sec", "max_vram_gb"])
+
+    for epoch in range(start_epoch, args.epochs + 1):
+        t_start = time.time()
+        model.train()
+        total_loss = 0.0
+        torch.cuda.reset_peak_memory_stats(device)
+
+        for step, batch in enumerate(train_loader, 1):
+            lr = batch["lr"].to(device, non_blocking=True)
+            gt = batch["gt"].to(device, non_blocking=True)
+            flow = batch["flow"].to(device, non_blocking=True)
+            mask = batch["valid_mask"].to(device, non_blocking=True)
+            prior = batch["prior"].to(device, non_blocking=True)
+
+            optimizer.zero_grad(set_to_none=True)
+            preds = []
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                for i in range(lr.shape[1]):
+                    preds.append(model(lr[:, i], prior))
+                pred_seq = torch.stack(preds, dim=1)
+                loss = l_char(pred_seq, gt) + 0.05 * l_fft(pred_seq.flatten(0, 1), gt.flatten(0, 1)) + 0.1 * l_edge(pred_seq.flatten(0, 1), gt.flatten(0, 1))
+                # Temporal warping loss across adjacent frames
+                lt = 0.0
+                for i in range(1, lr.shape[1]):
+                    lt = lt + l_temp(preds[i], preds[i - 1], gt[:, i], gt[:, i - 1], flow[:, i - 1], mask[:, i - 1])
+                loss = loss + 0.25 * (lt / max(1, lr.shape[1] - 1))
+
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            total_loss += float(loss.item())
+
+        scheduler.step()
+        avg_loss = total_loss / len(train_loader)
+        val_metrics = evaluate_ta(model, val_loader, fsr1, device)
+        elapsed = time.time() - t_start
+        vram_gb = torch.cuda.max_memory_reserved(device) / (1024**3)
+
+        print(
+            f"[TA-{args.res}] Ep {epoch:03d}/{args.epochs} | loss={avg_loss:.4f} | "
+            f"TA={val_metrics['val_psnr_ta']:.3f}dB vs FSR1={val_metrics['val_psnr_fsr1']:.3f}dB vs Lanc={val_metrics['val_psnr_lanczos']:.3f}dB | "
+            f"Etemp={val_metrics['val_etemp_ta']:.5f} | {elapsed:.1f}s | VRAM={vram_gb:.2f}GB",
+            flush=True,
+        )
+
+        with open(csv_path, "a", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow([
+                epoch,
+                round(avg_loss, 6),
+                round(val_metrics["val_psnr_ta"], 4),
+                round(val_metrics["val_psnr_fsr1"], 4),
+                round(val_metrics["val_psnr_lanczos"], 4),
+                round(val_metrics["val_etemp_ta"], 6),
+                round(val_metrics["val_etemp_fsr1"], 6),
+                round(elapsed, 2),
+                round(vram_gb, 2),
+            ])
+
+        ckpt_payload = {
+            "epoch": epoch,
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict(),
+            "best_psnr": max(best_psnr, val_metrics["val_psnr_ta"]),
+            "val_metrics": val_metrics,
+        }
+        torch.save(ckpt_payload, latest_ckpt)
+        extra_sync = [f"checkpoints/{tag}_latest.pt", f"logs/{tag}_metrics.csv"]
+        if val_metrics["val_psnr_ta"] > best_psnr:
+            best_psnr = val_metrics["val_psnr_ta"]
+            torch.save(ckpt_payload, best_ckpt)
+            extra_sync.append(f"checkpoints/{tag}_best.pt")
+
+        sync_epoch_to_gdrive(PROJECT_ROOT, extra_rel_paths=extra_sync)
+
+
+if __name__ == "__main__":
+    main()
