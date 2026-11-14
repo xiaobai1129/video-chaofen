@@ -184,6 +184,8 @@ class ClientSRNet(nn.Module):
         self.body = nn.ModuleList(blocks)
         self.film = FiLMConditioner(channels) if use_prior else None
         self.tail = nn.Conv2d(channels, out_ch, kernel_size=3, padding=1, bias=True)
+        nn.init.normal_(self.tail.weight, mean=0.0, std=1e-3)
+        nn.init.zeros_(self.tail.bias)
         self.shuffle = nn.PixelShuffle(self.shuffle_factor)
 
     def forward(self, x: torch.Tensor, prior: torch.Tensor | None = None) -> torch.Tensor:

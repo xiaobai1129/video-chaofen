@@ -42,9 +42,10 @@ PROJECT_ROOT = Path("/root/workspace/video-chaofen")
 
 
 @torch.no_grad()
-def update_ema(ema_model: torch.nn.Module, model: torch.nn.Module, decay: float = 0.999) -> None:
+def update_ema(ema_model: torch.nn.Module, model: torch.nn.Module, step: int, decay: float = 0.999) -> None:
+    eff_decay = min(decay, (1.0 + step) / (10.0 + step))
     for p_ema, p in zip(ema_model.parameters(), model.parameters()):
-        p_ema.data.mul_(decay).add_(p.data, alpha=1.0 - decay)
+        p_ema.data.mul_(eff_decay).add_(p.data, alpha=1.0 - eff_decay)
 
 
 @torch.no_grad()
@@ -267,10 +268,10 @@ def main() -> None:
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
-            update_ema(ema_model, model, decay=0.999)
+            global_step += 1
+            update_ema(ema_model, model, step=global_step, decay=0.999)
             total_loss += float(loss.item())
             steps_ran += 1
-            global_step += 1
 
             now = time.time()
             if (args.save_every_steps > 0 and step % args.save_every_steps == 0) or (now - last_save_time >= args.save_every_sec):

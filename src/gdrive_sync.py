@@ -149,10 +149,11 @@ def restore_rng_state(state: dict[str, Any] | None) -> None:
     if "numpy" in state:
         np.random.set_state(state["numpy"])
     if "torch_cpu" in state:
-        torch.set_rng_state(state["torch_cpu"])
+        torch.set_rng_state(state["torch_cpu"].cpu().to(torch.uint8))
     if "torch_cuda" in state and torch.cuda.is_available():
         try:
-            torch.cuda.set_rng_state_all(state["torch_cuda"])
+            cuda_states = [s.cpu().to(torch.uint8) for s in state["torch_cuda"]]
+            torch.cuda.set_rng_state_all(cuda_states)
         except Exception:
             pass
 
