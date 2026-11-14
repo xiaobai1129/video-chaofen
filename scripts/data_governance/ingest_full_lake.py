@@ -321,7 +321,7 @@ def ingest_one_clip(
             tmp_raft = tmp_dir / f"{cid}_raft.pt"
             try:
                 precompute_sequence_raft(
-                    raft_model, norm_y4m, tmp_raft, max_frames=max_frames, batch_size=40, compact=True
+                    raft_model, norm_y4m, tmp_raft, max_frames=max_frames, batch_size=16, compact=True
                 )
                 _atomic_move_file(tmp_raft, raft_local)
             finally:

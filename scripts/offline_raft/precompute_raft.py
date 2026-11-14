@@ -50,7 +50,7 @@ def precompute_sequence_raft(
     y4m_path: Path,
     out_path: Path,
     max_frames: int = 120,
-    batch_size: int = 40,
+    batch_size: int = 16,
     proc_h: int = 544,
     proc_w: int = 960,
     device: torch.device = torch.device("cuda"),
@@ -119,7 +119,7 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, default=Path("/root/workspace/video-chaofen/manifests/dataset_manifest.json"))
     parser.add_argument("--out-dir", type=Path, default=Path("/root/workspace/video-chaofen/dataset/raft_flow"))
     parser.add_argument("--max-frames", type=int, default=120)
-    parser.add_argument("--batch-size", type=int, default=40)
+    parser.add_argument("--batch-size", type=int, default=16)
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
