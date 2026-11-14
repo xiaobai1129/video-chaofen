@@ -65,6 +65,7 @@ backup_git_repo() {
     if [ -d "${LOCAL_ROOT}/.git" ]; then
         tar -czf "${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" -C "${LOCAL_ROOT}" .git 2>/dev/null && \
             mv -f "${GDRIVE_ROOT}/git_repo_backup.tar.gz.tmp" "${GDRIVE_ROOT}/git_repo_backup.tar.gz"
+        rsync -a --delete "${LOCAL_ROOT}/.git/" "${GDRIVE_ROOT}/.git/" 2>/dev/null || true
     fi
 }
 

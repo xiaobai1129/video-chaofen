@@ -58,4 +58,5 @@ __pycache__/
 .DS_Store
 *.swp
 *.swo
+.gitconfig
 git_repo_backup.tar.gz
