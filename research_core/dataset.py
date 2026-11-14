@@ -70,45 +70,47 @@ class CodecSRClipDataset(Dataset):
         if not self.streams:
             raise RuntimeError(f"No streams found for split={split}, res={res_label}")
 
-        self.gt_cache: dict[str, torch.Tensor] = {}
-        self.lr_cache: dict[str, torch.Tensor] = {}
-        self.raft_cache: dict[str, dict] = {}
+        self.gt_paths: dict[str, Path] = {}
+        self.lr_paths: dict[str, Path] = {}
+        self.raft_paths: dict[str, Path] = {}
+        self._mmap_cache: dict[str, torch.Tensor | dict] = {}
 
-        if cache_dir is not None:
-            cache_dir.mkdir(parents=True, exist_ok=True)
+        if cache_dir is None:
+            cache_dir = Path("/root/workspace/video-chaofen/dataset/y_cache")
+        cache_dir.mkdir(parents=True, exist_ok=True)
 
-        # Preload GT & RAFT per source_content_id
+        # Build .pt Y-plane caches on disk if missing, but store only Paths (mmap-loaded on demand)
         cids = sorted({s["source_content_id"] for s in self.streams})
         for cid in cids:
-            gt_cache_file = cache_dir / f"gt_{cid}_{max_frames}.pt" if cache_dir else None
-            if gt_cache_file and gt_cache_file.exists():
-                self.gt_cache[cid] = torch.load(gt_cache_file, map_location="cpu", weights_only=True)
-            else:
+            gt_cache_file = cache_dir / f"gt_{cid}_{max_frames}.pt"
+            if not gt_cache_file.exists():
                 y_gt = decode_y_planes_uint8(Path(manifest[cid]["file_path"]), max_frames=max_frames)
-                self.gt_cache[cid] = y_gt
-                if gt_cache_file:
-                    tmp_f = gt_cache_file.with_suffix(".pt.tmp")
-                    torch.save(y_gt, tmp_f)
-                    tmp_f.replace(gt_cache_file)
+                tmp_f = gt_cache_file.with_suffix(".pt.tmp")
+                torch.save(y_gt, tmp_f)
+                tmp_f.replace(gt_cache_file)
+            self.gt_paths[cid] = gt_cache_file
 
             raft_p = raft_dir / f"{cid}_raft.pt"
             if raft_p.exists():
-                self.raft_cache[cid] = torch.load(raft_p, map_location="cpu", weights_only=True)
+                self.raft_paths[cid] = raft_p
 
-        # Preload LR decoded Y-planes
         for s in self.streams:
             enc_p = Path(s["encoded_path"])
             key = str(enc_p)
-            lr_cache_file = cache_dir / f"lr_{enc_p.stem}_{max_frames}.pt" if cache_dir else None
-            if lr_cache_file and lr_cache_file.exists():
-                self.lr_cache[key] = torch.load(lr_cache_file, map_location="cpu", weights_only=True)
-            else:
+            lr_cache_file = cache_dir / f"lr_{enc_p.stem}_{max_frames}.pt"
+            if not lr_cache_file.exists():
                 y_lr = decode_y_planes_uint8(enc_p, max_frames=max_frames)
-                self.lr_cache[key] = y_lr
-                if lr_cache_file:
-                    tmp_f = lr_cache_file.with_suffix(".pt.tmp")
-                    torch.save(y_lr, tmp_f)
-                    tmp_f.replace(lr_cache_file)
+                tmp_f = lr_cache_file.with_suffix(".pt.tmp")
+                torch.save(y_lr, tmp_f)
+                tmp_f.replace(lr_cache_file)
+            self.lr_paths[key] = lr_cache_file
+
+    def _get_mmap(self, path: Path) -> torch.Tensor | dict:
+        k = str(path)
+        if k not in self._mmap_cache:
+            # mmap=True shares OS page cache across all MPS processes & DataLoader workers (near-zero RSS)
+            self._mmap_cache[k] = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+        return self._mmap_cache[k]
 
     def __len__(self) -> int:
         return self.samples_per_epoch if self.split == "train" else len(self.streams)
@@ -120,8 +122,8 @@ class CodecSRClipDataset(Dataset):
             s = self.streams[idx]
 
         cid = s["source_content_id"]
-        lr_vid = self.lr_cache[s["encoded_path"]]
-        gt_vid = self.gt_cache[cid]
+        lr_vid = self._get_mmap(self.lr_paths[s["encoded_path"]])
+        gt_vid = self._get_mmap(self.gt_paths[cid])
         n_frames = min(lr_vid.shape[0], gt_vid.shape[0])
 
         if self.split == "train":
@@ -137,7 +139,7 @@ class CodecSRClipDataset(Dataset):
             lr_clip = lr_vid[t0 : t0 + self.clip_len, y0 : y0 + self.lr_patch, x0 : x0 + self.lr_patch].unsqueeze(1).float() / 255.0
             gt_clip = gt_vid[t0 : t0 + self.clip_len, hy0 : hy0 + self.hr_patch, hx0 : hx0 + self.hr_patch].unsqueeze(1).float() / 255.0
 
-            raft = self.raft_cache.get(cid)
+            raft = self._get_mmap(self.raft_paths[cid]) if cid in self.raft_paths else None
             if raft is not None and t0 + self.clip_len - 1 <= raft["flow"].shape[0]:
                 # RAFT stored at 540x960 -> scale to 1080p (x2) and crop HR region
                 fy0, fx0 = hy0 // 2, hx0 // 2
@@ -154,7 +156,7 @@ class CodecSRClipDataset(Dataset):
             t0 = min(10, max(0, n_frames - self.clip_len))
             lr_clip = lr_vid[t0 : t0 + self.clip_len].unsqueeze(1).float() / 255.0
             gt_clip = gt_vid[t0 : t0 + self.clip_len].unsqueeze(1).float() / 255.0
-            raft = self.raft_cache.get(cid)
+            raft = self._get_mmap(self.raft_paths[cid]) if cid in self.raft_paths else None
             if raft is not None and t0 + self.clip_len - 1 <= raft["flow"].shape[0]:
                 flow_sub = raft["flow"][t0 : t0 + self.clip_len - 1].float()
                 mask_sub = raft["valid_mask"][t0 : t0 + self.clip_len - 1].float()

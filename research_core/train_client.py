@@ -156,8 +156,8 @@ def main() -> None:
         cache_dir=PROJECT_ROOT / "dataset" / "y_cache",
     )
 
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=4, pin_memory=True, drop_last=True)
-    val_loader = DataLoader(val_ds, batch_size=1, shuffle=False, num_workers=2)
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=2, pin_memory=True, drop_last=True)
+    val_loader = DataLoader(val_ds, batch_size=1, shuffle=False, num_workers=0)
 
     model = build_client_model(tier=args.tier, scale=scale, use_prior=use_prior).to(device)
     ema_model = copy.deepcopy(model).eval()
