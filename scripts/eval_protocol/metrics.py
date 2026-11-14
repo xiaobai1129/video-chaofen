@@ -147,7 +147,7 @@ def compute_pchip_bdrate(
     keep_t = np.concatenate(([True], np.diff(qt) > 1e-6))
     qt, rt = qt[keep_t], rt[keep_t]
 
-    if len(qa) < 2 or len(qt) < 2:
+    if len(qa) < 2 or len(qt) < 2 or np.any(ra <= 0) or np.any(rt <= 0):
         return {"valid": False, "bd_rate_pct": None, "q_min": None, "q_max": None}
 
     q_min = float(max(qa.min(), qt.min()))

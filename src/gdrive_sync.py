@@ -11,10 +11,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import shutil
 import time
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 
 DEFAULT_PROJECT_NAME = "video-chaofen"
@@ -100,6 +101,60 @@ def atomic_write_text(dst: Path, content: str, encoding: str = "utf-8") -> None:
 def atomic_write_json(dst: Path, payload: dict, indent: int = 2) -> None:
     """Atomically write a JSON payload to dst."""
     atomic_write_text(dst, json.dumps(payload, ensure_ascii=False, indent=indent) + "\n")
+
+
+def atomic_torch_save(payload: Any, dst: Path) -> None:
+    """Atomically save a PyTorch checkpoint locally via .tmp.<pid> + os.replace()."""
+    import torch
+
+    dst = Path(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dst = dst.with_name(f"{dst.name}.tmp.{os.getpid()}")
+    try:
+        torch.save(payload, tmp_dst)
+        os.replace(tmp_dst, dst)
+    except Exception:
+        if tmp_dst.exists():
+            try:
+                tmp_dst.unlink()
+            except OSError:
+                pass
+        raise
+
+
+def capture_rng_state() -> dict[str, Any]:
+    """Capture Python, NumPy, and PyTorch CPU/CUDA RNG states for exact resume."""
+    import numpy as np
+    import torch
+
+    state: dict[str, Any] = {
+        "python": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch_cpu": torch.get_rng_state(),
+    }
+    if torch.cuda.is_available():
+        state["torch_cuda"] = torch.cuda.get_rng_state_all()
+    return state
+
+
+def restore_rng_state(state: dict[str, Any] | None) -> None:
+    """Restore Python, NumPy, and PyTorch CPU/CUDA RNG states if present."""
+    if not state:
+        return
+    import numpy as np
+    import torch
+
+    if "python" in state:
+        random.setstate(state["python"])
+    if "numpy" in state:
+        np.random.set_state(state["numpy"])
+    if "torch_cpu" in state:
+        torch.set_rng_state(state["torch_cpu"])
+    if "torch_cuda" in state and torch.cuda.is_available():
+        try:
+            torch.cuda.set_rng_state_all(state["torch_cuda"])
+        except Exception:
+            pass
 
 
 def sync_files_to_gdrive(

@@ -56,13 +56,11 @@ class TANet(nn.Module):
                 nn.PixelShuffle(2),
             )
         elif abs(self.scale - 1.5) < 1e-4:
-            # 3x up after 2x downsample or direct 3/2 resampling
-            self.up = nn.Sequential(
+            self.up_conv = nn.Sequential(
                 nn.Conv2d(channels, channels, 3, padding=1),
                 nn.SiLU(inplace=True),
-                nn.Upsample(scale_factor=1.5, mode="bicubic", align_corners=False),
-                nn.Conv2d(channels, 1, 3, padding=1),
             )
+            self.up_out = nn.Conv2d(channels, 1, 3, padding=1)
         else:
             raise ValueError(f"Unsupported scale {scale}")
 
@@ -78,7 +76,11 @@ class TANet(nn.Module):
             if self.film is not None and i == len(self.blocks) // 2:
                 f = self.film(f, prior)
         f = f0 + self.fusion(f)
-        return (base + self.up(f)).clamp(0.0, 1.0)
+        if hasattr(self, "up"):
+            res = self.up(f)
+        else:
+            res = self.up_out(F.interpolate(self.up_conv(f), size=(out_h, out_w), mode="bicubic", align_corners=False))
+        return (base + res).clamp(0.0, 1.0)
 
 
 class UpperBoundMultiFrameNet(nn.Module):

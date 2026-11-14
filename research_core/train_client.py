@@ -30,7 +30,12 @@ from research_core.losses_distill.losses import (
 )
 from research_core.upper_bound.models import TANet
 from scripts.eval_protocol.metrics import compute_e_temporal, compute_psnr, run_vmaf_y4m
-from src.gdrive_sync import sync_epoch_to_gdrive
+from src.gdrive_sync import (
+    atomic_torch_save,
+    capture_rng_state,
+    restore_rng_state,
+    sync_epoch_to_gdrive,
+)
 
 
 PROJECT_ROOT = Path("/root/workspace/video-chaofen")
@@ -119,6 +124,8 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=5e-4)
     parser.add_argument("--ta-ckpt", type=Path, default=None, help="Optional TA-Net checkpoint for Stage 4 distillation")
     parser.add_argument("--vmaf-every", type=int, default=5)
+    parser.add_argument("--save-every-steps", type=int, default=50, help="Save & sync checkpoint every N steps")
+    parser.add_argument("--save-every-sec", type=int, default=120, help="Save & sync checkpoint every T seconds")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
@@ -184,6 +191,8 @@ def main() -> None:
     csv_path = logs_dir / f"{tag}_metrics.csv"
 
     start_epoch = 1
+    resume_step_in_epoch = 0
+    global_step = 0
     best_psnr = -1.0
     if args.resume and latest_ckpt.exists():
         state = torch.load(latest_ckpt, map_location=device, weights_only=False)
@@ -191,9 +200,20 @@ def main() -> None:
         ema_model.load_state_dict(state["ema"])
         optimizer.load_state_dict(state["optimizer"])
         scheduler.load_state_dict(state["scheduler"])
-        start_epoch = state["epoch"] + 1
+        restore_rng_state(state.get("rng_state"))
         best_psnr = state.get("best_psnr", -1.0)
-        print(f"[Resume] {latest_ckpt} from epoch {state['epoch']} (best_psnr={best_psnr:.3f})", flush=True)
+        global_step = state.get("global_step", 0)
+        if state.get("epoch_completed", True):
+            start_epoch = state["epoch"] + 1
+            resume_step_in_epoch = 0
+        else:
+            start_epoch = state["epoch"]
+            resume_step_in_epoch = state.get("step_in_epoch", 0)
+        print(
+            f"[Resume] {latest_ckpt} at epoch={state['epoch']} step={resume_step_in_epoch} "
+            f"completed={state.get('epoch_completed', True)} (best_psnr={best_psnr:.3f})",
+            flush=True,
+        )
 
     if not csv_path.exists():
         with open(csv_path, "w", newline="", encoding="utf-8") as f:
@@ -203,15 +223,20 @@ def main() -> None:
             ])
 
     phase_b_start = max(1, args.epochs // 3)
+    last_save_time = time.time()
 
     for epoch in range(start_epoch, args.epochs + 1):
         t_start = time.time()
         model.train()
         total_loss = 0.0
+        steps_ran = 0
         phase = "B" if epoch >= phase_b_start else "A"
         torch.cuda.reset_peak_memory_stats(device)
 
-        for batch in train_loader:
+        skip_steps = resume_step_in_epoch if epoch == start_epoch else 0
+        for step, batch in enumerate(train_loader, 1):
+            if step <= skip_steps:
+                continue
             lr = batch["lr"].to(device, non_blocking=True)
             gt = batch["gt"].to(device, non_blocking=True)
             flow = batch["flow"].to(device, non_blocking=True)
@@ -244,9 +269,33 @@ def main() -> None:
             optimizer.step()
             update_ema(ema_model, model, decay=0.999)
             total_loss += float(loss.item())
+            steps_ran += 1
+            global_step += 1
 
+            now = time.time()
+            if (args.save_every_steps > 0 and step % args.save_every_steps == 0) or (now - last_save_time >= args.save_every_sec):
+                mid_payload = {
+                    "epoch": epoch,
+                    "step_in_epoch": step,
+                    "epoch_completed": False,
+                    "global_step": global_step,
+                    "model": model.state_dict(),
+                    "ema": ema_model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "scheduler": scheduler.state_dict(),
+                    "best_psnr": best_psnr,
+                    "tier": args.tier,
+                    "scale": scale,
+                    "use_prior": use_prior,
+                    "rng_state": capture_rng_state(),
+                }
+                atomic_torch_save(mid_payload, latest_ckpt)
+                sync_epoch_to_gdrive(PROJECT_ROOT, extra_rel_paths=[f"checkpoints/{tag}_latest.pt"])
+                last_save_time = now
+
+        resume_step_in_epoch = 0
         scheduler.step()
-        avg_loss = total_loss / len(train_loader)
+        avg_loss = total_loss / max(1, steps_ran)
         do_vmaf = (epoch % args.vmaf_every == 0) or (epoch == args.epochs) or (epoch == start_epoch)
         val_m = evaluate_client(ema_model, val_loader, fsr1, device, compute_vmaf=do_vmaf)
         elapsed = time.time() - t_start
@@ -281,6 +330,9 @@ def main() -> None:
 
         ckpt_payload = {
             "epoch": epoch,
+            "step_in_epoch": 0,
+            "epoch_completed": True,
+            "global_step": global_step,
             "model": model.state_dict(),
             "ema": ema_model.state_dict(),
             "optimizer": optimizer.state_dict(),
@@ -290,15 +342,17 @@ def main() -> None:
             "tier": args.tier,
             "scale": scale,
             "use_prior": use_prior,
+            "rng_state": capture_rng_state(),
         }
-        torch.save(ckpt_payload, latest_ckpt)
+        atomic_torch_save(ckpt_payload, latest_ckpt)
         extra_sync = [f"checkpoints/{tag}_latest.pt", f"logs/{tag}_metrics.csv"]
         if val_m["val_psnr_sr"] > best_psnr:
             best_psnr = val_m["val_psnr_sr"]
-            torch.save(ckpt_payload, best_ckpt)
+            atomic_torch_save(ckpt_payload, best_ckpt)
             extra_sync.append(f"checkpoints/{tag}_best.pt")
 
         sync_epoch_to_gdrive(PROJECT_ROOT, extra_rel_paths=extra_sync)
+        last_save_time = time.time()
 
 
 if __name__ == "__main__":

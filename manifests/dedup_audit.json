@@ -1,0 +1,8 @@
+{
+  "total_cross_split_pairs": 68,
+  "phash_threshold": 8,
+  "ssim_threshold": 0.85,
+  "flagged_count": 0,
+  "flagged_pairs": [],
+  "passed": true
+}

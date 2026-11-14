@@ -85,11 +85,13 @@ def encode_single_job(job: dict) -> dict:
     codec = job["codec"]
     mode = job["mode"]
 
-    vf_parts = []
     if (w, h) != (job["src_w"], job["src_h"]):
-        vf_parts.append(f"scale={w}:{h}:flags=lanczos+accurate_rnd+full_chroma_inp")
-    vf_parts.append("scale=out_color_matrix=bt709:out_range=tv")
-    vf = ",".join(vf_parts)
+        vf = (
+            f"scale={w}:{h}:flags=lanczos+accurate_rnd+full_chroma_inp"
+            ":in_color_matrix=bt709:in_range=tv:out_color_matrix=bt709:out_range=tv"
+        )
+    else:
+        vf = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
 
     cmd = [
         "ffmpeg", "-y", "-hide_banner",
@@ -134,11 +136,18 @@ def encode_single_job(job: dict) -> dict:
 
     cmd.append(str(out_path))
 
-    if not out_path.exists() or out_path.stat().st_size == 0:
+    qp_sidecar = out_path.with_suffix(".qp.json")
+    if not out_path.exists() or out_path.stat().st_size == 0 or not qp_sidecar.exists():
+        tmp_mp4 = out_path.with_name(f"{out_path.stem}.tmp{out_path.suffix}")
+        cmd[-1] = str(tmp_mp4)
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True)
-        log_text = proc.stdout
+        tmp_mp4.replace(out_path)
+        seg_qp, slice_qp = parse_qp_from_ffmpeg_log(proc.stdout, codec)
+        qp_sidecar.write_text(json.dumps({"segment_qp_mean": seg_qp, "slice_qp_proxy": slice_qp}), encoding="utf-8")
     else:
-        log_text = ""
+        qp_info = json.loads(qp_sidecar.read_text(encoding="utf-8"))
+        seg_qp = float(qp_info["segment_qp_mean"])
+        slice_qp = float(qp_info["slice_qp_proxy"])
 
     es_bytes, _, _, dec_frames = compute_es_bytes_and_qp(out_path, codec)
     if dec_frames != job["src_frames"]:
@@ -146,7 +155,6 @@ def encode_single_job(job: dict) -> dict:
             f"Frame count mismatch for {out_path}: decoded={dec_frames} != src={job['src_frames']}"
         )
 
-    seg_qp, slice_qp = parse_qp_from_ffmpeg_log(log_text, codec) if log_text else (float(job["crf"]), float(job["crf"]))
     duration_sec = job["src_frames"] / float(fps)
     es_bitrate_kbps = round((es_bytes * 8.0) / duration_sec / 1000.0, 3)
 

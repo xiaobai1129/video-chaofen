@@ -87,7 +87,9 @@ class CodecSRClipDataset(Dataset):
                 y_gt = decode_y_planes_uint8(Path(manifest[cid]["file_path"]), max_frames=max_frames)
                 self.gt_cache[cid] = y_gt
                 if gt_cache_file:
-                    torch.save(y_gt, gt_cache_file)
+                    tmp_f = gt_cache_file.with_suffix(".pt.tmp")
+                    torch.save(y_gt, tmp_f)
+                    tmp_f.replace(gt_cache_file)
 
             raft_p = raft_dir / f"{cid}_raft.pt"
             if raft_p.exists():
@@ -104,7 +106,9 @@ class CodecSRClipDataset(Dataset):
                 y_lr = decode_y_planes_uint8(enc_p, max_frames=max_frames)
                 self.lr_cache[key] = y_lr
                 if lr_cache_file:
-                    torch.save(y_lr, lr_cache_file)
+                    tmp_f = lr_cache_file.with_suffix(".pt.tmp")
+                    torch.save(y_lr, tmp_f)
+                    tmp_f.replace(lr_cache_file)
 
     def __len__(self) -> int:
         return self.samples_per_epoch if self.split == "train" else len(self.streams)
@@ -123,8 +127,8 @@ class CodecSRClipDataset(Dataset):
         if self.split == "train":
             t0 = random.randint(0, max(0, n_frames - self.clip_len))
             lr_h, lr_w = lr_vid.shape[-2:]
-            # Align crop coordinates cleanly for pixel grid
-            step = 2 if abs(self.scale - 1.5) < 1e-4 else 1
+            # Align crop coordinates cleanly so HR coords are always even (matching 540p RAFT grid)
+            step = 4 if abs(self.scale - 1.5) < 1e-4 else 2
             y0 = random.randrange(0, max(1, lr_h - self.lr_patch + 1), step)
             x0 = random.randrange(0, max(1, lr_w - self.lr_patch + 1), step)
             hy0 = int(round(y0 * self.scale))

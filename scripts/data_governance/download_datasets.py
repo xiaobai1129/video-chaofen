@@ -86,10 +86,19 @@ def generate_screen_content_y4m(out_path: Path, seed: int, num_frames: int = 60,
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
 
-    # Precompute dark gradient background
+    # Precompute distinct background & layout by seed
     grad_x = np.linspace(18, 64, w, dtype=np.float32)[None, :]
     grad_y = np.linspace(16, 48, h, dtype=np.float32)[:, None]
-    bg_base = np.stack([grad_x * 0.8 + grad_y * 0.4, grad_x * 0.4 + grad_y * 0.6, grad_y * 0.9], axis=-1)
+    if seed % 2 == 0:
+        bg_base = np.stack(
+            [grad_y * 1.4 + grad_x * 0.2, grad_x * 0.9 + grad_y * 0.3, grad_x * 0.3 + grad_y * 0.8],
+            axis=-1,
+        )
+    else:
+        bg_base = np.stack(
+            [grad_x * 0.8 + grad_y * 0.4, grad_x * 0.4 + grad_y * 0.6, grad_y * 0.9 + grad_x * 0.0],
+            axis=-1,
+        )
     bg_base = np.clip(bg_base, 0, 255).astype(np.uint8)
 
     barrage_texts = [
@@ -103,20 +112,38 @@ def generate_screen_content_y4m(out_path: Path, seed: int, num_frames: int = 60,
 
     for t in range(num_frames):
         frame = bg_base.copy()
-        # Crisp UI panel on left
-        cv2.rectangle(frame, (80, 120), (680, 960), (32, 36, 48), -1)
-        cv2.rectangle(frame, (80, 120), (680, 960), (90, 180, 255), 2)
-        for row in range(12):
-            cv2.putText(
-                frame,
-                f"def block_{row:02d}(x): return x * {t + row}",
-                (105, 180 + row * 60),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.75,
-                (220, 235, 245) if row % 2 == 0 else (140, 230, 160),
-                2,
-                cv2.LINE_AA,
-            )
+        if seed % 2 == 0:
+            # Right-hand dashboard + geometric circles for val
+            cv2.rectangle(frame, (1120, 80), (1840, 980), (48, 38, 32), -1)
+            cv2.rectangle(frame, (1120, 80), (1840, 980), (255, 190, 90), 3)
+            cv2.circle(frame, (520, 540), 220, (40, 140, 220), 4)
+            cv2.circle(frame, (520, 540), 140, (220, 90, 160), -1)
+            for row in range(10):
+                cv2.putText(
+                    frame,
+                    f"Metric[{row:02d}] = {(t * 17 + row * 31) % 997}",
+                    (1150, 150 + row * 75),
+                    cv2.FONT_HERSHEY_DUPLEX,
+                    0.85,
+                    (245, 225, 180),
+                    2,
+                    cv2.LINE_AA,
+                )
+        else:
+            # Crisp UI panel on left for train
+            cv2.rectangle(frame, (80, 120), (680, 960), (32, 36, 48), -1)
+            cv2.rectangle(frame, (80, 120), (680, 960), (90, 180, 255), 2)
+            for row in range(12):
+                cv2.putText(
+                    frame,
+                    f"def block_{row:02d}(x): return x * {t + row}",
+                    (105, 180 + row * 60),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.75,
+                    (220, 235, 245) if row % 2 == 0 else (140, 230, 160),
+                    2,
+                    cv2.LINE_AA,
+                )
         # Moving colorful barrage text
         for idx, (txt, color) in enumerate(barrage_texts):
             x_pos = (w - (t * speeds[idx] + idx * 350)) % (w + 600) - 300

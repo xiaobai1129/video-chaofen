@@ -51,9 +51,15 @@ Colab 断开通常来自四个原因：**浏览器前端空闲超时**、**TTY/S
 - 定期清理临时 `.tmp` 文件或无用中间权重，确保本地磁盘保留充足余量（至少留出 2 倍单次 Checkpoint 体积）。
 
 ### 4. 自动断点续训（Auto-Resume，最后一道防线）
-即使做足保活，Colab 仍有运行时长上限。训练代码从第一天起就应具备“重启即接续”的能力：
-- 每个 Epoch 结束固定写入 `latest.pt`（覆盖写）与 `best.pt`（更优时更新）。
-- **建议 `latest.pt` 同时保存**：`epoch`、`model.state_dict()`、`optimizer.state_dict()`、`scheduler.state_dict()`、`scaler.state_dict()`、`best_score`（注：本仓库 `train_pro256.py` 与 `train_v4_chronos.py` 保存了 `model`/`ema`/`metrics`/`epoch` 并自动从上一轮恢复权重，但新项目建议补全优化器与调度器状态以实现完全平滑续训）。
+即使做足保活，Colab 仍有运行时长上限。训练代码从第一天起就应具备**“任意时刻中断、新实例无损接续”**的能力，推荐采用**双频原子断点续训规范**：
+1. **双频触发保存（步内定时/定步 + Epoch 结束）**：
+   - 仅在 Epoch 结束存盘远远不够：当单 Epoch 耗时较长时，必须同时配置 **“每 $N$ 步或每 $T$ 秒（例如 `save_every_steps=50` 或 `save_every_sec=120`）”** 触发一次步内 Checkpoint 保存，并立即原子同步到 Google Drive，将单次断连的最大算力损失控制在 2 分钟以内。
+   - 每个 Epoch 结束固定写入 `latest.pt`（覆盖写）与 `best.pt`（更优时更新）。
+2. **本地与云盘双端原子写入**：
+   - 本地写入先落盘到 `latest.pt.tmp.<pid>` 再 `os.replace()` 替换，随后通过 `atomic_copy()` + `os.sync()` 刷入云盘，确保本地与云盘任何时刻都不会留下半截损坏权重。
+3. **全状态保存与步内无缝续跑**：
+   - `latest.pt` 必须完整保存：`epoch`、`step_in_epoch`、`epoch_completed`（区分 Epoch 结束 vs 步内中断）、`global_step`、`model.state_dict()`、`ema.state_dict()`（如有）、`optimizer.state_dict()`、`scheduler.state_dict()`、`scaler.state_dict()`（如有）、`best_score` 及 `rng_state`（Python / NumPy / PyTorch CPU & CUDA 随机数状态）。
+   - 启动参数带 `--resume` 时：若 `epoch_completed == True`，从 `epoch + 1` 第 0 步继续；若 `epoch_completed == False`，恢复同 `epoch` 与全量优化器/RNG 状态并跳过已完成的 `step_in_epoch` 批次，直接从断点处无缝续训。
 
 ---
 
