@@ -91,13 +91,24 @@ def main() -> None:
     )
     run_step(["bash", "colab_sync.sh", "--sync"], "Sync manifests after full-lake ingestion")
 
-    # Launch full-scale 5-job CUDA MPS training matrix
-    run_step(["bash", "scripts/launch_mps_matrix.sh"], "Launch full-scale MPS matrix")
+    # Stage 3: Formal full-scale Teacher (TA-Net 540p, 120 epochs x 10,240 samples/epoch)
+    run_step(
+        [
+            "python3", "-u", "research_core/train_ta.py",
+            "--res", "540p", "--epochs", "120", "--batch-size", "48", "--lr-patch", "224",
+            "--samples-per-epoch", "10240", "--save-every-steps", "25", "--save-every-sec", "120", "--resume",
+        ],
+        "Formal Stage 3: TA-Net 540p (120 epochs)",
+    )
+    run_step(["bash", "colab_sync.sh", "--sync"], "Sync converged TA-Net teacher")
 
-    # Wait for full-scale MPS training to complete
+    # Stage 4: Formal full-scale 4-way CUDA MPS Distillation from converged TA-Net
+    run_step(["bash", "scripts/launch_formal_stage4_mps.sh"], "Launch Formal Stage 4 MPS distillation (150 epochs)")
+
+    # Wait for full-scale Stage 4 training to complete
     while True:
         tr_ok, tr_msg = initial_train_done()
-        print(f"[{now_str()}] [FullTrainWatch] {tr_msg}", flush=True)
+        print(f"[{now_str()}] [FormalStage4Watch] {tr_msg}", flush=True)
         if tr_ok:
             break
         time.sleep(60)
