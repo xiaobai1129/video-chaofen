@@ -193,24 +193,24 @@ def ingest_one_clip(
 
     # Encode key 540p & 720p multi-mode streams (VOD CRF + Live VBV, x264 & x265)
     job_specs = [
-        ("540p", "libx264", "vod", {"crf": 26}),
-        ("540p", "libx264", "vod", {"crf": 32}),
-        ("540p", "libx265", "vod", {"crf": 28}),
-        ("540p", "libx264", "live", {"kbps": 900}),
-        ("540p", "libx265", "live", {"kbps": 1800}),
-        ("720p", "libx264", "vod", {"crf": 26}),
-        ("720p", "libx265", "vod", {"crf": 28}),
-        ("720p", "libx264", "live", {"kbps": 1800}),
+        ("540p", "libx264", "vod", 26),
+        ("540p", "libx264", "vod", 32),
+        ("540p", "libx265", "vod", 28),
+        ("540p", "libx264", "live", 25),
+        ("540p", "libx265", "live", 27),
+        ("720p", "libx264", "vod", 26),
+        ("720p", "libx265", "vod", 28),
+        ("720p", "libx264", "live", 25),
     ]
-    def _run_encode_and_cache(spec: tuple[str, str, str, dict]) -> dict:
-        res_label, codec, mode, param = spec
-        tag = f"crf{param['crf']}" if mode == "vod" else f"vbv{param['kbps']}k"
-        stream_id = f"{cid}_{res_label}_{codec}_{mode}_{tag}"
+    def _run_encode_and_cache(spec: tuple[str, str, str, int]) -> dict:
+        res_label, codec, mode, crf = spec
+        stream_id = f"{cid}_{res_label}_{codec}_{mode}_crf{crf}"
         tmp_mp4 = tmp_dir / f"{stream_id}.mp4"
         job = {
             "stream_id": stream_id,
             "source_content_id": cid,
             "split": split,
+            "is_screen_content": False,
             "res_label": res_label,
             "codec": codec,
             "mode": mode,
@@ -219,8 +219,8 @@ def ingest_one_clip(
             "src_h": meta["height"],
             "src_path": str(norm_y4m),
             "out_path": str(tmp_mp4),
-            "expected_frames": meta["frame_count"],
-            **param,
+            "src_frames": meta["frame_count"],
+            "crf": crf,
         }
         rec = encode_single_job(job)
 
