@@ -17,7 +17,7 @@
 ├── git_repo_backup.tar.gz                    # (云盘端) .git 完整提交历史，每 5 分钟刷新
 ├── src/
 │   ├── gdrive_sync.py                        # 第 1 层：Python 原子写入 (.tmp + os.replace + os.sync)
-│   └── keepalive.py                          # 45s 后台保活看门狗（FUSE/Jupyter/同步进程自愈）
+│   └── keepalive.py                          # 45s 后台保活看门狗（FUSE/Jupyter/同步与流水线自愈、23.5h 预同步）
 ├── checkpoints/                              # 双频原子检查点（2 分钟步级 *_latest.pt + *_best.pt）
 ├── logs/                                     # 无缓冲训练日志、*_metrics.csv、keepalive_heartbeat.json
 ├── outputs/ & reports/                       # 导出模型、评测报告与 ABR 仿真结果
@@ -48,7 +48,7 @@ bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh
 1. **挂载路径归一化**：兼容识别 `/content/drive/MyDrive` 并建立 `/content/gdrive/MyDrive` 软链接；
 2. **环境工具按需补齐**：仅在缺失时通过 `apt` 安装 `p7zip-full`、`rsync`、`ffmpeg`；
 3. **代码、历史与检查点恢复**：调用 `colab_sync.sh --restore` 拉取最新代码、`.git` 历史、检查点、日志并安装 `requirements_project.txt` 增量依赖（不破坏 Colab 预装 `torch/cuda`），同时拉起后台同步与保活进程；
-4. **数据集分片增量解包 + 清单对账自愈**：读取 `dataset/compact_shards/*.tar` 并记录 `.restored_shards.txt` 跳过已解压分片，随后运行 [`scripts/data_governance/reconcile_restored_dataset.py`](./scripts/data_governance/reconcile_restored_dataset.py) 核验清单与物理文件一致性，自动剔除断连瞬间未凑够最后一个分片的残缺尾部项；
+4. **数据集分片 4 并发增量解包 + 清单对账自愈**：以最多 4 路并发解压 `dataset/compact_shards/*.tar` 并逐片写入 `.restored_shards.txt` 跳过已恢复分片（将冷启动恢复由 ~17 分钟缩减至 ~4~5 分钟），随后运行 [`scripts/data_governance/reconcile_restored_dataset.py`](./scripts/data_governance/reconcile_restored_dataset.py) 核验清单与物理文件一致性，自动剔除断连瞬间未凑够最后一个分片的残缺尾部项；
 5. **启动 CUDA MPS 与总控流水线**：启动 `nvidia-cuda-mps-control -d`，打印 GPU/磁盘/各模型最新断点摘要，并通过 `setsid -f` 幂等拉起 [`scripts/auto_full_pipeline.py`](./scripts/auto_full_pipeline.py)（已完成阶段自动跳过，直接从最新 2 分钟步级检查点接续）。
 
 ### 场景 2：只恢复环境与数据，用于改算法/单跑实验
@@ -91,8 +91,8 @@ bash colab_sync.sh --snippets  # 输出 Colab Notebook / 浏览器 Console 前�
 - 读取时优先利用 `/dev/shm/chaofen_y_pool` 配合 `torch.load(..., mmap=True)` 实现多 MPS 进程零拷贝共享物理内存，并强制设置剩余空间地板保护 DataLoader IPC 不爆内存（`SHM_LR_MIN_FREE_BYTES = 32 GiB`，`SHM_GT_MIN_FREE_BYTES = 72 GiB`），触及底线后自动回退读本地 NVMe Page Cache。
 
 ### 3. 防断连“后端 + 前端”双保险与终端脱离规范
-- **后端看门狗（`src/keepalive.py`）**：每 45 秒向本地 Jupyter `/api/status` 发送只读心跳、探测 Google Drive FUSE 活跃度并原子更新 `logs/keepalive_heartbeat.json`、监控同步守护进程并在掉线时自愈拉起、在 GPU 空闲时执行短脉冲（检测到有训练负载时自动跳过 `active_workload_skip`），并清理过期 `.tmp` 文件；
-- **前端保活**：推荐在 Colab 菜单开启 **后台执行（Background execution）**，并将 `colab.research.google.com` 加入浏览器内存节省/休眠白名单；按需运行 `bash colab_sync.sh --snippets` 获取 Console 保活脚本；
+- **后端看门狗（`src/keepalive.py`）**：每 45 秒向本地 Jupyter `/api/status` 发送只读心跳并解析 `kernels`/`connections` 数（当 `kernels=0 & connections=0` 时在心跳中发出 ~2h 闲置回收预警 `session_risk`）、探测 Google Drive FUSE 活跃度并原子更新 `logs/keepalive_heartbeat.json`、监控 30s 同步守护进程与 `auto_full_pipeline.py`（若启用了 `logs/auto_pipeline.enabled` 且未完工则掉线自动拉起）、在运行满 23.5 小时（`84600s`）时主动触发一次全量云盘同步、在 GPU 空闲时执行短脉冲（检测到有训练负载时自动跳过 `active_workload_skip`），并清理过期 `.tmp` 文件；
+- **前端保活（关键，避免 ~2h 闲置回收）**：纯靠 SSH/后台 `setsid` 启动任务时 Jupyter `kernels=0, connections=0`，即便开启后台执行也可能在 ~2 小时被回收；强烈建议同时在 Colab 菜单开启 **后台执行（Background execution）**，并在 Notebook 中打开一个 Cell 运行 `bash colab_sync.sh --snippets` 输出的心跳代码，让 `kernels >= 1` 并持续输出轻量日志；同时将 `colab.research.google.com` 加入浏览器内存节省/休眠白名单；
 - **进程启动规范**：所有长时训练与后台任务必须使用 `setsid -f` 脱离控制终端，并带 `python3 -u` 禁用日志缓冲：
   ```bash
   setsid -f python3 -u research_core/train_client.py --resume >> logs/run.log 2>&1 </dev/null

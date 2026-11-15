@@ -1,13 +1,14 @@
-"""Colab server keepalive, GPU/DriveFS heartbeat, and sync-daemon watchdog.
+"""Colab server keepalive, GPU/DriveFS heartbeat, and pipeline/sync watchdog.
 
 Designed to prevent idle disconnects and ensure continuous persistence:
 1. Detached background daemon (started via setsid -f) with PID guard.
 2. Periodically touches Google Drive FUSE and atomically syncs logs/keepalive_heartbeat.json.
-3. Monitors the 30s GDrive sync daemon and auto-restarts it if missing.
+3. Monitors the 30s GDrive sync daemon and auto_full_pipeline.py, auto-restarting if missing.
 4. Performs an ephemeral CUDA pulse ONLY when GPU is idle (0% util & <256 MiB VRAM used)
    in a short-lived subprocess so zero VRAM stays occupied during real training.
-5. Sends a lightweight read-only GET to local Jupyter /api/status (if running) to keep
-   Jupyter server activity fresh, and cleans stale .tmp files.
+5. Sends a lightweight read-only GET to local Jupyter /api/status to monitor
+   kernels/connections idle-reclaim risk, triggers a proactive 23.5h full sync, and
+   cleans stale .tmp files.
 """
 
 from __future__ import annotations
@@ -57,7 +58,8 @@ while True:
     gpu = info.get("gpu", {})
     print(f"[{now}] alive | gpu_util={gpu.get('util_pct', '?')}% | "
           f"vram={gpu.get('mem_used_mb', '?')}/{gpu.get('mem_total_mb', '?')}MB | "
-          f"sync_daemon_pid={info.get('sync_daemon_pid', '?')}")
+          f"sync_daemon_pid={info.get('sync_daemon_pid', '?')} | "
+          f"pipeline_pid={info.get('pipeline_pid', '?')}")
     time.sleep(60)
 '''
 
@@ -125,17 +127,120 @@ def run_ephemeral_gpu_pulse() -> str:
         return f"skip({exc})"
 
 
-def ping_local_jupyter() -> str:
-    """Issue a benign read-only GET to local Jupyter server if running."""
+def query_local_jupyter() -> tuple[str, dict]:
+    """Issue a benign read-only GET to local Jupyter /api/status and parse telemetry."""
     for host in ("172.28.0.12:9000", "127.0.0.1:9000", "127.0.0.1:8888"):
         url = f"http://{host}/api/status"
         try:
             with urllib.request.urlopen(url, timeout=2) as resp:
                 if resp.status == 200:
-                    return f"ok({host})"
+                    data = json.loads(resp.read().decode("utf-8"))
+                    kernels = data.get("kernels")
+                    connections = data.get("connections")
+                    detail = {
+                        "host": host,
+                        "kernels": kernels,
+                        "connections": connections,
+                        "last_activity": data.get("last_activity"),
+                        "started": data.get("started"),
+                    }
+                    return f"ok({host},k={kernels},c={connections})", detail
         except Exception:
             continue
-    return "unavailable"
+    return "unavailable", {"host": None, "kernels": None, "connections": None}
+
+
+def ping_local_jupyter() -> str:
+    """Issue a benign read-only GET to local Jupyter server if running."""
+    status, _ = query_local_jupyter()
+    return status
+
+
+def get_pipeline_pid() -> int | None:
+    """Return PID of auto_full_pipeline.py if currently running."""
+    try:
+        out = subprocess.check_output(
+            ["pgrep", "-f", "^python3 .*scripts/auto_full_pipeline\\.py"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        ).strip()
+        for line in out.splitlines():
+            pid = int(line.strip())
+            if pid != os.getpid():
+                return pid
+    except Exception:
+        pass
+    return None
+
+
+def ensure_pipeline_alive(local_root: Path) -> tuple[int | None, str]:
+    """Ensure auto_full_pipeline.py is running when enabled and not yet completed."""
+    pid = get_pipeline_pid()
+    if pid is not None:
+        return pid, "running"
+
+    logs_dir = local_root / "logs"
+    if (logs_dir / "pipeline_all_done.flag").exists():
+        return None, "completed"
+    if not (logs_dir / "auto_pipeline.enabled").exists():
+        return None, "disabled"
+
+    pipeline_script = local_root / "scripts" / "auto_full_pipeline.py"
+    if not pipeline_script.is_file():
+        return None, "missing_script"
+
+    try:
+        cmd = (
+            f"cd '{local_root}' && PYTHONPATH='{local_root}' "
+            f"python3 -u scripts/auto_full_pipeline.py >> logs/auto_pipeline.log 2>&1"
+        )
+        subprocess.run(
+            ["setsid", "-f", "bash", "-c", cmd],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+        time.sleep(1.0)
+        new_pid = get_pipeline_pid()
+        return new_pid, f"restarted({new_pid})"
+    except Exception as exc:
+        return None, f"restart_failed({exc})"
+
+
+def maybe_run_pre_24h_sync(
+    local_root: Path,
+    project_name: str,
+    uptime_sec: float | None,
+    threshold_sec: float = 84600.0,
+) -> str:
+    """Trigger a one-time proactive full GDrive sync near 23.5h uptime."""
+    marker = Path(f"/tmp/{project_name}_pre_24h_synced.flag")
+    if uptime_sec is None or uptime_sec < threshold_sec:
+        return "pending"
+    if marker.exists():
+        return "already_synced"
+
+    sync_script = local_root / "colab_sync.sh"
+    if not sync_script.is_file():
+        return "missing_sync_script"
+
+    try:
+        res = subprocess.run(
+            ["bash", str(sync_script), "--sync"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=180,
+            check=False,
+        )
+        if res.returncode == 0:
+            marker.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ\n", time.gmtime()), encoding="utf-8")
+            return "synced_ok"
+        return f"failed(rc={res.returncode})"
+    except Exception as exc:
+        return f"failed({exc})"
 
 
 def get_sync_daemon_pid(daemon_tag: str) -> int | None:
@@ -240,6 +345,7 @@ def run_heartbeat_cycle(
 
     daemon_tag = f"{project_name}_gdrive_sync_daemon"
     sync_pid = ensure_sync_daemon(local_root, daemon_tag)
+    pipeline_pid, pipeline_state = ensure_pipeline_alive(local_root)
     gpu = query_gpu_status()
 
     gpu_pulse = "disabled"
@@ -249,11 +355,18 @@ def run_heartbeat_cycle(
         else:
             gpu_pulse = "active_workload_skip"
 
-    jupyter_status = ping_local_jupyter()
+    jupyter_status, jupyter_detail = query_local_jupyter()
+    session_risk = (
+        "WARN: jupyter kernels=0 & connections=0 (Colab ~2h idle-reclaim risk unless a Notebook cell/tab stays active)"
+        if jupyter_detail.get("kernels") == 0 and jupyter_detail.get("connections") == 0
+        else "ok"
+    )
     cleaned_tmp = cleanup_stale_tmp(local_root)
     disk_usage = shutil.disk_usage(local_root)
     disk_avail_gb = round(disk_usage.free / (1024**3), 2)
     mem_avail_gb = read_mem_avail_gb()
+    uptime_sec = read_uptime_sec()
+    pre_24h_sync = maybe_run_pre_24h_sync(local_root, project_name, uptime_sec)
 
     gdrive_root = resolve_gdrive_root(project_name)
     gdrive_ok = bool(gdrive_root and gdrive_root.exists())
@@ -263,12 +376,17 @@ def run_heartbeat_cycle(
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "keepalive_pid": os.getpid(),
         "sync_daemon_pid": sync_pid,
-        "uptime_sec": read_uptime_sec(),
+        "pipeline_pid": pipeline_pid,
+        "pipeline_state": pipeline_state,
+        "uptime_sec": uptime_sec,
         "disk_avail_gb": disk_avail_gb,
         "mem_avail_gb": mem_avail_gb,
         "gpu": gpu,
         "gpu_pulse": gpu_pulse,
         "jupyter_ping": jupyter_status,
+        "jupyter_detail": jupyter_detail,
+        "session_risk": session_risk,
+        "pre_24h_sync": pre_24h_sync,
         "gdrive_connected": gdrive_ok,
         "gdrive_root": str(gdrive_root) if gdrive_root else None,
         "cleaned_stale_tmp": cleaned_tmp,
@@ -279,11 +397,12 @@ def run_heartbeat_cycle(
 
     log_path = logs_dir / "keepalive.log"
     rotate_log_if_needed(log_path)
+    risk_tag = "KERNELS_0" if session_risk != "ok" else "ok"
     line = (
         f"[{heartbeat['timestamp_utc']}] pid={os.getpid()} sync_pid={sync_pid} "
-        f"gpu={gpu.get('util_pct', '?')}%/{gpu.get('mem_used_mb', '?')}MB "
-        f"pulse={gpu_pulse} jupyter={jupyter_status} gdrive={gdrive_ok} "
-        f"disk_free={disk_avail_gb}GB ram_free={mem_avail_gb}GB\n"
+        f"pipe={pipeline_state}({pipeline_pid}) gpu={gpu.get('util_pct', '?')}%/{gpu.get('mem_used_mb', '?')}MB "
+        f"pulse={gpu_pulse} jupyter={jupyter_status} risk={risk_tag} pre24h={pre_24h_sync} "
+        f"gdrive={gdrive_ok} disk_free={disk_avail_gb}GB ram_free={mem_avail_gb}GB\n"
     )
     with open(log_path, "a", encoding="utf-8") as f:
         f.write(line)

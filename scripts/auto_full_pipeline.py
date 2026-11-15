@@ -37,7 +37,7 @@ def pgrep_count(pattern: str) -> int:
 
 
 def download_done() -> tuple[bool, str]:
-    running = pgrep_count("download_full_lake.py")
+    running = pgrep_count("[d]ownload_full_lake.py")
     log_done = False
     ok_count = 0
     if DL_LOG.exists():
@@ -48,7 +48,7 @@ def download_done() -> tuple[bool, str]:
 
 
 def initial_train_done() -> tuple[bool, str]:
-    running = pgrep_count("research_core/train_")
+    running = pgrep_count("[r]esearch_core/train_")
     return (running == 0), f"train_procs={running}"
 
 
@@ -96,7 +96,7 @@ def commit_final_artifacts_safe() -> None:
 
 
 def ensure_shard_sync_daemon() -> None:
-    if pgrep_count("compact_shard_sync_daemon.py") > 0:
+    if pgrep_count("[c]ompact_shard_sync_daemon.py") > 0:
         print(f"[{now_str()}] [ShardSync] Daemon already running.", flush=True)
         return
     cmd = f"cd '{ROOT}' && PYTHONPATH='{ROOT}' python3 -u scripts/data_governance/compact_shard_sync_daemon.py"
@@ -108,7 +108,7 @@ def ensure_shard_sync_daemon() -> None:
     )
     time.sleep(1)
     print(
-        f"[{now_str()}] [ShardSync] Started compact shard sync daemon (procs={pgrep_count('compact_shard_sync_daemon.py')}).",
+        f"[{now_str()}] [ShardSync] Started compact shard sync daemon (procs={pgrep_count('[c]ompact_shard_sync_daemon.py')}).",
         flush=True,
     )
 
@@ -261,6 +261,8 @@ def main() -> None:
             print(f"[{now_str()}] [WARN] {script[-1]} failed: {exc}", flush=True)
 
     commit_final_artifacts_safe()
+    (LOGS / "pipeline_all_done.flag").write_text(f"{now_str()}\n", encoding="utf-8")
+    (LOGS / "auto_pipeline.enabled").unlink(missing_ok=True)
     run_sync_safe("Final GDrive sync")
     print(f"[{now_str()}] [AutoPipeline] ALL STAGES COMPLETED!", flush=True)
 

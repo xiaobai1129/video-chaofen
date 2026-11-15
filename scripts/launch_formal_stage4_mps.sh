@@ -37,13 +37,14 @@ launch_job() {
     local log_file="${ROOT}/logs/${name}.log"
     local done_flag="${ROOT}/logs/${name}.done"
     local fail_flag="${ROOT}/logs/${name}.failed"
-    if pgrep -f "${name}.log" >/dev/null 2>&1; then
+    if pgrep -f "[C]HAOFEN_JOB_TAG=${name}" >/dev/null 2>&1; then
         echo "[Skip] ${name} already running."
         return 0
     fi
     rm -f "${done_flag}" "${fail_flag}"
     local cmd_str="$*"
     setsid -f bash -c "
+        export CHAOFEN_JOB_TAG='${name}'
         cd '${ROOT}'
         export PYTHONPATH='${ROOT}'
         export PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True'
@@ -69,7 +70,7 @@ launch_job() {
 VRAM_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ' || echo 80000)
 
 if [ "${1:-}" = "--legacy-mps" ]; then
-    if ! pgrep -f "nvidia-cuda-mps-control" >/dev/null 2>&1; then
+    if ! pgrep -f "[n]vidia-cuda-mps-control" >/dev/null 2>&1; then
         nvidia-cuda-mps-control -d
         sleep 1
     fi
@@ -97,7 +98,7 @@ if [ "${1:-}" = "--legacy-mps" ]; then
 fi
 
 # Unified Shared-Teacher + GPU-VRAM Resident Engine
-if pgrep -f "research_core/train_multi_client_gpu.py" >/dev/null 2>&1; then
+if pgrep -f "[r]esearch_core/train_multi_client_gpu.py" >/dev/null 2>&1; then
     echo "[Skip] train_multi_client_gpu.py is already running."
     exit 0
 fi

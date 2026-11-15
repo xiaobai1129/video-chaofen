@@ -73,7 +73,7 @@ PYTHONPATH="${LOCAL_ROOT}" python3 -u "${LOCAL_ROOT}/scripts/data_governance/rec
 
 # 5. Ensure CUDA MPS daemon and clean stale temporary directories
 if command -v nvidia-cuda-mps-control >/dev/null 2>&1; then
-    if ! pgrep -f "nvidia-cuda-mps-control" >/dev/null 2>&1; then
+    if ! pgrep -f "[n]vidia-cuda-mps-control" >/dev/null 2>&1; then
         nvidia-cuda-mps-control -d
         sleep 1
     fi
@@ -109,19 +109,22 @@ print("----------------------------------------------------------------------")
 PY
 
 if [ "${RESTORE_ONLY}" -eq 1 ]; then
+    rm -f "${LOCAL_ROOT}/logs/auto_pipeline.enabled"
     echo "[Done] 仅恢复模式 (--restore-only) 已就绪，未启动训练流水线。"
     exit 0
 fi
 
 # 7. Launch autonomous full pipeline (resumes ingestion / Stage 3 / Stage 4 / Stage 5-7)
-if pgrep -f "scripts/auto_full_pipeline.py" >/dev/null 2>&1; then
-    echo "[Skip] auto_full_pipeline.py 已在运行 (PID: $(pgrep -f 'scripts/auto_full_pipeline.py' | tr '\n' ' '))."
+mkdir -p "${LOCAL_ROOT}/logs"
+rm -f "${LOCAL_ROOT}/logs/pipeline_all_done.flag"
+touch "${LOCAL_ROOT}/logs/auto_pipeline.enabled"
+if pgrep -f "[p]ython3.*scripts/auto_full_pipeline.py" >/dev/null 2>&1; then
+    echo "[Skip] auto_full_pipeline.py 已在运行 (PID: $(pgrep -f '[p]ython3.*scripts/auto_full_pipeline.py' | tr '\n' ' '))."
 else
-    mkdir -p "${LOCAL_ROOT}/logs"
     setsid -f bash -c "cd '${LOCAL_ROOT}' && PYTHONPATH='${LOCAL_ROOT}' python3 -u scripts/auto_full_pipeline.py >> logs/auto_pipeline.log 2>&1" </dev/null >/dev/null 2>&1
     sleep 3
-    if pgrep -f "scripts/auto_full_pipeline.py" >/dev/null 2>&1; then
-        echo "[Launched] auto_full_pipeline.py 已后台启动 (PID: $(pgrep -f 'scripts/auto_full_pipeline.py' | tr '\n' ' '))."
+    if pgrep -f "[p]ython3.*scripts/auto_full_pipeline.py" >/dev/null 2>&1; then
+        echo "[Launched] auto_full_pipeline.py 已后台启动 (PID: $(pgrep -f '[p]ython3.*scripts/auto_full_pipeline.py' | tr '\n' ' '))."
     else
         echo "[ERROR] auto_full_pipeline.py 启动失败，请检查 ${LOCAL_ROOT}/logs/auto_pipeline.log"
         exit 1

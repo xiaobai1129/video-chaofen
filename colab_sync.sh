@@ -35,8 +35,8 @@ fi
 
 GDRIVE_ROOT="${GDRIVE_BASE}/colab/${PROJECT_NAME}"
 SYNC_DAEMON_TAG="${PROJECT_NAME}_gdrive_sync_daemon"
-KEEPALIVE_PATTERN="src/keepalive.py.*--project ${PROJECT_NAME}"
-SHARD_SYNC_PATTERN="compact_shard_sync_daemon.py"
+KEEPALIVE_PATTERN="^python3 .*src/keepalive\.py.*--project ${PROJECT_NAME}"
+SHARD_SYNC_PATTERN="^python3 .*compact_shard_sync_daemon\.py"
 
 sync_root_files() {
     local src_dir="$1"
@@ -295,22 +295,58 @@ restore_from_gdrive() {
         if [ -f "${shard_dir}/shard_index.json" ]; then
             cp -uf "${shard_dir}/shard_index.json" "${LOCAL_ROOT}/dataset/.compact_shard_index.json" 2>/dev/null || true
         fi
-        shopt -s nullglob
-        for tar_p in "${shard_dir}/val_y_cache.tar" "${shard_dir}"/shard_*.tar; do
-            [ -f "${tar_p}" ] || continue
+        if compgen -G "${shard_dir}/val_y_cache.tar" >/dev/null || compgen -G "${shard_dir}/shard_*.tar" >/dev/null; then
             restored_compact=1
-            local fname fsize sig
-            fname="$(basename "${tar_p}")"
-            fsize="$(stat -c%s "${tar_p}" 2>/dev/null || wc -c < "${tar_p}")"
-            sig="${fname}:${fsize}"
-            if grep -Fxq "${sig}" "${shard_track}"; then
-                continue
-            fi
-            echo "  -> 解压紧凑分片 ${fname} (${fsize} bytes) -> ${LOCAL_ROOT} ..."
-            tar -xf "${tar_p}" -C "${LOCAL_ROOT}"
-            echo "${sig}" >> "${shard_track}"
-        done
-        shopt -u nullglob
+            python3 - "${shard_dir}" "${LOCAL_ROOT}" "${shard_track}" <<'PY'
+import concurrent.futures
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+shard_dir = Path(sys.argv[1])
+local_root = Path(sys.argv[2])
+shard_track = Path(sys.argv[3])
+
+archives = []
+val_tar = shard_dir / "val_y_cache.tar"
+if val_tar.is_file():
+    archives.append(val_tar)
+archives.extend(sorted(p for p in shard_dir.glob("shard_*.tar") if p.is_file()))
+
+existing = set()
+if shard_track.is_file():
+    existing = {line.strip() for line in shard_track.read_text(encoding="utf-8").splitlines() if line.strip()}
+
+pending = []
+for tar_p in archives:
+    fsize = tar_p.stat().st_size
+    sig = f"{tar_p.name}:{fsize}"
+    if sig not in existing:
+        pending.append((tar_p, fsize, sig))
+
+if not pending:
+    print(f"  -> 所有 {len(archives)} 个紧凑分片均已解压，跳过。")
+else:
+    workers = min(4, len(pending))
+    print(f"  -> 并行解压 {len(pending)}/{len(archives)} 个紧凑分片 (workers={workers}) -> {local_root} ...")
+    lock = threading.Lock()
+
+    def _extract(item):
+        tar_p, fsize, sig = item
+        subprocess.run(["tar", "-xf", str(tar_p), "-C", str(local_root)], check=True)
+        with lock:
+            with open(shard_track, "a", encoding="utf-8") as f:
+                f.write(sig + "\n")
+                f.flush()
+            print(f"  -> [OK] {tar_p.name} ({fsize} bytes)", flush=True)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        futures = [ex.submit(_extract, item) for item in pending]
+        for fut in concurrent.futures.as_completed(futures):
+            fut.result()
+PY
+        fi
     fi
     if [ "${restored_compact}" -eq 0 ]; then
         shopt -s nullglob
@@ -363,12 +399,43 @@ print_status() {
     echo "Sync Daemon : $(pgrep -af "${SYNC_DAEMON_TAG}" 2>/dev/null || echo 'NOT RUNNING')"
     echo "Keepalive   : $(pgrep -af "${KEEPALIVE_PATTERN}" 2>/dev/null || echo 'NOT RUNNING')"
     echo "Shard Sync  : $(pgrep -af "${SHARD_SYNC_PATTERN}" 2>/dev/null || echo 'NOT RUNNING')"
+    local pipeline_procs
+    if pipeline_procs="$(pgrep -af "[p]ython3.*(auto_full_pipeline|train_multi_client_gpu|train_ta|train_client)" 2>/dev/null)"; then
+        echo "Pipeline    : $(echo "${pipeline_procs}" | tr '\n' '; ' | sed 's/; $//')"
+    else
+        echo "Pipeline    : IDLE"
+    fi
     if [ -d "${LOCAL_ROOT}/.git" ]; then
         echo "Git HEAD    : $(git -C "${LOCAL_ROOT}" log -1 --oneline 2>/dev/null || echo 'no commits')"
     fi
     if [ -f "${LOCAL_ROOT}/logs/keepalive_heartbeat.json" ]; then
-        echo "Heartbeat   : $(tr -d '\n' < "${LOCAL_ROOT}/logs/keepalive_heartbeat.json" | head -c 260)"
-        echo ""
+        python3 - "${LOCAL_ROOT}/logs/keepalive_heartbeat.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+hb_path = Path(sys.argv[1])
+try:
+    hb = json.loads(hb_path.read_text(encoding="utf-8"))
+except Exception as exc:
+    print(f"Heartbeat   : unreadable ({exc})")
+    sys.exit(0)
+
+gpu = hb.get("gpu") or {}
+jd = hb.get("jupyter_detail") or {}
+print(
+    "Heartbeat   : "
+    f"ts={hb.get('timestamp_utc')} | uptime={hb.get('uptime_sec')}s | "
+    f"gpu={gpu.get('util_pct', '?')}%/{gpu.get('mem_used_mb', '?')}MB | "
+    f"pipe={hb.get('pipeline_state', '?')}({hb.get('pipeline_pid')}) | "
+    f"jupyter=k={jd.get('kernels', '?')},c={jd.get('connections', '?')} | "
+    f"pre24h={hb.get('pre_24h_sync', '?')} | "
+    f"disk_free={hb.get('disk_avail_gb', '?')}GB"
+)
+risk = hb.get("session_risk")
+if risk and risk != "ok":
+    print(f"SessionRisk : {risk}")
+PY
     fi
 }
 
