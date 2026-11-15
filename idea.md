@@ -1,0 +1,57 @@
+# video-chaofen（CodecSR-Client）灵感与待落地优化库（Idea Backlog）
+
+> 本文件用于沉淀研发过程中产生的**高价值奇思妙想、性能突破方案与算法演进思路**，避免灵光一现被遗忘，方便在下一轮实验或新 Colab 实例中直接按清单逐条落地。  
+> 位于项目根目录的 `*.md` 文件会自动被 `colab_sync.sh` 与后台同步守护进程实时备份至 Google Drive。
+
+---
+
+## Idea #001：Stage 4 单进程“一师带多生（Shared-Teacher Multi-Student）”联合蒸馏架构
+
+- **状态**：`[待下一轮应用]`
+- **优先级**：`P0`（可直接将 Stage 4 四路并发蒸馏耗时从 `~33–34.5 小时` 压缩至 **`~9–11 小时`**，提速 **`~3 倍`**）
+- **提出背景**：在排查能否通过调大 `batch_size` 吃满 RTX PRO 6000 96GB 显存来给 Stage 4 提速时，通过对运行中实例的底层硬件与计算量联合诊断，发现真正的时间黑洞并不在学生网络本身，而在**教师网络重复推理与视频重复解码**。
+
+### 1. 实测瓶颈诊断证据
+- **为什么单纯放大 Batch Size 到 80+ GB 提速不到 3%？**
+  - 实时 0.5s 间隔采样显示：当前 4 路 CUDA MPS 并发训练虽仅占 **`48,933 / 97,887 MiB`（约 `50%` 显存）**，但 GPU SM 核心利用率已连续 10 次 **`100%` 满载**（主频 `2407~2415 MHz`，功耗 `442~465 W`），GDDR7 显存控制器带宽利用率已达 **`79%~85%`**。
+  - 在算力/带宽已饱和的前提下，翻倍 Batch 只会把每轮步数减半、单步耗时翻倍，单轮总耗时几乎不变；反而会减少每轮梯度更新次数（`80 步 → 40 步`）导致小模型掉点，并在 `Ep 50` 进入 Phase B（叠加边缘损失与光流 `grid_sample`）时压缩显存安全垫。
+- **真正被浪费的 80%+ 算力去哪了？**
+  - 计算量极端不对称：教师 `TA-Net` 单帧计算量高达 **`~575 GMACs`**，而端侧学生 `Client-L / S / P` 仅 **`1.49 / 5.21 / 29.36 GMACs`**（教师是学生的 **`20~385 倍`**）。
+  - 当前 MPS 方案启动了 **4 个互相隔离的进程**（[`research_core/train_client.py`](./research_core/train_client.py) × 4）：每一步训练中，**4 个进程各自独立解码同一批视频（CPU `iowait` 实测 `26%~28%`）、各自独立把同一个 `TA-Net` 重复前向算了 4 遍**。GPU 超过 `80%` 的满载周期都在重复算教师推理。
+
+### 2. 下一轮落地方案（零精度损失 + 断点无缝兼容）
+新增一个单进程多学生联合训练入口（例如 `research_core/train_multi_client.py`），**把“数据加载 + 教师打标”公共底座彻底去重**：
+
+1. **单 DataLoader + 单次 `TA-Net` 前向共享软标签**：
+   - 全进程仅保留 **1 组 DataLoader**（`num_workers=10~12`，共享 1 份 `/dev/shm` 与系统页缓存），每步只解码一次 `(lr, gt, flow, valid_mask, prior)`；
+   - `TA-Net` 教师网络在 `torch.no_grad()` + `bfloat16`（微批 `chunk=64`）下**仅前向计算 1 次**，产出共享软标签 `t_seq`。
+2. **多学生模型共享特征批次、独立优化更新**：
+   - 在同一个主循环中同时托管多个学生配置列表（既可以是 `L / S_prior / S_noprior / P` 四档同训，也可以是以后改算法时把 **4～6 组对比实验**塞进一轮同跑——全部吃到完全一致的随机裁剪批次，消融对比方差更低）；
+   - 每个学生模型保持完全独立的 `(model_k, ema_k, optimizer_k, scheduler_k)`，依次拿共享的 `(lr, gt, flow, valid_mask, prior, t_seq)` 独立算 Loss、独立反向传播与步进，**数学效果与 4 个进程各自训练 100% 等价**。
+3. **针对高分辨率 `Client-P` 的异构子批梯度累加（控显存 ~25–30 GB）**：
+   - 主批次可统一取 `batch_size=224`；
+   - `Client-L` 和 `Client-S` 直接吃完整批次 `224` 一次反向；
+   - 540p 全分辨率的 `Client-P` 内部自动按 `sub_batch=112` 切成 2 个子批，执行 `(loss / 2).backward()` 累加梯度后再 `optimizer_P.step()`，既保证大 Batch 等效梯度统计，又把整机总显存压在 `~25–30 GB` 极安全水位（哪怕换到 40GB A100 也能直接跑）。
+4. **验证期传统基线同步去重**：
+   - 验证集中 `Lanczos3` 与 `AMD FSR 1.0` 的 `PSNR / E_temporal / VMAF-NEG` 计算在每个验证 Epoch **只算 1 次并缓存共享**（现行 4 进程方案每次评估都要把强基线和耗时最久的 `libvmaf` 重跑 4 遍）。
+5. **100% 检查点格式向后兼容（支持任意时刻热接力与 Stage 5–7 直出）**：
+   - 每个学生仍各自按 [`research_core/train_client.py`](./research_core/train_client.py) 完全一致的字段结构读写 `checkpoints/client_{tag}_latest.pt`、`checkpoints/client_{tag}_best.pt` 及 `logs/client_{tag}_metrics.csv`；
+   - 因此既可以从当前 MPS 跑出来的断点直接无缝热切换续训，训完后也可零改动直接衔接 [`research_core/fold_and_verify.py`](./research_core/fold_and_verify.py)、[`client_sdk/pack_shader_weights.py`](./client_sdk/pack_shader_weights.py) 与 [`abr_simulator/simulate.py`](./abr_simulator/simulate.py)。
+
+### 3. 预期收益
+- **速度收益**：砍掉 `3/4` 重复的视频解码与 `3/4` 教师重型推理，4 模型 `150 Epochs` 全量蒸馏预计从 **`~33–34.5 小时` 降至 `~9–11 小时`**——**单次 Colab 实例生命周期内（不用跨天切实例）即可一气呵成跑完全部 Stage 4 + Stage 5–7**；
+- **研发提效**：未来做算法消融实验时，可以一次挂载 **4～6 个学生网络变体**在同一批次上公平赛马，几乎以 **“单模型的训练时间成本”换取“全组消融矩阵结果”**。
+
+---
+
+## 后续点子记录模板（复制追加到下方）
+
+```markdown
+## Idea #00X：<点子标题>
+
+- **状态**：`[待下一轮应用]`
+- **优先级**：`P0 / P1 / P2`
+- **背景与痛点**：...
+- **核心思路与改动点**：...
+- **预期收益与验证指标**：...
+```
