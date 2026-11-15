@@ -1,6 +1,6 @@
 # Colab 长时训练、实时同步与跨实例迁移指南（Agent & 开发者通用规范）
 
-> 本文档基于 `UniPercep_DP` 仓库（[`reproduce_all.sh`](./reproduce_all.sh)、[`src/train_pipeline.py`](./src/train_pipeline.py)、[`src_a100/train_and_ablation.py`](./src_a100/train_and_ablation.py)、[`src_a100/build_full_dataset.py`](./src_a100/build_full_dataset.py)、[`src_a100/evaluate_and_visualize.py`](./src_a100/evaluate_and_visualize.py)、[`.gitignore`](./.gitignore)）的工程实践提炼，并补充 Colab 通用防断连与新项目迁移规范，适用于将新项目实时同步至 Google Drive 并在后续迁移到新 GPU 实例（如 A100 / H100 / RTX PRO 6000）。
+> 本文档基于 `UniPercep_DP`（[`reproduce_all.sh`](./reproduce_all.sh)、[`src/train_pipeline.py`](./src/train_pipeline.py)、[`src_a100/train_and_ablation.py`](./src_a100/train_and_ablation.py)、[`src_a100/build_full_dataset.py`](./src_a100/build_full_dataset.py)、[`src_a100/evaluate_and_visualize.py`](./src_a100/evaluate_and_visualize.py)、[`.gitignore`](./.gitignore)）与 `video-chaofen`（大规模流式数据集入库 + 24h 多阶段无人值守 CUDA MPS 蒸馏训练）的工程实践提炼，提供可跨项目直接复用的 Colab 长时训练、存储分级调度、同步备份与跨实例无损迁移通用规范（适用于 A100 / H100 / RTX PRO 6000 等实例）。
 
 ---
 
@@ -108,6 +108,7 @@ def sync_epoch_to_gdrive(gdrive_root: Path, files_to_sync: list[tuple[Path, str]
 
 ### 第 3 层：零散数据集单文件打包归档 & Git 历史同步
 1. **数据集归档（提取自 `build_full_dataset.py`）**：
+   - *适用范围说明*：单包 `processed.tar.gz` 方案适用于**静态且总容量较小（`< 20 GB`）**的数据集；若是**边下载/预处理边训练的流式增长数据集或大规模数据集（`> 20 GB`）**，请直接采用**第六章经验 2（定长分片增量归档 + 恢复对账自愈）**，避免打包阻塞 I/O 并防止击穿 Google Drive 每日 750 GB 上传配额。
    - 预处理生成的成千上万个图像/标签文件，先用多核 `pigz` 压成单个 `.tar.gz.tmp`，再 `mv` 原子落盘到云盘：
      ```bash
      tar -cf - -C "${LOCAL_ROOT}/dataset" processed | pigz -1 > "${GDRIVE_ROOT}/dataset/processed.tar.gz.tmp"
@@ -132,6 +133,7 @@ def sync_epoch_to_gdrive(gdrive_root: Path, files_to_sync: list[tuple[Path, str]
 ├── README.md                   # 项目说明与启动命令
 ├── agent-colab.md              # 本规范文件（供后续新实例上的 Agent 直接读取遵守）
 ├── colab_sync.sh               # 一键恢复 + 同步 + Daemon 脚本（见下方模板）
+├── resume_on_new_instance.sh   # 新实例单命令冷启动全自动恢复脚本（见第六章经验 8）
 ├── .gitignore                  # 屏蔽数据集、权重、日志、临时文件
 ├── requirements_lock.txt       # pip freeze 锁定的依赖版本
 ├── git_repo_backup.tar.gz      # (云盘端) .git 完整历史备份
@@ -173,7 +175,7 @@ sync_to_gdrive() {
     for dir in src; do
         [ -d "${LOCAL_ROOT}/${dir}" ] && rsync -a --update --exclude='__pycache__' "${LOCAL_ROOT}/${dir}/" "${GDRIVE_ROOT}/${dir}/" 2>/dev/null || true
     done
-    for f in README.md agent-colab.md colab_sync.sh .gitignore requirements_lock.txt; do
+    for f in README.md agent-colab.md colab_sync.sh resume_on_new_instance.sh .gitignore requirements_lock.txt; do
         [ -f "${LOCAL_ROOT}/${f}" ] && cp -uf "${LOCAL_ROOT}/${f}" "${GDRIVE_ROOT}/${f}"
     done
 
@@ -210,7 +212,7 @@ while true; do
             rsync -a --update --exclude='__pycache__' --exclude='*.tmp' "${LOCAL_ROOT}/\${subdir}/" "${GDRIVE_ROOT}/\${subdir}/" 2>/dev/null || true
         fi
     done
-    for f in README.md agent-colab.md colab_sync.sh .gitignore requirements_lock.txt; do
+    for f in README.md agent-colab.md colab_sync.sh resume_on_new_instance.sh .gitignore requirements_lock.txt; do
         [ -f "${LOCAL_ROOT}/\${f}" ] && cp -uf "${LOCAL_ROOT}/\${f}" "${GDRIVE_ROOT}/\${f}" 2>/dev/null || true
     done
     sync
@@ -228,10 +230,10 @@ restore_from_gdrive() {
 
     # 1. 恢复源码与文档
     rsync -a --update "${GDRIVE_ROOT}/src/" "${LOCAL_ROOT}/src/" 2>/dev/null || true
-    for f in README.md agent-colab.md colab_sync.sh .gitignore requirements_lock.txt; do
+    for f in README.md agent-colab.md colab_sync.sh resume_on_new_instance.sh .gitignore requirements_lock.txt; do
         [ -f "${GDRIVE_ROOT}/${f}" ] && cp -uf "${GDRIVE_ROOT}/${f}" "${LOCAL_ROOT}/${f}"
     done
-    chmod +x "${LOCAL_ROOT}/colab_sync.sh" 2>/dev/null || true
+    chmod +x "${LOCAL_ROOT}/colab_sync.sh" "${LOCAL_ROOT}/resume_on_new_instance.sh" 2>/dev/null || true
 
     # 2. 恢复 .git 提交历史
     if [ -f "${GDRIVE_ROOT}/git_repo_backup.tar.gz" ] && [ ! -d "${LOCAL_ROOT}/.git" ]; then
@@ -291,6 +293,12 @@ esac
 5. 在 Google Drive 目录确认 `checkpoints/latest.pt`、`logs/`、`src/`、`git_repo_backup.tar.gz` 的修改时间与文件大小均已更新。
 
 ### 阶段 B：全新实例（如 PRO 6000）拉起并恢复内容
+
+> **单命令极速恢复提示**：若项目已按**第六章经验 8** 配置并同步了 `resume_on_new_instance.sh`，挂载 Google Drive 后直接执行以下命令即可跳过下方手动分步，全自动完成依赖安装、工作区恢复、增量分片解压、清单对账、守护进程/MPS 启动与断点续训：
+> ```bash
+> bash /content/gdrive/MyDrive/colab/<PROJECT_NAME>/resume_on_new_instance.sh
+> ```
+
 1. **在 Colab Notebook 挂载 Google Drive**：
    ```python
    from google.colab import drive
@@ -311,7 +319,331 @@ esac
 
 ---
 
-## 六、 附：本机 DSH（DeepSeek Harness）接入全新 Colab 实例说明
+## 六、 大规模与 24h 无人值守实战进阶规范（8 条跨项目复用经验）
+
+> 以下 8 条规范提炼自 24 小时不间断多卡/MPS 并发训练与上百 GB 流式数据集治理的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移与冷启动碎片化** 问题，可直接作为所有新项目的默认基线。
+
+### 经验 1：警惕 DriveFS 本地写回缓存隐形占盘与 750GB/天配额陷阱（拒绝软链溢出 + 中间张量域内紧凑化）
+
+- **痛点根因**：Colab 挂载的 `/content/gdrive` 本质上是本地 `/root/.config/Google/DriveFS` 目录的 FUSE 写回缓存，**它直接共用并吞噬本地 `/` 系统盘空间**；同时 Google Drive 存在 **750 GB/天上传上限** 与极低的零散小文件元数据吞吐。一旦向云盘写入数百 GB 中间张量，或把本地缓存目录 `ln -s` 软链到云盘，本地 `/` 会在几分钟内被 DriveFS 待上传队列写爆（`ENOSPC`）。
+- **跨项目准则**：
+  1. **严禁软链高频缓存目录到 `/content/gdrive`**，也绝不把未压缩的高频读取特征直接塞入云盘目录。
+  2. **训练期中间数据必须做“域内紧凑化”后纯本地 NVMe 落盘**：根据数据模态特性选择几乎无损但压缩率极高的表示，将原本 500GB+ 的裸 `.pt` 缓存压至 60~70GB：
+     - **图像/视频帧**：转为短 GOP 高保真流（例如 `H.264/H.265` 设 `CRF=10, keyint=8`，保持 full/pc 色彩范围避免 TV-range 截断损失），体积缩小 `10x–30x` 且随机 seek 极快。
+     - **连续浮点中间特征**：采用动态 `int8 + per-tensor/channel float16 scale` 对称量化，精度损失可忽略而体积直降 `4x`（对比 `fp32`）或 `2x`（对比 `fp16`）。
+     - **二值掩码/稀疏标志**：用 `np.packbits` 按位打包，体积缩小 `8x`。
+
+### 经验 2：流式/大规模数据集的“定长分片增量归档 + 恢复对账自愈（Reconcile）”
+
+- **痛点根因**：传统全量打一个 `processed.tar.gz`（见第三章第 3 层）在“边下载/预处理边训练”或百 GB 级数据场景下存在三大致命缺陷：等待数小时无法边产边备、断连瞬间全功尽弃、每次追加都全量重传极易耗尽每日 750GB 配额。
+- **跨项目准则**：
+  1. **增量分片守护进程（`shard_sync_daemon`）**：
+     - 后台定期扫描已完成列表，每攒够固定数量或定长体积（如 `~1.5 GB` / 每 25 个样本）就打包一个 `shard_XXXX.tar`；**若载荷本身已是紧凑编码（如视频/量化压缩包），务必使用不二次压缩的 `tar -cf` 节省数倍 CPU 时间**。
+     - 通过 `.tmp` + `os.replace` 原子落盘到云盘并维护 `shard_index.json`。
+     - **磁盘水位刹车门限**：打包上传前必须检查本地 `/` 剩余空间（例如 `free_gb >= 35 GB`），若余量不足则主动暂停分片写入，防止与 DriveFS 写回缓存互相挤爆系统盘。
+  2. **恢复端幂等解包 + 强制对账自愈（`reconcile`）**：
+     - 新实例恢复时按 `.restored_shards.txt` 记录逐片幂等解压，跳过已恢复分片；解压前可按 `.tar` 内的公共前缀直接落入对应子目录。
+     - 解压后**必须执行一次 `reconcile` 对账脚本**：逐条核验清单（`manifest`）中的每个样本及其依赖文件是否在本地全部存在，自动原子裁剪断连瞬间“清单已登记但还没凑够最后一个分片上传的尾部残缺记录”，让后续入库脚本只补齐缺失项，彻底消灭 `FileNotFoundError`。
+- **可复用代码片段（清单对账自愈模板）**：
+  ```python
+  import json, os
+  from pathlib import Path
+
+  def reconcile_manifest(manifest_path: Path, required_keys: tuple[str, ...]) -> list[dict]:
+      """比对清单与物理文件，剔除断连前未上传到分片的尾部缺失项并原子回写"""
+      if not manifest_path.exists():
+          return []
+      records = json.loads(manifest_path.read_text(encoding="utf-8"))
+      kept = []
+      for rec in records:
+          if all(rec.get(k) and Path(rec[k]).is_file() for k in required_keys):
+              kept.append(rec)
+      if len(kept) != len(records):
+          tmp = manifest_path.with_suffix(".json.tmp")
+          tmp.write_text(json.dumps(kept, ensure_ascii=False, indent=2), encoding="utf-8")
+          os.replace(tmp, manifest_path)
+          print(f"[Reconcile] pruned {len(records) - len(kept)} missing entries; valid={len(kept)}")
+      return kept
+  ```
+
+### 经验 3：三层存储分级水位调度（NVMe + `/dev/shm` 硬地板 + `mmap=True` 跨进程零拷贝）
+
+- **痛点根因**：Colab 高配实例（如 PRO 6000 / A100）通常配有 80~90 GB `/dev/shm` 与 160+ GB 内存。但 PyTorch 多进程 `DataLoader` 跨进程传 Tensor 的 IPC 队列同样依赖 `/dev/shm`——一旦缓存把它塞满，整个训练会立即 `Bus error` 崩盘；此外，多进程（尤其是 CUDA MPS 同卡多任务并发）如果各自独立 `torch.load` 进私有 RSS，会复制 $N$ 份物理内存直接触发宿主机 RAM OOM。
+- **跨项目准则（三层分级调度）**：
+  1. **`/dev/shm` 硬剩余地板保护**：任何写入 `/dev/shm` 的缓存机制都必须配置不可逾越的剩余空间底线（推荐保留 **`>= 32 GiB` free** 给 DataLoader IPC 与共享锁）；触发底线时自动停止写入 `/dev/shm`，无感回退读写本地 NVMe（利用 Linux Page Cache）。
+  2. **按解码收益比（`ms/MB`）准入排序**：优先把“体积小但 CPU 解码极慢”的高收益热数据放进 `/dev/shm`，顺序读取快的大体积原始文件留在 NVMe。
+  3. **跨进程 `mmap=True` 零拷贝共享**：读取本地预存 `.pt` 张量缓存时统一传入 `mmap=True`，让 $N$ 个并发 Worker 与 MPS 训练进程共享同一份内核物理内存页，内存开销从 $O(N)$ 降为 $O(1)$。
+- **可复用代码片段（`/dev/shm` 水位探测 + `mmap=True` 读取）**：
+  ```python
+  import shutil, torch
+  from pathlib import Path
+
+  SHM_MIN_FREE_BYTES = 32 * (1024 ** 3)  # 硬性保留 32 GiB 给 DataLoader IPC
+
+  def shm_has_headroom(shm_dir: Path = Path("/dev/shm"), min_free: int = SHM_MIN_FREE_BYTES) -> bool:
+      return shm_dir.exists() and shutil.disk_usage(shm_dir).free > min_free
+
+  def load_tensor_zerocopy(path: Path):
+      """多进程/MPS 并发场景下零拷贝共享物理内存页"""
+      return torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+  ```
+
+### 经验 4：C/C++ 多媒体与多线程扩展库在 PyTorch DataLoader 中的 `fork` 死锁防御
+
+- **痛点根因**：若主进程在构建 `DataLoader` 之前调用过带内部线程池的 C/C++ 扩展库（如 PyAV / FFmpeg `libswscale`、OpenCV、HuggingFace `tokenizers`、音频重采样库），Linux 默认的 `fork` 模式会将处于锁定状态的全局锁或残缺线程池直接复制给 Worker 子进程，极易永久卡死在 `futex_wait_queue`——**控制台没有任何报错，但 GPU 利用率跌至 0% 白白耗尽数小时实例寿命**。
+- **跨项目准则**：
+  1. 凡 DataLoader 内涉及视频/图像/音频解码或复杂 C 扩展，**强制显式启用 `spawn`** 并配合 `persistent_workers` 摊销进程创建开销。
+  2. 传入**模块级顶层函数**作为 `worker_init_fn`，在每个子进程内收敛单线程库的线程数（防止 8 个 Worker × 16 线程引发 CPU 调度风暴）。
+  3. 训练主脚本必须用 `if __name__ == "__main__":` 规范包裹入口逻辑，否则 `spawn` 会递归重跑顶层代码。
+- **可复用代码片段**：
+  ```python
+  import os
+  import torch
+  from torch.utils.data import DataLoader
+
+  def _dataloader_worker_init(worker_id: int) -> None:
+      torch.set_num_threads(1)
+      os.environ.setdefault("OMP_NUM_THREADS", "1")
+      os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+      try:
+          import cv2
+          cv2.setNumThreads(0)
+      except ImportError:
+          pass
+
+  def build_safe_loader(dataset, batch_size: int, num_workers: int, shuffle: bool = True) -> DataLoader:
+      use_workers = num_workers > 0
+      return DataLoader(
+          dataset,
+          batch_size=batch_size,
+          shuffle=shuffle,
+          num_workers=num_workers,
+          pin_memory=True,
+          multiprocessing_context=("spawn" if use_workers else None),
+          persistent_workers=use_workers,
+          worker_init_fn=(_dataloader_worker_init if use_workers else None),
+      )
+  ```
+
+### 经验 5：跨实例异构 GPU 弹性适配（VRAM 自适应 Batch + 推理微批削峰 + cuDNN 32-bit 索引防护）
+
+- **痛点根因**：Colab 24h 被回收后重启新实例时，抽到的显卡型号和显存规格经常变化（例如本次为 96 GB RTX PRO 6000，下次可能是 80 GB A100 或 40 GB A100 / 24 GB L4）。脚本里写死超大 `batch_size` 会导致在新实例恢复时直接 OOM 挂死；此外在高分辨率 4D 相关体/3D 算子（如 RAFT 光流或大特征图卷积）上使用过大 Batch 会触发 cuDNN `int32` 张量元素计数溢出（`> 2^31 - 1` 报错 `CUDNN_STATUS_NOT_SUPPORTED`）。
+- **跨项目准则**：
+  1. **启动期按总显存动态分档设 Batch**：通过 `nvidia-smi` 检测可用显存后映射单任务（或 MPS 并发单路）`batch_size`，并常驻 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` 降低碎片。
+  2. **无梯度重推理分支内置微批削峰（Micro-batching）**：在教师蒸馏前向、离线特征提取等 `torch.no_grad()` 分支内部按 `chunk_size=32/64` 切分推理并拼接结果——**数学与梯度完全等价**，但可将显存峰值直接削平一半以上（尤其利于多任务 CUDA MPS 并行）。
+  3. **4D/大分辨率算子限幅**：对光流/体素相关性等大特征图算子设置独立子批上限（例如 `<= 16`），防止撞上 cuDNN 32-bit 索引天花板。
+- **可复用代码片段（Bash 显存分档 + Python 微批削峰）**：
+  ```bash
+  export PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True"
+  VRAM_MB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n1 | tr -d ' ')
+  if   [ "${VRAM_MB}" -ge 90000 ]; then BS=256   # ~96 GB (RTX PRO 6000 等)
+  elif [ "${VRAM_MB}" -ge 70000 ]; then BS=192   # ~80 GB (A100-80G / H100)
+  elif [ "${VRAM_MB}" -ge 35000 ]; then BS=96    # ~40 GB (A100-40G / L40S)
+  else                                  BS=48    # 16~24 GB (L4 / V100 / T4)
+  fi
+  ```
+  ```python
+  import torch
+
+  @torch.no_grad()
+  def forward_microbatch(model, x: torch.Tensor, chunk_size: int = 64) -> torch.Tensor:
+      """无梯度推理微批切片：数学严格等价，显著压低多进程 MPS 峰值显存与 32-bit 索引风险"""
+      if x.size(0) <= chunk_size:
+          return model(x)
+      return torch.cat([model(x[i : i + chunk_size]) for i in range(0, x.size(0), chunk_size)], dim=0)
+  ```
+
+### 经验 6：24h 全自动多阶段总控编排器（Orchestrator）的“I/O 软降级 + 防抖监控 + 全阶段幂等跳过”
+
+- **痛点根因**：无人值守的多阶段串行/并行流水线（数据入库 → Stage 1 → Stage 2 → 评测导出）若在阶段衔接时因为云盘 FUSE 瞬时抖动返回非零退出码而直接 `check=True` 崩掉，就会平白浪费后续十几个小时宝贵的 GPU 租期；监控并行子任务时若只凭单次 `pgrep` 结果判断“全部结束”，则可能把某个子进程崩溃重启 `sleep` 间隙误判为完成而提前进入下一阶段。
+- **跨项目准则**：
+  1. **外部云盘 I/O 软降级不阻断计算主链路**：阶段间的 `colab_sync.sh --sync` 一律用 `run_sync_safe()`（`try/except` 仅打警告），后台 30s 守护进程会自动补传，绝不允许云盘波动掐断 GPU 训练。
+  2. **子任务完成判定双保险（`.done/.failed` 标记 + 双次防抖）**：启动后台并发作业时套一层重试壳（`max_tries=5`，成功写 `.done`，耗尽写 `.failed`），监控循环要求**连续两次间隔检查（如隔 15s）进程均为 0** 且校验 `.done` 标记后才推进下一阶段。
+  3. **所有阶段脚本天然幂等**：每个阶段启动时先检查恢复的 `latest.pt` 或完成标记——若 `start_epoch > total_epochs` 或目标产物已存在，直接打印提示并以 `exit 0` 秒退。这样新实例从头跑同一个总控脚本即可秒跳过已完成阶段，精准停在断点阶段继续推进。
+- **可复用代码片段（编排器安全同步 + 阶段自跳过守卫）**：
+  ```python
+  import subprocess, sys, time
+
+  def run_sync_safe(cmd: list[str]) -> None:
+      """阶段间云盘同步允许软降级警告，绝不中断后续 GPU 计算"""
+      try:
+          subprocess.run(cmd, check=True, timeout=180)
+      except Exception as exc:
+          print(f"[WARN] Non-fatal sync error ({exc}); background daemon will retry.", flush=True)
+
+  def wait_workers_debounced(match_pattern: str, poll_sec: int = 30) -> None:
+      """双次防抖等待后台并发作业退出，避开重试 sleep 空窗误判"""
+      zero_streak = 0
+      while True:
+          rc = subprocess.run(["pgrep", "-f", match_pattern], stdout=subprocess.DEVNULL).returncode
+          zero_streak = (zero_streak + 1) if rc != 0 else 0
+          if zero_streak >= 2:
+              return
+          time.sleep(poll_sec)
+
+  # 在各阶段 train.py 入口处加入幂等守卫：
+  # if start_epoch > args.epochs:
+  #     print(f"[Skip] Already reached {start_epoch - 1}/{args.epochs} epochs.", flush=True)
+  #     sys.exit(0)
+  ```
+
+### 经验 7：云盘大归档包的“按需定长流式读取”与外部数据源准入校验（Sanity Gate）
+
+- **痛点根因**：公开数据集常以数 GB 至数十 GB 的 `.zip` 存放在云盘，整包解压到本地既耗尽时间又占用双倍磁盘空间；此外部分外链下载失败时不会报错，而是把几 KB 的 404 HTML 网页或限流提示存成同名 `.zip`/`.mp4` 混入数据湖，导致训练后期才随机崩溃。
+- **跨项目准则**：
+  1. **云盘大归档按需流式读取（零整包落地）**：利用 `zipfile.ZipFile(zip_path).open(member)` 直接从云盘文件句柄流式读取目标成员的前 $K$ 个字节或固定帧数并在线转码落地，本地全程不留中间解压副本。
+  2. **外部下载源强制准入闸门（Sanity Gate）**：所有从网络拉取的文件在入库并写入 `manifest` 前，必须通过“最小体积阈值 + 容器头/解码可读性校验”，拦截假压缩包与损坏片段。
+- **可复用代码片段**：
+  ```python
+  import shutil, zipfile
+  from pathlib import Path
+
+  def sanity_check_downloaded_file(path: Path, min_bytes: int = 64 * 1024) -> bool:
+      if not path.is_file() or path.stat().st_size < min_bytes:
+          return False
+      head = path.read_bytes()[:64].lstrip().lower()
+      if head.startswith(b"<!doctype html") or head.startswith(b"<html"):
+          return False
+      return True
+
+  def stream_zip_member_to_local(zip_path: Path, member: str, dst_path: Path, max_mb: int | None = None) -> None:
+      """不整包解压，直接从云盘 Zip 流式读取所需成员字节并原子落盘"""
+      dst_path.parent.mkdir(parents=True, exist_ok=True)
+      tmp = dst_path.with_suffix(dst_path.suffix + ".tmp")
+      limit = (max_mb * 1024 * 1024) if max_mb else -1
+      with zipfile.ZipFile(zip_path, "r") as zf, zf.open(member, "r") as src, open(tmp, "wb") as out:
+          if limit > 0:
+              remaining = limit
+              while remaining > 0:
+                  buf = src.read(min(4 * 1024 * 1024, remaining))
+                  if not buf:
+                      break
+                  out.write(buf)
+                  remaining -= len(buf)
+          else:
+              shutil.copyfileobj(src, out, length=4 * 1024 * 1024)
+      tmp.replace(dst_path)
+  ```
+
+### 经验 8：云盘自包含的“单命令冷启动恢复脚本”（`resume_on_new_instance.sh` 通用模板）
+
+- **痛点根因**：新 Colab 实例挂载完云盘时 `/root/workspace` 是空的，若恢复动作散落在文档中要人工依次输入 5~6 条命令，极易遗漏关键基础设施（如漏装 `ffmpeg`/`rsync`、漏开 `keepalive`、忘记开启 CUDA MPS、或恢复数据集后未做对账清理）。
+- **跨项目准则**：每个项目标配一份由 `colab_sync.sh` 自动同步到云盘根目录的 `resume_on_new_instance.sh`（支持可选 `--restore-only` 仅还原不立即开跑）。在新实例挂载完 Google Drive 后，**只需复制粘贴执行这一行命令**，即可端到端全自动复原并接续训练：
+  ```bash
+  bash /content/gdrive/MyDrive/colab/<PROJECT_NAME>/resume_on_new_instance.sh
+  ```
+- **通用模板（可直接复制到新项目根目录，按需微调顶部变量与脚本名）**：
+  ```bash
+  #!/usr/bin/env bash
+  # ==============================================================================
+  # <PROJECT_NAME>: Turnkey Cross-Instance One-Command Recovery Script
+  # Usage (on fresh Colab after drive.mount('/content/drive')):
+  #   bash /content/gdrive/MyDrive/colab/<PROJECT_NAME>/resume_on_new_instance.sh
+  #   bash /content/gdrive/MyDrive/colab/<PROJECT_NAME>/resume_on_new_instance.sh --restore-only
+  # ==============================================================================
+  set -euo pipefail
+
+  PROJECT_NAME="YOUR_NEW_PROJECT"
+  LOCAL_ROOT="/root/workspace/${PROJECT_NAME}"
+  PIPELINE_SCRIPT="scripts/auto_full_pipeline.py"   # 总控幂等流水线入口
+  RECONCILE_SCRIPT=""                               # 可选: 如 scripts/reconcile_manifest.py
+  ENABLE_MPS=1                                      # 多模型同卡并发时设 1；单任务可设 0
+  RESTORE_ONLY=0
+  [ "${1:-}" = "--restore-only" ] && RESTORE_ONLY=1
+
+  # 1. 识别并规范化 Google Drive 挂载路径
+  if [ -d "/content/gdrive/MyDrive" ]; then
+      GDRIVE_BASE="/content/gdrive/MyDrive"
+  elif [ -d "/content/drive/MyDrive" ]; then
+      mkdir -p /content/gdrive
+      ln -sfn /content/drive/MyDrive /content/gdrive/MyDrive
+      GDRIVE_BASE="/content/gdrive/MyDrive"
+  else
+      echo "[ERROR] Google Drive 未挂载，请先执行 drive.mount('/content/drive')!"
+      exit 1
+  fi
+  GDRIVE_ROOT="${GDRIVE_BASE}/colab/${PROJECT_NAME}"
+  [ -d "${GDRIVE_ROOT}" ] || { echo "[ERROR] 云盘目录不存在: ${GDRIVE_ROOT}"; exit 1; }
+
+  # 2. 按需补齐基础系统工具（缺失才装，节省冷启动时间）
+  missing_pkgs=()
+  command -v rsync  >/dev/null 2>&1 || missing_pkgs+=("rsync")
+  command -v pigz   >/dev/null 2>&1 || missing_pkgs+=("pigz")
+  command -v ffmpeg >/dev/null 2>&1 || missing_pkgs+=("ffmpeg")
+  command -v 7z     >/dev/null 2>&1 || missing_pkgs+=("p7zip-full")
+  if [ "${#missing_pkgs[@]}" -gt 0 ]; then
+      apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${missing_pkgs[@]}"
+  fi
+
+  # 3. 拉取同步脚本并还原源码、Git 历史、分片数据、权重与后台守护进程
+  mkdir -p "${LOCAL_ROOT}"
+  for f in colab_sync.sh resume_on_new_instance.sh; do
+      [ -f "${GDRIVE_ROOT}/${f}" ] && [ ! -f "${LOCAL_ROOT}/${f}" ] && cp -f "${GDRIVE_ROOT}/${f}" "${LOCAL_ROOT}/${f}"
+      [ -f "${LOCAL_ROOT}/${f}" ] && chmod +x "${LOCAL_ROOT}/${f}"
+  done
+  bash "${LOCAL_ROOT}/colab_sync.sh" --restore
+
+  # 4. 增量解压云盘分片（如存在 dataset/compact_shards/*.tar）并执行清单对账自愈
+  SHARD_DIR="${GDRIVE_ROOT}/dataset/compact_shards"
+  MARKER_FILE="${LOCAL_ROOT}/dataset/.restored_shards.txt"
+  if [ -d "${SHARD_DIR}" ]; then
+      mkdir -p "${LOCAL_ROOT}/dataset"
+      touch "${MARKER_FILE}"
+      for shard in "${SHARD_DIR}"/*.tar; do
+          [ -f "${shard}" ] || continue
+          bname="$(basename "${shard}")"
+          if ! grep -qxF "${bname}" "${MARKER_FILE}"; then
+              echo "[Shard] 解压 ${bname} -> ${LOCAL_ROOT}/dataset ..."
+              tar -xf "${shard}" -C "${LOCAL_ROOT}/dataset"
+              echo "${bname}" >> "${MARKER_FILE}"
+          fi
+      done
+  fi
+  if [ -n "${RECONCILE_SCRIPT}" ] && [ -f "${LOCAL_ROOT}/${RECONCILE_SCRIPT}" ]; then
+      PYTHONPATH="${LOCAL_ROOT}" python3 -u "${LOCAL_ROOT}/${RECONCILE_SCRIPT}"
+  fi
+
+  # 5. 开启 CUDA MPS 并清理残留临时文件
+  if [ "${ENABLE_MPS}" -eq 1 ] && command -v nvidia-cuda-mps-control >/dev/null 2>&1; then
+      pgrep -f "nvidia-cuda-mps-control" >/dev/null 2>&1 || { nvidia-cuda-mps-control -d; sleep 1; }
+  fi
+  find /dev/shm -maxdepth 3 -name '*.tmp*' -delete 2>/dev/null || true
+
+  # 6. 打印硬件与断点自检摘要
+  python3 - "${LOCAL_ROOT}" <<'PY'
+  import shutil, sys
+  from pathlib import Path
+  import torch
+  root = Path(sys.argv[1])
+  gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
+  vram = (torch.cuda.get_device_properties(0).total_memory / 1024**3) if torch.cuda.is_available() else 0.0
+  free = shutil.disk_usage(root).free / 1024**3
+  print(f"[Summary] GPU={gpu} ({vram:.1f} GB) | Disk Free={free:.1f} GB")
+  for p in sorted((root / "checkpoints").glob("*_latest.pt")):
+      try:
+          st = torch.load(p, map_location="cpu", weights_only=False)
+          print(f"  -> {p.name}: epoch={st.get('epoch')} step={st.get('step_in_epoch', 0)} done={st.get('epoch_completed', True)}")
+      except Exception as e:
+          print(f"  -> {p.name}: unreadable ({e})")
+  PY
+
+  [ "${RESTORE_ONLY}" -eq 1 ] && { echo "[Done] --restore-only 完成。"; exit 0; }
+
+  # 7. 幂等拉起脱离终端的总控训练流水线
+  if pgrep -f "${PIPELINE_SCRIPT}" >/dev/null 2>&1; then
+      echo "[Skip] ${PIPELINE_SCRIPT} 已在运行。"
+  else
+      mkdir -p "${LOCAL_ROOT}/logs"
+      cd "${LOCAL_ROOT}"
+      setsid -f env PYTHONPATH="${LOCAL_ROOT}" python3 -u "${PIPELINE_SCRIPT}" \
+          >> "${LOCAL_ROOT}/logs/auto_pipeline.log" 2>&1 </dev/null
+      echo "[Launched] ${PIPELINE_SCRIPT} -> logs/auto_pipeline.log"
+  fi
+  ```
+
+---
+
+## 七、 附：本机 DSH（DeepSeek Harness）接入全新 Colab 实例说明
 
 > 注：`UniPercep_DP` 仓库的 [`README.md`](./README.md) 中**没有**启动 `dsh` 的指令；`dsh` 实际是运行在你本机 Mac 的 DeepSeek Harness 客户端（已安装 `@zhangfengshun/dsh-remote-ssh` 与 `@linxin666/dsh-ssh` 插件）。
 
