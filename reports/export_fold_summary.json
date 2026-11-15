@@ -1,0 +1,57 @@
+{
+  "exported": [
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/client_L_540p_noprior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/exported/client_L_540p_noprior_best_deploy.pt",
+      "tier": "L",
+      "scale": 2.0,
+      "stats": {
+        "params": 12192,
+        "params_k": 12.19,
+        "gmacs": 1.568
+      },
+      "fold_max_abs_err": 0.0,
+      "fp16_vs_fp32_psnr": 62.18
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/client_P_540p_prior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/exported/client_P_540p_prior_best_deploy.pt",
+      "tier": "P",
+      "scale": 2.0,
+      "stats": {
+        "params": 58100,
+        "params_k": 58.1,
+        "gmacs": 29.412
+      },
+      "fold_max_abs_err": 7.748603820800781e-07,
+      "fp16_vs_fp32_psnr": 61.61
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/client_S_540p_noprior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/exported/client_S_540p_noprior_best_deploy.pt",
+      "tier": "S",
+      "scale": 2.0,
+      "stats": {
+        "params": 40504,
+        "params_k": 40.5,
+        "gmacs": 5.225
+      },
+      "fold_max_abs_err": 6.556510925292969e-07,
+      "fp16_vs_fp32_psnr": 61.62
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/client_S_540p_prior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/exported/client_S_540p_prior_best_deploy.pt",
+      "tier": "S",
+      "scale": 2.0,
+      "stats": {
+        "params": 41504,
+        "params_k": 41.5,
+        "gmacs": 5.225
+      },
+      "fold_max_abs_err": 7.748603820800781e-07,
+      "fp16_vs_fp32_psnr": 61.12
+    }
+  ],
+  "errors": []
+}
