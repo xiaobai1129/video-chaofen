@@ -1,0 +1,15 @@
+{
+  "num_traces": 100,
+  "vmaf_cap": 88.0,
+  "standard_abr": {
+    "mb_per_min": 14.634,
+    "avg_vmaf_neg": 78.26,
+    "rebuf_ratio_pct": 1.024
+  },
+  "sr_aware_abr": {
+    "mb_per_min": 7.035,
+    "avg_vmaf_neg": 83.35,
+    "rebuf_ratio_pct": 0.521
+  },
+  "cdn_bytes_saving_pct": 51.93
+}
