@@ -9,6 +9,7 @@ Provides:
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import subprocess
@@ -93,13 +94,24 @@ def decode_y_planes_uint8(video_path: Path, max_frames: int = 120, threads: int 
     return torch.stack(frames, dim=0)
 
 
-def decode_y_window_uint8(video_path: Path, t0: int, count: int = 3, threads: int = 2) -> torch.Tensor:
+def _open_av_source(video_source: Path | str | bytes | bytearray | memoryview):
+    if isinstance(video_source, (bytes, bytearray, memoryview)):
+        return av.open(io.BytesIO(video_source))
+    return av.open(str(video_source))
+
+
+def decode_y_window_uint8(
+    video_path: Path | str | bytes | bytearray | memoryview,
+    t0: int,
+    count: int = 3,
+    threads: int = 2,
+) -> torch.Tensor:
     """Decode a contiguous window of `count` Y-plane frames starting at `t0` using SLICE threading."""
     t0 = max(0, int(t0))
     count = max(1, int(count))
 
     if t0 > 8:
-        with av.open(str(video_path)) as container:
+        with _open_av_source(video_path) as container:
             stream = container.streams.video[0]
             stream.thread_type = "SLICE"
             if threads > 0:
@@ -128,7 +140,7 @@ def decode_y_window_uint8(video_path: Path, t0: int, count: int = 3, threads: in
     # Sequential decode path for t0 <= 8 or seek fallback
     seq_out: list[torch.Tensor] = []
     last_frame: torch.Tensor | None = None
-    with av.open(str(video_path)) as container:
+    with _open_av_source(video_path) as container:
         stream = container.streams.video[0]
         stream.thread_type = "SLICE"
         if threads > 0:
@@ -148,7 +160,8 @@ def decode_y_window_uint8(video_path: Path, t0: int, count: int = 3, threads: in
         if last_frame is not None:
             seq_out.append(last_frame)
         else:
-            raise RuntimeError(f"Failed to decode window t0={t0}, count={count} from {video_path}")
+            src_desc = f"bytes({len(video_path)})" if isinstance(video_path, (bytes, bytearray, memoryview)) else str(video_path)
+            raise RuntimeError(f"Failed to decode window t0={t0}, count={count} from {src_desc}")
     while len(seq_out) < count:
         seq_out.append(seq_out[-1])
     return torch.stack(seq_out, dim=0)
