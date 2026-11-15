@@ -10,8 +10,8 @@
 # ==============================================================================
 set -euo pipefail
 
-PROJECT_NAME="video-chaofen"
-LOCAL_ROOT="/root/workspace/${PROJECT_NAME}"
+PROJECT_NAME="${GDRIVE_PROJECT_NAME:-video-chaofen-2}"
+LOCAL_ROOT="/root/workspace/video-chaofen"
 MODE="${1:---restore}"
 ARG2="${2:-}"
 
@@ -43,7 +43,7 @@ sync_root_files() {
     local dst_dir="$2"
     shopt -s nullglob
     for f in "${src_dir}"/*.md "${src_dir}"/.gitignore "${src_dir}"/colab_sync.sh \
-             "${src_dir}"/resume_on_new_instance.sh \
+             "${src_dir}"/resume_on_new_instance.sh "${src_dir}"/start_dsh_2.sh \
              "${src_dir}"/requirements_lock.txt "${src_dir}"/requirements_project.txt; do
         [ -f "$f" ] && cp -uf "$f" "${dst_dir}/$(basename "$f")" 2>/dev/null || true
     done
@@ -88,7 +88,9 @@ sync_to_gdrive() {
     sync_root_files "${LOCAL_ROOT}" "${GDRIVE_ROOT}"
     sync_dataset_manifests "${LOCAL_ROOT}" "${GDRIVE_ROOT}"
 
-    if [ -f "${HOME}/.gitconfig" ]; then
+    if [ -f "/root/.gitconfig" ]; then
+        cp -uf "/root/.gitconfig" "${GDRIVE_ROOT}/.gitconfig" 2>/dev/null || true
+    elif [ -f "${HOME}/.gitconfig" ]; then
         cp -uf "${HOME}/.gitconfig" "${GDRIVE_ROOT}/.gitconfig" 2>/dev/null || true
     fi
 
@@ -134,7 +136,7 @@ while true; do
 
     shopt -s nullglob
     for f in "\${LOCAL_ROOT}"/*.md "\${LOCAL_ROOT}"/.gitignore "\${LOCAL_ROOT}"/colab_sync.sh \
-             "\${LOCAL_ROOT}"/resume_on_new_instance.sh \
+             "\${LOCAL_ROOT}"/resume_on_new_instance.sh "\${LOCAL_ROOT}"/start_dsh_2.sh \
              "\${LOCAL_ROOT}"/requirements_lock.txt "\${LOCAL_ROOT}"/requirements_project.txt; do
         [ -f "\$f" ] && cp -uf "\$f" "\${GDRIVE_ROOT}/\$(basename "\$f")" 2>/dev/null || true
     done
@@ -271,9 +273,12 @@ restore_from_gdrive() {
                 cp -ruf "${GDRIVE_ROOT}/${code_dir}/"* "${LOCAL_ROOT}/${code_dir}/" 2>/dev/null || true
         fi
     done
-    chmod +x "${LOCAL_ROOT}/tools/vmaf" 2>/dev/null || true
+    chmod +x "${LOCAL_ROOT}/tools/vmaf" "${LOCAL_ROOT}/colab_sync.sh" \
+             "${LOCAL_ROOT}/resume_on_new_instance.sh" "${LOCAL_ROOT}/start_dsh_2.sh" \
+             "${LOCAL_ROOT}"/scripts/*.sh 2>/dev/null || true
     sync_root_files "${GDRIVE_ROOT}" "${LOCAL_ROOT}"
-    chmod +x "${LOCAL_ROOT}/colab_sync.sh" 2>/dev/null || true
+    chmod +x "${LOCAL_ROOT}/colab_sync.sh" "${LOCAL_ROOT}/resume_on_new_instance.sh" \
+             "${LOCAL_ROOT}/start_dsh_2.sh" 2>/dev/null || true
 
     # 2. Restore Git config & repository history
     echo "[2/6] 恢复 Git 配置与提交历史..."
@@ -288,6 +293,7 @@ restore_from_gdrive() {
     echo "[3/6] 恢复数据集清单与紧凑分片归档..."
     sync_dataset_manifests "${GDRIVE_ROOT}" "${LOCAL_ROOT}"
     local shard_dir="${GDRIVE_ROOT}/dataset/compact_shards"
+    [ -d "${shard_dir}" ] || shard_dir="${GDRIVE_BASE}/colab/video-chaofen/dataset/compact_shards"
     local shard_track="${LOCAL_ROOT}/dataset/.restored_shards.txt"
     local restored_compact=0
     touch "${shard_track}"
@@ -349,7 +355,7 @@ restore_from_gdrive() {
     echo "[6/6] 启动实时云盘同步、数据集分片同步 & 服务器保活守护进程..."
     start_sync_daemon
     start_keepalive_daemon
-    start_shard_sync_daemon
+    echo "[ShardSync] 2号并行实例只读共享数据分片，已跳过启动 compact_shard_sync_daemon。"
 
     echo "----------------------------------------------------------------------"
     echo "[OK] 工作区已在 ${LOCAL_ROOT} 恢复就绪！"

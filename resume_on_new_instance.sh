@@ -11,11 +11,16 @@
 # ==============================================================================
 set -euo pipefail
 
-PROJECT_NAME="video-chaofen"
-LOCAL_ROOT="/root/workspace/${PROJECT_NAME}"
-RESTORE_ONLY=0
-if [ "${1:-}" = "--restore-only" ]; then
-    RESTORE_ONLY=1
+if pgrep -f "scripts/auto_full_pipeline.py" >/dev/null 2>&1 || pgrep -f "formal_client_.*540p" >/dev/null 2>&1; then
+    echo "[ABORT] 检测到当前机器正在运行 1 号实例正式训练流水线！请切换到 2 号新实例执行！" >&2
+    exit 1
+fi
+
+PROJECT_NAME="${GDRIVE_PROJECT_NAME:-video-chaofen-2}"
+LOCAL_ROOT="/root/workspace/video-chaofen"
+RESTORE_ONLY=1
+if [ "${1:-}" = "--run-pipeline" ]; then
+    RESTORE_ONLY=0
 fi
 
 # 1. Resolve Google Drive mount point and normalize /content/gdrive/MyDrive
@@ -56,11 +61,11 @@ fi
 
 # 3. Bootstrap colab_sync.sh from GDrive if missing and run --restore
 mkdir -p "${LOCAL_ROOT}"
-if [ ! -f "${LOCAL_ROOT}/colab_sync.sh" ] && [ -f "${GDRIVE_ROOT}/colab_sync.sh" ]; then
+if [ -f "${GDRIVE_ROOT}/colab_sync.sh" ]; then
     cp -f "${GDRIVE_ROOT}/colab_sync.sh" "${LOCAL_ROOT}/colab_sync.sh"
 fi
 chmod +x "${LOCAL_ROOT}/colab_sync.sh"
-if [ -f "${GDRIVE_ROOT}/resume_on_new_instance.sh" ] && [ ! -f "${LOCAL_ROOT}/resume_on_new_instance.sh" ]; then
+if [ -f "${GDRIVE_ROOT}/resume_on_new_instance.sh" ]; then
     cp -f "${GDRIVE_ROOT}/resume_on_new_instance.sh" "${LOCAL_ROOT}/resume_on_new_instance.sh"
     chmod +x "${LOCAL_ROOT}/resume_on_new_instance.sh"
 fi
@@ -71,8 +76,8 @@ bash "${LOCAL_ROOT}/colab_sync.sh" --restore
 echo "[Reconcile] 校验并修复本地数据集与清单一致性..."
 PYTHONPATH="${LOCAL_ROOT}" python3 -u "${LOCAL_ROOT}/scripts/data_governance/reconcile_restored_dataset.py"
 
-# 5. Ensure CUDA MPS daemon and clean stale temporary directories
-if command -v nvidia-cuda-mps-control >/dev/null 2>&1; then
+# 5. Optional CUDA MPS daemon (disabled by default on 2.0 single-process multi-student) and clean stale temporary directories
+if [ "${ENABLE_MPS:-0}" = "1" ] && command -v nvidia-cuda-mps-control >/dev/null 2>&1; then
     if ! pgrep -f "nvidia-cuda-mps-control" >/dev/null 2>&1; then
         nvidia-cuda-mps-control -d
         sleep 1

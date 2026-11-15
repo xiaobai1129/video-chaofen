@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-DEFAULT_PROJECT_NAME = "video-chaofen"
-DEFAULT_LOCAL_ROOT = Path(f"/root/workspace/{DEFAULT_PROJECT_NAME}")
+DEFAULT_PROJECT_NAME = os.environ.get("GDRIVE_PROJECT_NAME", "video-chaofen-2")
+DEFAULT_LOCAL_ROOT = Path("/root/workspace/video-chaofen")
 
 
 def resolve_gdrive_base() -> Path | None:
@@ -188,7 +188,7 @@ def sync_epoch_to_gdrive(
     Syncs standard checkpoints, logs, and any extra relative paths atomically, then calls os.sync().
     """
     if gdrive_root is None:
-        gdrive_root = resolve_gdrive_root(local_root.name)
+        gdrive_root = resolve_gdrive_root(DEFAULT_PROJECT_NAME)
     if gdrive_root is None:
         return []
     gdrive_root.mkdir(parents=True, exist_ok=True)
@@ -208,7 +208,7 @@ def sync_epoch_to_gdrive(
 
 def run_self_test(local_root: Path = DEFAULT_LOCAL_ROOT) -> None:
     """Verify atomic write + atomic copy + os.sync() end-to-end against Google Drive."""
-    gdrive_root = resolve_gdrive_root(local_root.name)
+    gdrive_root = resolve_gdrive_root(DEFAULT_PROJECT_NAME)
     if gdrive_root is None or not gdrive_root.exists():
         raise RuntimeError("Google Drive root not mounted or unreachable.")
 
