@@ -7,7 +7,7 @@
 
 ## Idea #001：Stage 4 单进程“一师带多生（Shared-Teacher Multi-Student）”联合蒸馏架构
 
-- **状态**：`[待下一轮应用]`
+- **状态**：`[已在 2.0 分支落地运行]`（实现于 [`research_core/train_multi_client.py`](./research_core/train_multi_client.py) 与 [`scripts/launch_formal_stage4_v2.sh`](./scripts/launch_formal_stage4_v2.sh)）
 - **优先级**：`P0`（可直接将 Stage 4 四路并发蒸馏耗时从 `~33–34.5 小时` 压缩至 **`~9–11 小时`**，提速 **`~3 倍`**）
 - **提出背景**：在排查能否通过调大 `batch_size` 吃满 RTX PRO 6000 96GB 显存来给 Stage 4 提速时，通过对运行中实例的底层硬件与计算量联合诊断，发现真正的时间黑洞并不在学生网络本身，而在**教师网络重复推理与视频重复解码**。
 
