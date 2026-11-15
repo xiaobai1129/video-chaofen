@@ -67,6 +67,34 @@ def run_sync_safe(name: str) -> None:
         print(f"[{now_str()}] [WARN] {name} failed (continuing pipeline): {exc}", flush=True)
 
 
+def commit_final_artifacts_safe() -> None:
+    try:
+        subprocess.run(
+            ["git", "add", "reports", "client_sdk/shaders"],
+            cwd=str(ROOT),
+            check=False,
+        )
+        diff_rc = subprocess.run(
+            ["git", "diff", "--cached", "--quiet"],
+            cwd=str(ROOT),
+            check=False,
+        ).returncode
+        if diff_rc != 0:
+            subprocess.run(
+                [
+                    "git",
+                    "commit",
+                    "-m",
+                    "feat(release): complete Stage 4-7 150-epoch distillation, shader export, and ABR simulation",
+                ],
+                cwd=str(ROOT),
+                check=True,
+            )
+            print(f"[{now_str()}] [Git] Committed Stage 5-7 export & ABR reports.", flush=True)
+    except Exception as exc:
+        print(f"[{now_str()}] [WARN] Git auto-commit after Stage 5-7 skipped: {exc}", flush=True)
+
+
 def ensure_shard_sync_daemon() -> None:
     if pgrep_count("compact_shard_sync_daemon.py") > 0:
         print(f"[{now_str()}] [ShardSync] Daemon already running.", flush=True)
@@ -232,6 +260,7 @@ def main() -> None:
         except Exception as exc:
             print(f"[{now_str()}] [WARN] {script[-1]} failed: {exc}", flush=True)
 
+    commit_final_artifacts_safe()
     run_sync_safe("Final GDrive sync")
     print(f"[{now_str()}] [AutoPipeline] ALL STAGES COMPLETED!", flush=True)
 
