@@ -12,6 +12,7 @@
 /root/workspace/video-chaofen/          <->   /content/gdrive/MyDrive/colab/video-chaofen/
 ├── README.md / COLAB_OPS.md / agent-colab.md # 项目文档与 Colab 规范（实时同步）
 ├── colab_sync.sh                             # 一键同步 / 恢复 / 守护进程 / 保活 / 校验脚本
+├── colab_keepalive.ipynb                     # VS Code / Jupyter 会话保活笔记本（将 k=0 转为 k=1）
 ├── resume_on_new_instance.sh                 # 新实例单命令全自动恢复与续训入口
 ├── requirements_lock.txt / requirements_project.txt
 ├── git_repo_backup.tar.gz                    # (云盘端) .git 完整提交历史，每 5 分钟刷新
@@ -92,7 +93,7 @@ bash colab_sync.sh --snippets  # 输出 Colab Notebook / 浏览器 Console 前�
 
 ### 3. 防断连“后端 + 前端”双保险与终端脱离规范
 - **后端看门狗（`src/keepalive.py`）**：每 45 秒向本地 Jupyter `/api/status` 发送只读心跳并解析 `kernels`/`connections` 数（当 `kernels=0 & connections=0` 时在心跳中发出 ~2h 闲置回收预警 `session_risk`）、探测 Google Drive FUSE 活跃度并原子更新 `logs/keepalive_heartbeat.json`、监控 30s 同步守护进程与 `auto_full_pipeline.py`（若启用了 `logs/auto_pipeline.enabled` 且未完工则掉线自动拉起）、在运行满 23.5 小时（`84600s`）时主动触发一次全量云盘同步、在 GPU 空闲时执行短脉冲（检测到有训练负载时自动跳过 `active_workload_skip`），并清理过期 `.tmp` 文件；
-- **前端保活（关键，避免 ~2h 闲置回收）**：纯靠 SSH/后台 `setsid` 启动任务时 Jupyter `kernels=0, connections=0`，即便开启后台执行也可能在 ~2 小时被回收；强烈建议同时在 Colab 菜单开启 **后台执行（Background execution）**，并在 Notebook 中打开一个 Cell 运行 `bash colab_sync.sh --snippets` 输出的心跳代码，让 `kernels >= 1` 并持续输出轻量日志；同时将 `colab.research.google.com` 加入浏览器内存节省/休眠白名单；
+- **前端保活（关键，避免 ~2h 闲置回收）**：纯靠 SSH/后台 `setsid` 启动任务时 Jupyter `kernels=0, connections=0`，即便开启后台执行也可能在 ~2 小时被回收。SSH / VS Code 用户推荐直接打开 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 运行（`Remote-SSH` 下选 **Existing Jupyter Server → `http://172.28.0.12:9000`**，或使用官方 `Google Colab` 扩展连接已有 Server，切勿误选 `/usr/bin/python3`），确认 `kernels >= 1`；浏览器用户同时开启 **后台执行（Background execution）** 并可运行 `bash colab_sync.sh --snippets` 获取 Cell/Console 保活脚本；同时将 `colab.research.google.com` 加入浏览器内存节省/休眠白名单；
 - **进程启动规范**：所有长时训练与后台任务必须使用 `setsid -f` 脱离控制终端，并带 `python3 -u` 禁用日志缓冲：
   ```bash
   setsid -f python3 -u research_core/train_client.py --resume >> logs/run.log 2>&1 </dev/null

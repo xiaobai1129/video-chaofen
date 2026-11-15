@@ -33,6 +33,8 @@ Colab 断开通常来自四个原因：**浏览器前端空闲超时**、**TTY/S
 - **通过 DSH Remote-SSH 操作时注意**：
   - `@zhangfengshun/dsh-remote-ssh` 的 `timeoutMs` 只是本地等待超时，到点不会杀远端进程；但**点击停止按钮**或直接关闭非守护前台进程会向远端进程组发送 `SIGHUP`。
   - **所有长时训练与后台守护进程都必须脱离终端（`setsid -f` 或 `nohup`）**。
+- **警惕纯无头 SSH / CLI 接入导致的“2 小时 `kernels=0` 闲置回收”**：
+  - 多数 Colab SSH 隧道工具在容器内拉起 `sshd` 后初始化 Cell 即退出，使内部 Jupyter Server 长期处于 `kernels=0, connections=0` 状态；即便 GPU 100% 满载，仍可能在 ~90–120 分钟（`7,200s`）被判定闲置或被同账号次实例配额抢占。详见**第六章经验 10**（项目标配 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 与隧道阻塞保活规范）。
 
 ### 2. 进程保活与无缓冲日志规范
 参考 `reproduce_all.sh`：
@@ -133,6 +135,7 @@ def sync_epoch_to_gdrive(gdrive_root: Path, files_to_sync: list[tuple[Path, str]
 ├── README.md                   # 项目说明与启动命令
 ├── agent-colab.md              # 本规范文件（供后续新实例上的 Agent 直接读取遵守）
 ├── colab_sync.sh               # 一键恢复 + 同步 + Daemon 脚本（见下方模板）
+├── colab_keepalive.ipynb       # VS Code / Jupyter 会话保活笔记本（将 k=0 转为 k=1）
 ├── resume_on_new_instance.sh   # 新实例单命令冷启动全自动恢复脚本（见第六章经验 8）
 ├── .gitignore                  # 屏蔽数据集、权重、日志、临时文件
 ├── requirements_lock.txt       # pip freeze 锁定的依赖版本
@@ -175,7 +178,7 @@ sync_to_gdrive() {
     for dir in src; do
         [ -d "${LOCAL_ROOT}/${dir}" ] && rsync -a --update --exclude='__pycache__' "${LOCAL_ROOT}/${dir}/" "${GDRIVE_ROOT}/${dir}/" 2>/dev/null || true
     done
-    for f in README.md agent-colab.md colab_sync.sh resume_on_new_instance.sh .gitignore requirements_lock.txt; do
+    for f in README.md agent-colab.md colab_sync.sh colab_keepalive.ipynb resume_on_new_instance.sh .gitignore requirements_lock.txt; do
         [ -f "${LOCAL_ROOT}/${f}" ] && cp -uf "${LOCAL_ROOT}/${f}" "${GDRIVE_ROOT}/${f}"
     done
 
@@ -212,7 +215,7 @@ while true; do
             rsync -a --update --exclude='__pycache__' --exclude='*.tmp' "${LOCAL_ROOT}/\${subdir}/" "${GDRIVE_ROOT}/\${subdir}/" 2>/dev/null || true
         fi
     done
-    for f in README.md agent-colab.md colab_sync.sh resume_on_new_instance.sh .gitignore requirements_lock.txt; do
+    for f in README.md agent-colab.md colab_sync.sh colab_keepalive.ipynb resume_on_new_instance.sh .gitignore requirements_lock.txt; do
         [ -f "${LOCAL_ROOT}/\${f}" ] && cp -uf "${LOCAL_ROOT}/\${f}" "${GDRIVE_ROOT}/\${f}" 2>/dev/null || true
     done
     sync
@@ -230,7 +233,7 @@ restore_from_gdrive() {
 
     # 1. 恢复源码与文档
     rsync -a --update "${GDRIVE_ROOT}/src/" "${LOCAL_ROOT}/src/" 2>/dev/null || true
-    for f in README.md agent-colab.md colab_sync.sh resume_on_new_instance.sh .gitignore requirements_lock.txt; do
+    for f in README.md agent-colab.md colab_sync.sh colab_keepalive.ipynb resume_on_new_instance.sh .gitignore requirements_lock.txt; do
         [ -f "${GDRIVE_ROOT}/${f}" ] && cp -uf "${GDRIVE_ROOT}/${f}" "${LOCAL_ROOT}/${f}"
     done
     chmod +x "${LOCAL_ROOT}/colab_sync.sh" "${LOCAL_ROOT}/resume_on_new_instance.sh" 2>/dev/null || true
@@ -319,9 +322,9 @@ esac
 
 ---
 
-## 六、 大规模与 24h 无人值守实战进阶规范（9 条跨项目复用经验）
+## 六、 大规模与 24h 无人值守实战进阶规范（10 条跨项目复用经验）
 
-> 以下 9 条规范提炼自 24 小时不间断多卡/MPS 并发训练、上百 GB 流式数据集治理与同云盘多机并行的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移、冷启动碎片化与双实例并存互踩** 问题，可直接作为所有新项目的默认基线。
+> 以下 10 条规范提炼自 24 小时不间断多卡/MPS 并发训练、上百 GB 流式数据集治理与同云盘多机并行的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移、冷启动碎片化、无头 SSH 2h 闲置回收与双实例并存互踩** 问题，可直接作为所有新项目的默认基线。
 
 ### 经验 1：警惕 DriveFS 本地写回缓存隐形占盘与 750GB/天配额陷阱（拒绝软链溢出 + 中间张量域内紧凑化）
 
@@ -686,6 +689,47 @@ esac
   GDRIVE_ROOT="${GDRIVE_BASE}/colab/${GDRIVE_PROJECT_NAME}"             # 云盘写目录按实例隔离！
   SHARD_DIR="${GDRIVE_BASE}/colab/${READONLY_SHARD_SOURCE}/dataset/compact_shards"
   SYNC_DAEMON_TAG="${GDRIVE_PROJECT_NAME}_gdrive_sync_daemon"
+  ```
+
+### 经验 10：纯 SSH / 无头（Headless）接入下的“2 小时 `kernels=0` 闲置回收陷阱”与双通道保活规范
+
+- **痛点根因**：许多用户直接通过本机 SSH 隧道工具（或无头 API）连入 Colab 容器，不打开网页 Notebook；而 SSH 初始化工具在启动完 `sshd` 后往往让初始 Kernel Cell 退出（进程树留下 `[python3] <defunct>`），导致容器内 Jupyter Server `GET http://172.28.0.12:9000/api/status` 长期返回 `{"connections": 0, "kernels": 0}`。
+  - Colab 的后台长时执行（最多 24 小时）在“没有活跃 Notebook Kernel / 前端连接”时，即便 GPU 利用率 100%、VRAM 占满，也可能在 **90–120 分钟（精确 `7,200s`）** 窗口被宿主控制器判定闲置回收；
+  - 当同一账号并发运行两台稀缺高配 GPU 实例（如双 `RTX PRO 6000 96GB`）时，处于 `kernels=0` 状态的后启动次实例往往会被优先抢占回收。
+- **跨项目三层应对准则**：
+  1. **建隧道期治本（推荐新开实例标配）**：若使用支持初始化脚本的本地 Colab SSH 隧道工具，优先启用其保活模式或在初始化末尾保留轻量阻塞循环，使原生 Colab Kernel 全生命周期常驻（开机即 `kernels >= 1`）。
+  2. **运行期免网页挂载（项目标配 `colab_keepalive.ipynb`）**：每个项目根目录放置一份与工程解耦的 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb)（并由 `colab_sync.sh` 自动同步），供用户直接在 VS Code 内点击运行，无需切回浏览器：
+     - **VS Code `Remote-SSH` 模式（极易踩坑）**：打开 `.ipynb` 后点击右上角 **Select Kernel → Existing Jupyter Server...**，填入容器内置网关 **`http://172.28.0.12:9000`** 并选择 `Python 3`；**严禁选择 `Python Environments -> /usr/bin/python3`**（普通 SSH 解释器不会经过 Jupyter，`kernels` 仍为 `0`）。
+     - **VS Code 官方 `Google Colab` 扩展模式**：点击 **Select Kernel → Colab**，务必选择**当前已分配的已有 Server** 运行（勿新建 Server 以免额外开出新机器）。
+  3. **同账号多实例错峰选卡**：第 2 台并行实例在显存允许时优先错开稀缺同型号卡池（如 1 号机占 `RTX PRO 6000 96GB` 时，2 号机选 `A100/H100 80GB` 或使用独立账号），规避同卡池硬配额抢占。
+- **看门狗可观测性与 `pgrep` 防误判规范**：
+  - **只读心跳观测**：`src/keepalive.py` 通过只读 `GET /api/status` 解析 `kernels`/`connections` 写入 `logs/keepalive_heartbeat.json`（禁止 `POST` 篡改内核或探测平台管控端口），在 `k=0 & c=0` 时打印 `SessionRisk` 预警；同时监控 `auto_full_pipeline.py` 掉线自愈，并在容器 `uptime >= 84600s`（23.5h）时自动执行一次全量 `colab_sync.sh --sync`。
+  - **严格锚定进程匹配**：守护/启动脚本中严禁 `pgrep -f "${name}.log"`（会误匹配 `tail -f` / `wc -l` 等读日志命令导致跳过拉起任务），也不要用未转义宽泛串匹配 `bash -c` 外壳；统一使用 `^python3 .*script\.py`、环境变量标签 `[C]HAOFEN_JOB_TAG=${name}` 或首字符括号转义 `[r]esearch_core/...`。
+- **可复用代码模板（`colab_keepalive.ipynb` 核心自检保活单元）**：
+  ```python
+  import json, time, urllib.request
+  from datetime import datetime, timezone
+
+  def read_jupyter_status():
+      for host in ("172.28.0.12:9000", "127.0.0.1:9000", "127.0.0.1:8888"):
+          try:
+              with urllib.request.urlopen(f"http://{host}/api/status", timeout=2) as r:
+                  if r.status == 200:
+                      d = json.loads(r.read().decode("utf-8"))
+                      return d.get("kernels"), d.get("connections"), host
+          except Exception:
+              pass
+      return None, None, None
+
+  time.sleep(1)
+  k, c, host = read_jupyter_status()
+  assert k and k >= 1, f"检测到 kernels={k}！请选 Existing Jupyter Server (http://172.28.0.12:9000) 而非 /usr/bin/python3"
+  print(f"[OK] Colab Jupyter ({host}) kernels={k}, connections={c}")
+
+  while True:
+      k, c, _ = read_jupyter_status()
+      print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S UTC')}] alive | k={k}, c={c}", flush=True)
+      time.sleep(60)
   ```
 
 ---

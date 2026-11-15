@@ -42,7 +42,7 @@ sync_root_files() {
     local src_dir="$1"
     local dst_dir="$2"
     shopt -s nullglob
-    for f in "${src_dir}"/*.md "${src_dir}"/.gitignore "${src_dir}"/colab_sync.sh \
+    for f in "${src_dir}"/*.md "${src_dir}"/*.ipynb "${src_dir}"/.gitignore "${src_dir}"/colab_sync.sh \
              "${src_dir}"/resume_on_new_instance.sh \
              "${src_dir}"/requirements_lock.txt "${src_dir}"/requirements_project.txt; do
         [ -f "$f" ] && cp -uf "$f" "${dst_dir}/$(basename "$f")" 2>/dev/null || true
@@ -133,7 +133,7 @@ while true; do
     done
 
     shopt -s nullglob
-    for f in "\${LOCAL_ROOT}"/*.md "\${LOCAL_ROOT}"/.gitignore "\${LOCAL_ROOT}"/colab_sync.sh \
+    for f in "\${LOCAL_ROOT}"/*.md "\${LOCAL_ROOT}"/*.ipynb "\${LOCAL_ROOT}"/.gitignore "\${LOCAL_ROOT}"/colab_sync.sh \
              "\${LOCAL_ROOT}"/resume_on_new_instance.sh \
              "\${LOCAL_ROOT}"/requirements_lock.txt "\${LOCAL_ROOT}"/requirements_project.txt; do
         [ -f "\$f" ] && cp -uf "\$f" "\${GDRIVE_ROOT}/\$(basename "\$f")" 2>/dev/null || true
