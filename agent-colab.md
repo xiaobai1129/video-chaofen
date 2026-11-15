@@ -1,6 +1,6 @@
 # Colab 长时训练、实时同步与跨实例迁移指南（Agent & 开发者通用规范）
 
-> 本文档基于 `UniPercep_DP`（[`reproduce_all.sh`](./reproduce_all.sh)、[`src/train_pipeline.py`](./src/train_pipeline.py)、[`src_a100/train_and_ablation.py`](./src_a100/train_and_ablation.py)、[`src_a100/build_full_dataset.py`](./src_a100/build_full_dataset.py)、[`src_a100/evaluate_and_visualize.py`](./src_a100/evaluate_and_visualize.py)、[`.gitignore`](./.gitignore)）与 `video-chaofen`（大规模流式数据集入库 + 24h 多阶段无人值守 CUDA MPS 蒸馏训练）的工程实践提炼，提供可跨项目直接复用的 Colab 长时训练、存储分级调度、同步备份与跨实例无损迁移通用规范（适用于 A100 / H100 / RTX PRO 6000 等实例）。
+> 本文档基于 `UniPercep_DP`（[`reproduce_all.sh`](./reproduce_all.sh)、[`src/train_pipeline.py`](./src/train_pipeline.py)、[`src_a100/train_and_ablation.py`](./src_a100/train_and_ablation.py)、[`src_a100/build_full_dataset.py`](./src_a100/build_full_dataset.py)、[`src_a100/evaluate_and_visualize.py`](./src_a100/evaluate_and_visualize.py)、[`.gitignore`](./.gitignore)）与 `video-chaofen`（大规模流式数据集入库 + 24h 多阶段无人值守 CUDA MPS 蒸馏训练 + 同云盘多实例并行隔离）的工程实践提炼，提供可跨项目直接复用的 Colab 长时训练、存储分级调度、同步备份、跨实例无损接力迁移与**多实例同时在线并行运行**通用规范（适用于 A100 / H100 / RTX PRO 6000 等实例）。
 
 ---
 
@@ -319,9 +319,9 @@ esac
 
 ---
 
-## 六、 大规模与 24h 无人值守实战进阶规范（8 条跨项目复用经验）
+## 六、 大规模与 24h 无人值守实战进阶规范（9 条跨项目复用经验）
 
-> 以下 8 条规范提炼自 24 小时不间断多卡/MPS 并发训练与上百 GB 流式数据集治理的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移与冷启动碎片化** 问题，可直接作为所有新项目的默认基线。
+> 以下 9 条规范提炼自 24 小时不间断多卡/MPS 并发训练、上百 GB 流式数据集治理与同云盘多机并行的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移、冷启动碎片化与双实例并存互踩** 问题，可直接作为所有新项目的默认基线。
 
 ### 经验 1：警惕 DriveFS 本地写回缓存隐形占盘与 750GB/天配额陷阱（拒绝软链溢出 + 中间张量域内紧凑化）
 
@@ -641,19 +641,107 @@ esac
   fi
   ```
 
+### 经验 9：同账号/同云盘双（多）实例**同时在线**时的“四维物理隔离”方法论（严禁套用串行迁移脚本）
+
+- **痛点根因**：第五章与经验 8 的标准迁移 SOP 隐含了一个关键前提——**“旧实例已停机释放，云盘目录同一时刻只有一台活跃写入者（Serial Migration）”**。但在算法快速迭代期，经常需要在**不打断 1 号实例基线训练**的同时，开启 **2 号实例并行跑改进方案**（两台机器同时挂载同一个 Google Drive）。此时若直接照搬串行恢复脚本（如直接跑 `resume_on_new_instance.sh` 或共享云盘软链的 `init_dsh.sh`），会引发灾难性的**双写覆盖与锁损坏**：
+  1. 2 号机的 30s 同步守护进程与 `latest.pt` 写入会直接覆盖撞毁 1 号机正在训练的检查点、CSV 指标与 `.git` 备份；
+  2. 两台机器同时在 Google Drive FUSE 上打开同一个 SQLite（`-wal/-shm`）或 JSON 状态文件会导致数据库瞬间损坏死锁；
+  3. 本机端口转发若复用同一本地端口（如 `8877`），会导致端口占用报错，甚至让操作者在浏览器里误连回 1 号机下达破坏性指令。
+- **跨项目通用准则（“读共享、写分流、路径不变、端口错位”四维隔离法则）**：
+  1. **控制面与端口错位隔离（Control & Port Isolation）**：
+     - Colab 连接新实例时若弹出 `Too many sessions`，**严禁点击 `Terminate other sessions`**（直接点取消即可保住 1 号机；或改用 GCP Colab Enterprise 独立 Runtime 配额）。
+     - **区分 SSH 正向与反向转发**：`LocalForward (-L)` 绑定在**你本机**，多实例并存时必须按实例递增错开（如 1 号机 `-L 8877:127.0.0.1:8877`，2 号机 `-L 8878:127.0.0.1:8878`）；而 `RemoteForward (-R)`（如本机代理端口共享 `-R 7897:127.0.0.1:7897`）绑定在**远端各自独立的容器回环网卡**上，所有实例保持相同端口也天然互不冲突。
+  2. **本地路径保持不变 + 云盘写出口解耦重定向（Decouple `LOCAL_ROOT` from `GDRIVE_ROOT`）**：
+     - **核心架构技巧**：不同 Colab 实例是完全独立的 Linux 容器，本地 NVMe 天然隔离。因此从实例（2 号机）的**本地工作区路径应保持与主实例完全一致**（仍为 `/root/workspace/<PROJECT_NAME>`）——这样代码内的 `PROJECT_ROOT` 常量、`manifests/*.jsonl` 中记录的绝对文件路径、分片解压目标路径全部 **100% 免改兼容**！
+     - **唯一需要分流的是云盘写入目标**：在同步模块与脚本中引入 `GDRIVE_PROJECT_NAME` 环境变量（默认等于 `PROJECT_NAME`，2 号并行实例设为 `<PROJECT_NAME>-v2`），使第 1 层 Python 原子保存、第 2 层 30s `rsync` 守护进程（含 `SYNC_DAEMON_TAG`）与 `keepalive.py` 心跳全部指向独立云盘目录 `/content/gdrive/MyDrive/colab/<PROJECT_NAME>-v2/`。
+  3. **大体量资产“单源只读解包 + 从实例关停分片上传”（Read-Shared / Write-Once Shards）**：
+     - 几十上百 GB 的数据集分片（`colab/<PROJECT_NAME>/dataset/compact_shards/*.tar`）与前置阶段已收敛冻结的底座/教师权重（如 `ta_best.pt`），由 2 号机在冷启动时从 1 号机云盘目录**一次性只读流式解包**到本地 NVMe（走云盘下载流量，**不消耗每日 750 GB 上传配额**，也无需重复下载与预处理）。
+     - **严禁在 2 号机拉取 1 号机正在动态更新的学生模型 `*_latest.pt`**（除非明确做分支热启动），并**强制在 2 号机停用 `shard_sync_daemon`**，防止双机争写 `shard_index.json`。
+  4. **Git 分支隔离与“1 号机防呆熔断守卫”（Branch & Anti-Footgun Guard）**：
+     - 2 号机还原 `.git` 后立即执行 `git checkout -B exp/inst2-<feature>`，使 `colab/<PROJECT_NAME>-v2/git_repo_backup.tar.gz` 独立保存实验分支演进历史，实验结束后再与主实例 `main` 分支做干净的 A/B 对比合并。
+     - **所有 2 号机专用的初始化脚本顶部必须内置熔断守卫**：先用 `pgrep -f` 检测是否存在 1 号机标志性训练进程，一旦命中立即 `exit 1`，彻底杜绝人工切错终端窗口误伤 1 号机。
+- **可复用代码模板（新建项目在 `gdrive_sync.py` 与 `colab_sync.sh` 中原生预埋双实例解耦能力）**：
+  ```python
+  # src/gdrive_sync.py：原生解耦本地目录名与云盘目录名（单实例零配置，多实例仅需 export GDRIVE_PROJECT_NAME=xxx-v2）
+  import os
+  from pathlib import Path
+
+  LOCAL_PROJECT_NAME = "YOUR_PROJECT"
+  DEFAULT_LOCAL_ROOT = Path(f"/root/workspace/{LOCAL_PROJECT_NAME}")
+  # 并行开第 2 台实例时，只需设置 GDRIVE_PROJECT_NAME="YOUR_PROJECT-v2"，本地路径无需改动
+  DEFAULT_GDRIVE_PROJECT = os.environ.get("GDRIVE_PROJECT_NAME", LOCAL_PROJECT_NAME)
+
+  def resolve_gdrive_root(project_name: str | None = None) -> Path | None:
+      target = project_name or os.environ.get("GDRIVE_PROJECT_NAME", LOCAL_PROJECT_NAME)
+      base = Path("/content/gdrive/MyDrive")
+      return (base / "colab" / target) if base.is_dir() else None
+  ```
+  ```bash
+  # colab_sync.sh 顶部变量标准写法（天然支持并行第 N 实例）
+  LOCAL_PROJECT_NAME="YOUR_PROJECT"
+  GDRIVE_PROJECT_NAME="${GDRIVE_PROJECT_NAME:-${LOCAL_PROJECT_NAME}}"   # 2号机传入 YOUR_PROJECT-v2
+  READONLY_SHARD_SOURCE="${READONLY_SHARD_SOURCE:-${LOCAL_PROJECT_NAME}}" # 数据分片始终只读主目录
+
+  LOCAL_ROOT="/root/workspace/${LOCAL_PROJECT_NAME}"                    # 本地路径恒定不变！
+  GDRIVE_ROOT="${GDRIVE_BASE}/colab/${GDRIVE_PROJECT_NAME}"             # 云盘写目录按实例隔离！
+  SHARD_DIR="${GDRIVE_BASE}/colab/${READONLY_SHARD_SOURCE}/dataset/compact_shards"
+  SYNC_DAEMON_TAG="${GDRIVE_PROJECT_NAME}_gdrive_sync_daemon"
+  ```
+
 ---
 
-## 七、 附：本机 DSH（DeepSeek Harness）接入全新 Colab 实例说明
+## 七、 附：DSH（DeepSeek Harness）接入 Colab 实例与多实例并行隔离规范
 
-> 注：`UniPercep_DP` 仓库的 [`README.md`](./README.md) 中**没有**启动 `dsh` 的指令；`dsh` 实际是运行在你本机 Mac 的 DeepSeek Harness 客户端（已安装 `@zhangfengshun/dsh-remote-ssh` 与 `@linxin666/dsh-ssh` 插件）。
+在实际工程中，DSH 接入 Colab 共有**两种架构模式**；尤其当**两台及以上 Colab 实例同时在线且挂载同一个 Google Drive** 时，必须严格遵守下方的隔离规范。
 
-在全新的空 Pro 6000 实例上把 `dsh` 用起来，推荐走 **本机 DSH Remote-SSH 连入远端 Colab 实例**：
-1. **Colab 端开启 SSH 服务与内网穿透**：
-   - 在 Colab 中安装并启动 `sshd`（配置好允许公钥登录，写入你的本机公钥到 `~/.ssh/authorized_keys`）；
-   - 使用你常用的隧道工具（如 `cloudflared` / `ngrok` / `frp` 等）把 Colab 的 `22` 端口暴露出来。
-2. **本机 Mac 的 DSH 中添加新实例**：
-   - 打开 **DSH 设置 → 远程连接**，填入新实例的 `host / port / user / keyPath`（或更新 `~/.ssh/config` 后一键导入）并点击「测试连接」。
+### 模式 A（容器内 Web 服务端模式）：通过云盘 SquashFS 镜像在 Colab 内拉起 `dsh web`
+
+当使用云盘 `/content/gdrive/MyDrive/colab_workspace/` 下的只读运行时镜像 `dsh_runtime.sqsh` 在 Colab 容器内直接运行 `dsh web` 时，**必须区分“单实例串行接力”与“多实例同时在线”**：
+
+#### 1. 为什么双实例同时在线时【严禁】直接共用原版 `init_dsh.sh`？
+- 原版 `init_dsh.sh` 为了单机换卡方便，将 `/root/.dsh/agy-accounts`、`storages`、`agy-link`、`task-board` 直接 `ln -sfn` **软链到了 Google Drive FUSE**（`colab_workspace/dsh_home/config/`），并启动后台 `dsh-sync --daemon` 向同一个 `sessions-backup` 推送会话。
+- 一旦 **1 号机和 2 号机同时在线运行 `dsh web` 与 `agy`（Antigravity CLI）**：
+  1. **SQLite WAL 跨机锁死损坏**：两台容器的 `agy` 进程会通过 FUSE 同时读写同一个 `conversation_summaries.db`（及其 `-wal` / `-shm` 共享内存索引）与 `presence/`，立刻触发 `SQLITE_BUSY` 死锁或数据库文件损坏；
+  2. **配置与状态竞态覆盖**：双端同时覆写 `storages/workspace.json` 与 `agy-accounts/pool.json`；
+  3. **云盘小文件风暴**：若尝试把整个 `agy-accounts` 傻瓜式 `cp -r` 到本地，`brain/` 与 `conversations/` 下累积的数万个历史对话小文件会让 Drive FUSE 卡死数分钟。
+
+#### 2. 多实例并存时的标准解法：Local-Clone 纯本地轻量克隆 + 独立端口 + 独立会话备份
+在第 $N$ 台（$N \ge 2$）并行实例上启动容器内 `dsh web` 时，遵循以下 4 条铁律（完整可一键粘贴脚本见项目 [`pro6000-2.md`](./pro6000-2.md) Step 2）：
+1. **运行时镜像只读本地化**：将 `dsh_runtime.sqsh` 复制到本容器 `/opt/dsh_runtime.sqsh` 并以只读模式（`loop,ro` 或 `squashfuse`）挂载至 `/opt/dsh_runtime`。
+2. **`/root/.dsh` 100% 纯本地目录（零云盘软链）+ 精准剔除大目录克隆凭据**：
+   - 先清理 `/root/.dsh` 顶层可能残留的软链（`find /root/.dsh -maxdepth 1 -type l -exec rm -f {} +`），确保不误改云盘文件；
+   - 用 `rsync -a` 从云盘 `dsh_home/config/` **单向只读拷贝** OAuth 凭据与基础配置到本地 NVMe `/root/.dsh/`，同时**显式排除动态锁、SQLite 库与海量历史目录**（耗时从数分钟降至 `< 2 秒`，且 `agy` 启动时会在本地 1 毫秒内自动初始化全新的空 SQLite 库）：
+     ```bash
+     rsync -a \
+       --exclude='agy-accounts/*/.gemini/antigravity-cli/brain' \
+       --exclude='agy-accounts/*/.gemini/antigravity-cli/conversations' \
+       --exclude='agy-accounts/*/.gemini/antigravity-cli/log' \
+       --exclude='agy-accounts/*/.gemini/antigravity-cli/cache' \
+       --exclude='agy-accounts/*/.gemini/antigravity-cli/crashes' \
+       --exclude='agy-accounts/*/.gemini/antigravity-cli/presence' \
+       --exclude='agy-accounts/*/.gemini/antigravity-cli/*.db*' \
+       --exclude='agy-accounts/*/.gemini/antigravity-cli/jetbox_summaries_proto.pb' \
+       --exclude='agy-accounts/*/.gemini/antigravity-cli/cli.log' \
+       --exclude='agy-link/context-transfer' \
+       --exclude='storages/session_projcache' \
+       --exclude='*.lock' \
+       "${CONFIG_SRC}/" "/root/.dsh/"
+     ```
+3. **会话备份目录按实例编号分桶**：第 $N$ 号实例的后台会话备份脚本仅推往 `colab_workspace/dsh_home_inst${N}/sessions-backup/`，绝不触碰 1 号机的 `dsh_home/sessions-backup/`。
+4. **Web 监听与本机端口错位绑定**：
+   - 1 号实例监听并转发 `8877`（`http://127.0.0.1:8877`）；
+   - 2 号实例使用 `setsid -f dsh web --no-open --host 127.0.0.1 --port 8878` 监听并转发 **`8878`**（`http://127.0.0.1:8878`），多标签页并行操作互不串台；若账号池（`agy-accounts`）中配有多枚账号，还可在 2 号机 UI 中切换至另一账号实现速率配额完全分流。
+
+---
+
+### 模式 B（本机桌面客户端模式）：通过本机 Mac 的 DSH Remote-SSH 同时接入多台 Colab 实例
+
+若直接运行本机桌面端 DeepSeek Harness 客户端（已安装 `@zhangfengshun/dsh-remote-ssh` 与 `@linxin666/dsh-ssh` 插件）远程操作远端 Colab 容器：
+1. **Colab 端开启 SSH 服务与隧道**：
+   - 确保远端容器 `sshd` 运行并写入本机公钥至 `~/.ssh/authorized_keys`，通过隧道或 VS Code Colab 暴露 SSH 端口。
+2. **本机 Mac 的 DSH 中为每个并行实例创建独立连接**：
+   - 打开 **DSH 设置 → 远程连接**，分别添加 `colab-inst-1` 与 `colab-inst-2`（填入各自独立的 `host / port / user / keyPath`，或写入 `~/.ssh/config` 后一键导入）并点击「测试连接」。
    - **重要**：`@zhangfengshun/dsh-remote-ssh` 的集成「终端」页签**仅支持 SSH 密钥认证**（`keyPath` 不能为空；若留空走密码认证会自动回退为本地 shell）。
-3. **打开新项目的远程工作区**：
-   - **添加工作区 → 选择远程目录** → 选中新连接，指向 `/root/workspace/<PROJECT_NAME>`（不存在可点击「新建目录」直接创建）。
-   - 进入该工作区后，DSH 内置「文件」页签、「终端」页签与模型的 `remote_ssh_*` 工具即可直接在 Pro 6000 实例上工作。
+3. **打开对应实例的远程工作区**：
+   - **添加工作区 → 选择远程目录** → 选中对应实例连接（如 `colab-inst-2`），指向 `/root/workspace/<PROJECT_NAME>`。
+   - 进入该工作区后，DSH 内置「文件」页签、「终端」页签与模型的 `remote_ssh_*` 工具即可直接在目标实例上独立工作。
