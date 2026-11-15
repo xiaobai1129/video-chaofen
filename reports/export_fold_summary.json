@@ -24,7 +24,7 @@
         "gmacs": 29.412
       },
       "fold_max_abs_err": 7.748603820800781e-07,
-      "fp16_vs_fp32_psnr": 61.61
+      "fp16_vs_fp32_psnr": 61.58
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/client_S_540p_noprior_best.pt",
@@ -37,7 +37,7 @@
         "gmacs": 5.225
       },
       "fold_max_abs_err": 6.556510925292969e-07,
-      "fp16_vs_fp32_psnr": 61.62
+      "fp16_vs_fp32_psnr": 61.58
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/client_S_540p_prior_best.pt",
@@ -49,8 +49,8 @@
         "params_k": 41.5,
         "gmacs": 5.225
       },
-      "fold_max_abs_err": 7.748603820800781e-07,
-      "fp16_vs_fp32_psnr": 61.12
+      "fold_max_abs_err": 8.344650268554688e-07,
+      "fp16_vs_fp32_psnr": 61.13
     }
   ],
   "errors": []
