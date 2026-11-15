@@ -35,14 +35,30 @@ if [ ! -f "${TA_CKPT}" ]; then
 fi
 
 VRAM_MIB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1 | tr -d ' ' || echo 80000)
-if [ "${VRAM_MIB:-80000}" -ge 65000 ] 2>/dev/null; then
+if [ "${VRAM_MIB:-80000}" -ge 80000 ] 2>/dev/null; then
+    BS=224
+    P_SUB=0
+    TEACHER_CHUNK=336
+    WORKERS=28
+    VAL_BS=8
+    VRAM_GT_GB="18.0"
+    RAFT_FLAG="--vram-raft-cache"
+elif [ "${VRAM_MIB:-80000}" -ge 65000 ] 2>/dev/null; then
     BS=224
     P_SUB=112
-    WORKERS=10
+    TEACHER_CHUNK=168
+    WORKERS=20
+    VAL_BS=4
+    VRAM_GT_GB="8.0"
+    RAFT_FLAG="--vram-raft-cache"
 else
     BS=112
     P_SUB=56
-    WORKERS=8
+    TEACHER_CHUNK=112
+    WORKERS=12
+    VAL_BS=2
+    VRAM_GT_GB="0.0"
+    RAFT_FLAG="--no-vram-raft-cache"
 fi
 
 JOB_NAME="formal_multi_client_540p"
@@ -57,7 +73,7 @@ fi
 
 rm -f "${DONE_FLAG}" "${FAIL_FLAG}"
 
-echo "[Formal Stage 4 v2.0] GPU VRAM=${VRAM_MIB:-unknown} MiB -> BS=${BS}, P_SUB=${P_SUB}, WORKERS=${WORKERS}"
+echo "[Formal Stage 4 v2.0] GPU VRAM=${VRAM_MIB:-unknown} MiB -> BS=${BS}, P_SUB=${P_SUB}, T_CHUNK=${TEACHER_CHUNK}, WORKERS=${WORKERS}, VAL_BS=${VAL_BS}, GT_VRAM=${VRAM_GT_GB}G, ${RAFT_FLAG}"
 echo "[Formal Stage 4 v2.0] Teacher=${TA_CKPT}"
 
 setsid -f bash -c "
@@ -70,8 +86,9 @@ setsid -f bash -c "
         if python3 -u research_core/train_multi_client.py \
             --students 'S:prior,S:noprior,L:noprior,P:prior' \
             --res 540p --epochs 150 --batch-size '${BS}' --p-sub-batch '${P_SUB}' \
-            --teacher-chunk 64 --lr-patch 192 --samples-per-epoch 17920 \
-            --num-workers '${WORKERS}' --vmaf-every 10 \
+            --teacher-chunk '${TEACHER_CHUNK}' --lr-patch 192 --samples-per-epoch 17920 \
+            --num-workers '${WORKERS}' --val-batch-size '${VAL_BS}' \
+            --vram-gt-gb '${VRAM_GT_GB}' ${RAFT_FLAG} --compile --vmaf-every 10 \
             --save-every-steps 25 --save-every-sec 120 --log-every-steps 10 \
             --ta-ckpt '${TA_CKPT}' --resume >> '${LOG_FILE}' 2>&1; then
             echo \"[\$(date -u '+%Y-%m-%d %H:%M:%S UTC')] [Stage4-Done] Running Stage 5-7 export & ABR simulation...\" >> '${LOG_FILE}'

@@ -1,4 +1,4 @@
-"""Stage 4 (v2.0): Shared-Teacher Multi-Student Joint Distillation (Idea #001).
+"""Stage 4 (v2.0): Shared-Teacher Multi-Student Joint Distillation (Idea #001 & #002).
 
 Eliminates 3/4 redundant video decoding and 3/4 redundant TA-Net teacher forward passes
 by running one DataLoader and one TA-Net forward per step, then optimizing an arbitrary
@@ -6,10 +6,11 @@ list of independent student models (e.g. Client-S prior/noprior, Client-L, Clien
 on the identical batch with independent optimizers, schedulers, EMAs, and checkpoints.
 
 Features:
-- Single spawn DataLoader with capped worker CPU threads + shared /dev/shm mmap pool
-- Single TA-Net bfloat16 micro-batched no_grad forward shared across all students
-- Heterogeneous sub-batch gradient accumulation (e.g., Client-P sub_batch=112 at batch=224)
-- Deduplicated validation baselines (Lanczos3 & FSR 1.0 PSNR/E_temp/VMAF-NEG cached across epochs)
+- Single spawn DataLoader with capped worker CPU threads, uint8 compact IPC, & /dev/shm pool
+- 96GB GPU VRAM RAFT & top-K hot GT caches with batched GPU RAFT bit-unpacking
+- Flattened (B*T) teacher/student execution, torch.compile, fused AdamW, & _foreach EMA
+- Shared teacher confidence & Phase B GT temporal warp precomputation
+- Deduplicated batched validation with exact VMAF-NEG subsampling parity
 - 100% backward-compatible checkpoint & CSV formats with research_core/train_client.py
 - Built-in Phase A & Phase B micro-benchmark mode (--benchmark-steps)
 """
@@ -20,6 +21,8 @@ import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import csv
 import shutil
@@ -32,6 +35,7 @@ from torch.utils.data import DataLoader
 
 from client_sdk.baselines.fsr1 import FSR1Baseline, lanczos3_upscale
 from research_core.client_archs.models import build_client_model, count_params_and_macs
+from research_core.compact_storage import decode_y_planes_uint8, extract_raft_batch_gpu
 from research_core.dataset import CodecSRClipDataset, worker_init_fn
 from research_core.losses_distill.losses import (
     CharbonnierLoss,
@@ -41,7 +45,7 @@ from research_core.losses_distill.losses import (
     OcclusionTemporalLoss,
 )
 from research_core.upper_bound.models import TANet
-from scripts.eval_protocol.metrics import compute_e_temporal, compute_psnr, run_vmaf_y4m
+from scripts.eval_protocol.metrics import compute_e_temporal, compute_psnr, run_vmaf_y4m, warp_tensor
 from src.gdrive_sync import (
     atomic_torch_save,
     capture_rng_state,
@@ -91,9 +95,13 @@ def _safe_sync_gdrive(extra_rel_paths: list[str]) -> None:
 
 @torch.no_grad()
 def update_ema(ema_model: torch.nn.Module, model: torch.nn.Module, step: int, decay: float = 0.999) -> None:
+    """Update EMA parameters in-place using fused foreach vector kernels."""
     eff_decay = min(decay, (1.0 + step) / (10.0 + step))
-    for p_ema, p in zip(ema_model.parameters(), model.parameters()):
-        p_ema.data.mul_(eff_decay).add_(p.data, alpha=1.0 - eff_decay)
+    ema_params = [p.data for p in ema_model.parameters()]
+    src_params = [p.data for p in model.parameters()]
+    if ema_params:
+        torch._foreach_mul_(ema_params, eff_decay)
+        torch._foreach_add_(ema_params, src_params, alpha=1.0 - eff_decay)
 
 
 @dataclass
@@ -103,6 +111,7 @@ class StudentSlot:
     use_prior: bool
     sub_batch: int
     model: torch.nn.Module
+    fwd_model: torch.nn.Module
     ema_model: torch.nn.Module
     optimizer: torch.optim.Optimizer
     scheduler: torch.optim.lr_scheduler.LRScheduler
@@ -147,6 +156,83 @@ def parse_student_specs(spec_str: str, res_label: str, p_sub_batch: int) -> list
     return parsed
 
 
+def preload_vram_raft_cache(
+    raft_paths: dict[str, Path],
+    device: torch.device,
+    max_workers: int = 16,
+) -> tuple[dict[str, dict], float]:
+    """Preload all compact RAFT dicts into GPU VRAM in parallel."""
+    items = sorted(raft_paths.items())
+    if not items or device.type != "cuda":
+        return {}, 0.0
+
+    def _load_cpu(pair: tuple[str, Path]) -> tuple[str, dict]:
+        cid, pt_path = pair
+        return cid, torch.load(pt_path, map_location="cpu", weights_only=True)
+
+    cache: dict[str, dict] = {}
+    total_bytes = 0
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        for cid, rd in pool.map(_load_cpu, items):
+            gpu_rd = {}
+            for k, v in rd.items():
+                if isinstance(v, torch.Tensor):
+                    t_dev = v.to(device)
+                    total_bytes += t_dev.numel() * t_dev.element_size()
+                    gpu_rd[k] = t_dev
+                else:
+                    gpu_rd[k] = v
+            cache[cid] = gpu_rd
+    return cache, total_bytes / (1024**3)
+
+
+def preload_vram_gt_cache(
+    streams: list[dict],
+    gt_sources: dict[str, tuple[str, Path]],
+    max_frames: int,
+    budget_gb: float,
+    device: torch.device,
+    max_workers: int = 16,
+) -> tuple[dict[str, torch.Tensor], float]:
+    """Decode top-ranked hot GT clips by stream frequency into uint8 GPU VRAM up to budget_gb."""
+    if budget_gb <= 0.0 or device.type != "cuda":
+        return {}, 0.0
+
+    stream_counts = Counter(s["source_content_id"] for s in streams)
+    ranked_cids = sorted(
+        (cid for cid in stream_counts if cid in gt_sources),
+        key=lambda c: (stream_counts[c], c),
+        reverse=True,
+    )
+    budget_bytes = int(budget_gb * (1024**3))
+    cache: dict[str, torch.Tensor] = {}
+    used_bytes = 0
+
+    def _decode_one(cid: str) -> tuple[str, torch.Tensor]:
+        kind, path = gt_sources[cid]
+        if kind == "pt":
+            t = torch.load(path, map_location="cpu", weights_only=True)
+        else:
+            t = decode_y_planes_uint8(path, max_frames=max_frames, threads=1)
+        return cid, t
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        for start in range(0, len(ranked_cids), max_workers):
+            wave = ranked_cids[start : start + max_workers]
+            stop_now = False
+            for cid, t_cpu in pool.map(_decode_one, wave):
+                t_bytes = t_cpu.numel() * t_cpu.element_size()
+                if used_bytes + t_bytes > budget_bytes:
+                    stop_now = True
+                    break
+                cache[cid] = t_cpu.to(device)
+                used_bytes += t_bytes
+            if stop_now:
+                break
+
+    return cache, used_bytes / (1024**3)
+
+
 @torch.no_grad()
 def evaluate_multi_client(
     slots: list[StudentSlot],
@@ -157,7 +243,7 @@ def evaluate_multi_client(
     baseline_cache: dict[str, float],
     vmaf_threads: int = 12,
 ) -> dict[str, dict[str, float]]:
-    """Evaluate all active students in one val pass, caching Lanczos3 & FSR1 baselines across epochs."""
+    """Evaluate all active students in batched val passes, preserving exact VMAF sampling parity."""
     for slot in slots:
         slot.ema_model.eval()
 
@@ -175,6 +261,7 @@ def evaluate_multi_client(
     vmaf_lanc: list[float] = []
 
     scale = float(fsr1.scale)
+    val_offset = 0
 
     for batch_idx, batch in enumerate(val_loader):
         lr = batch["lr"].to(device, non_blocking=True)
@@ -182,64 +269,84 @@ def evaluate_multi_client(
         flow = batch["flow"].to(device, non_blocking=True)
         mask = batch["valid_mask"].to(device, non_blocking=True)
         prior_full = batch["prior"].to(device, non_blocking=True)
-        b, t = lr.shape[:2]
+        b, t, _, lr_h, lr_w = lr.shape
+        hr_h, hr_w = gt.shape[-2:]
 
+        lr_flat = lr.reshape(b * t, 1, lr_h, lr_w)
+        prior_bt = prior_full.unsqueeze(1).expand(b, t, 2).reshape(b * t, 2)
         gt_u8_seq = (gt[:, :, 0].cpu().numpy() * 255.0).round().clip(0, 255)
-        run_vmaf_clip = compute_vmaf and (batch_idx % 4 == 0)
+        vmaf_indices = [bi for bi in range(b) if compute_vmaf and ((val_offset + bi) % 4 == 0)]
 
-        if need_base_fast or (need_base_vmaf and run_vmaf_clip):
-            preds_fsr, preds_lanc = [], []
-            for i in range(t):
-                preds_lanc.append(lanczos3_upscale(lr[:, i], scale))
-                preds_fsr.append(fsr1(lr[:, i]))
+        if need_base_fast or (need_base_vmaf and vmaf_indices):
+            preds_lanc = lanczos3_upscale(lr_flat, scale).view(b, t, 1, hr_h, hr_w)
+            preds_fsr = fsr1(lr_flat).view(b, t, 1, hr_h, hr_w)
 
             if need_base_fast:
-                la_np = (torch.stack(preds_lanc, dim=1)[:, :, 0].cpu().numpy() * 255.0).round().clip(0, 255)
-                fs_np = (torch.stack(preds_fsr, dim=1)[:, :, 0].cpu().numpy() * 255.0).round().clip(0, 255)
+                la_np = (preds_lanc[:, :, 0].cpu().numpy() * 255.0).round().clip(0, 255)
+                fs_np = (preds_fsr[:, :, 0].cpu().numpy() * 255.0).round().clip(0, 255)
                 for bi in range(b):
                     for i in range(t):
                         psnr_lanc.append(compute_psnr(la_np[bi, i], gt_u8_seq[bi, i]))
                         psnr_fsr.append(compute_psnr(fs_np[bi, i], gt_u8_seq[bi, i]))
-                for i in range(1, t):
-                    etemp_fsr.append(
-                        compute_e_temporal(preds_fsr[i], preds_fsr[i - 1], gt[:, i], gt[:, i - 1], flow[:, i - 1], mask[:, i - 1])
-                    )
+                    for i in range(1, t):
+                        etemp_fsr.append(
+                            compute_e_temporal(
+                                preds_fsr[bi : bi + 1, i],
+                                preds_fsr[bi : bi + 1, i - 1],
+                                gt[bi : bi + 1, i],
+                                gt[bi : bi + 1, i - 1],
+                                flow[bi : bi + 1, i - 1],
+                                mask[bi : bi + 1, i - 1],
+                            )
+                        )
+            else:
+                fs_np = (preds_fsr[:, :, 0].cpu().numpy() * 255.0).round().clip(0, 255)
+                la_np = (preds_lanc[:, :, 0].cpu().numpy() * 255.0).round().clip(0, 255)
 
-            if need_base_vmaf and run_vmaf_clip:
-                gt_stack = gt_u8_seq[0].astype("uint8")
-                fs_stack = (torch.stack(preds_fsr, dim=1)[0, :, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype("uint8")
-                la_stack = (torch.stack(preds_lanc, dim=1)[0, :, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype("uint8")
-                h, w = gt_stack.shape[-2:]
-                try:
-                    vmaf_fsr.append(run_vmaf_y4m(gt_stack, fs_stack, w, h, threads=vmaf_threads)["vmaf_neg"])
-                    vmaf_lanc.append(run_vmaf_y4m(gt_stack, la_stack, w, h, threads=vmaf_threads)["vmaf_neg"])
-                except Exception as exc:
-                    print(f"[WARN] Baseline VMAF eval failed on batch {batch_idx}: {exc}", flush=True)
+            if need_base_vmaf and vmaf_indices:
+                for bi in vmaf_indices:
+                    gt_stack = gt_u8_seq[bi].astype("uint8")
+                    fs_stack = fs_np[bi].astype("uint8")
+                    la_stack = la_np[bi].astype("uint8")
+                    h, w = gt_stack.shape[-2:]
+                    try:
+                        vmaf_fsr.append(run_vmaf_y4m(gt_stack, fs_stack, w, h, threads=vmaf_threads)["vmaf_neg"])
+                        vmaf_lanc.append(run_vmaf_y4m(gt_stack, la_stack, w, h, threads=vmaf_threads)["vmaf_neg"])
+                    except Exception as exc:
+                        print(f"[WARN] Baseline VMAF eval failed at val_idx {val_offset + bi}: {exc}", flush=True)
 
-        gt_stack_u8 = gt_u8_seq[0].astype("uint8") if run_vmaf_clip else None
         for slot in slots:
-            s_prior = prior_full if slot.use_prior else None
-            preds_sr = [slot.ema_model(lr[:, i], s_prior) for i in range(t)]
-            sr_seq_np = (torch.stack(preds_sr, dim=1)[:, :, 0].cpu().numpy() * 255.0).round().clip(0, 255)
+            s_prior = prior_bt if slot.use_prior else None
+            preds_sr = slot.ema_model(lr_flat, s_prior).view(b, t, 1, hr_h, hr_w)
+            sr_seq_np = (preds_sr[:, :, 0].cpu().numpy() * 255.0).round().clip(0, 255)
 
             for bi in range(b):
                 for i in range(t):
                     psnr_sr[slot.tag].append(compute_psnr(sr_seq_np[bi, i], gt_u8_seq[bi, i]))
+                for i in range(1, t):
+                    etemp_sr[slot.tag].append(
+                        compute_e_temporal(
+                            preds_sr[bi : bi + 1, i],
+                            preds_sr[bi : bi + 1, i - 1],
+                            gt[bi : bi + 1, i],
+                            gt[bi : bi + 1, i - 1],
+                            flow[bi : bi + 1, i - 1],
+                            mask[bi : bi + 1, i - 1],
+                        )
+                    )
 
-            for i in range(1, t):
-                etemp_sr[slot.tag].append(
-                    compute_e_temporal(preds_sr[i], preds_sr[i - 1], gt[:, i], gt[:, i - 1], flow[:, i - 1], mask[:, i - 1])
-                )
-
-            if run_vmaf_clip and gt_stack_u8 is not None:
-                sr_stack = sr_seq_np[0].astype("uint8")
+            for bi in vmaf_indices:
+                gt_stack_u8 = gt_u8_seq[bi].astype("uint8")
+                sr_stack = sr_seq_np[bi].astype("uint8")
                 h, w = gt_stack_u8.shape[-2:]
                 try:
                     vmaf_sr[slot.tag].append(
                         run_vmaf_y4m(gt_stack_u8, sr_stack, w, h, threads=vmaf_threads)["vmaf_neg"]
                     )
                 except Exception as exc:
-                    print(f"[WARN] VMAF eval failed for {slot.tag} on batch {batch_idx}: {exc}", flush=True)
+                    print(f"[WARN] VMAF eval failed for {slot.tag} at val_idx {val_offset + bi}: {exc}", flush=True)
+
+        val_offset += b
 
     if need_base_fast:
         baseline_cache["val_psnr_fsr1"] = sum(psnr_fsr) / len(psnr_fsr)
@@ -268,8 +375,71 @@ def evaluate_multi_client(
     return results
 
 
+def _prepare_gpu_batch(
+    batch: dict,
+    phase: str,
+    device: torch.device,
+    vram_gt_cache: dict[str, torch.Tensor],
+    vram_raft_cache: dict[str, dict] | None,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+    """Transfer compact uint8 or legacy float batch, overlay VRAM GT slices, and unpack Phase B RAFT."""
+    prior_full = batch["prior"].to(device, non_blocking=True)
+
+    if "lr_u8" in batch:
+        lr = batch["lr_u8"].to(device, non_blocking=True).float().mul_(1.0 / 255.0)
+        gt_u8 = batch["gt_u8"].to(device, non_blocking=True)
+        b_total, t_len, _, hr_h, hr_w = gt_u8.shape
+
+        if vram_gt_cache and "gt_in_vram" in batch:
+            gt_hits = batch["gt_in_vram"]
+            hit_indices = torch.nonzero(gt_hits, as_tuple=False).flatten().tolist()
+            if hit_indices:
+                cids = batch["cid"]
+                t0_list = batch["t0"].tolist()
+                hy0_list = batch["hy0"].tolist()
+                hx0_list = batch["hx0"].tolist()
+                for bi in hit_indices:
+                    vid = vram_gt_cache[cids[bi]]
+                    eff_t0 = min(int(t0_list[bi]), max(0, int(vid.shape[0]) - t_len))
+                    hy0 = int(hy0_list[bi])
+                    hx0 = int(hx0_list[bi])
+                    win = vid[eff_t0 : eff_t0 + t_len, hy0 : hy0 + hr_h, hx0 : hx0 + hr_w]
+                    if win.shape[0] < t_len:
+                        win = torch.cat([win, win[-1:].repeat(t_len - win.shape[0], 1, 1)], dim=0)
+                    gt_u8[bi, :, 0] = win
+
+        gt = gt_u8.float().mul_(1.0 / 255.0)
+    else:
+        lr = batch["lr"].to(device, non_blocking=True)
+        gt = batch["gt"].to(device, non_blocking=True)
+        b_total, t_len, _, hr_h, hr_w = gt.shape
+
+    flow = None
+    mask = None
+    if phase == "B":
+        if vram_raft_cache is not None and "t0" in batch:
+            hy0s = batch["hy0"]
+            hx0s = batch["hx0"]
+            flow, mask = extract_raft_batch_gpu(
+                raft_cache=vram_raft_cache,
+                cids=batch["cid"],
+                t0s=batch["t0"],
+                fy0s=(hy0s // 2),
+                fx0s=(hx0s // 2),
+                crop_540_hw=(hr_h // 2, hr_w // 2),
+                num_pairs=t_len - 1,
+                out_size=(hr_h, hr_w),
+                device=device,
+            )
+        else:
+            flow = batch["flow"].to(device, non_blocking=True)
+            mask = batch["valid_mask"].to(device, non_blocking=True)
+
+    return lr, gt, prior_full, flow, mask
+
+
 def run_shared_step(
-    batch: dict[str, torch.Tensor],
+    batch: dict,
     step_slots: list[StudentSlot],
     teacher: torch.nn.Module | None,
     teacher_chunk: int,
@@ -278,74 +448,98 @@ def run_shared_step(
     l_char: CharbonnierLoss,
     l_fft: FFTFreqLoss,
     l_edge: EdgeGradientLoss,
-    l_temp: OcclusionTemporalLoss,
     l_dist: ConfidenceWeightedDistillLoss,
+    vram_gt_cache: dict[str, torch.Tensor] | None = None,
+    vram_raft_cache: dict[str, dict] | None = None,
 ) -> dict[str, float]:
-    """Transfer batch once, run TA-Net once, and optimize all step_slots independently."""
-    lr = batch["lr"].to(device, non_blocking=True)
-    gt = batch["gt"].to(device, non_blocking=True)
-    flow = batch["flow"].to(device, non_blocking=True)
-    mask = batch["valid_mask"].to(device, non_blocking=True)
-    prior_full = batch["prior"].to(device, non_blocking=True)
-    b_total, t_len = lr.shape[:2]
+    """Prepare batch on GPU once, run TA-Net once, and optimize all step_slots independently."""
+    lr, gt, prior_full, flow, mask = _prepare_gpu_batch(
+        batch=batch,
+        phase=phase,
+        device=device,
+        vram_gt_cache=(vram_gt_cache or {}),
+        vram_raft_cache=vram_raft_cache,
+    )
+    b_total, t_len, _, lr_h, lr_w = lr.shape
+    _, _, _, hr_h, hr_w = gt.shape
+    bt = b_total * t_len
 
-    t_seq = None
+    lr_flat = lr.reshape(bt, 1, lr_h, lr_w)
+    gt_flat = gt.reshape(bt, 1, hr_h, hr_w)
+    prior_bt = prior_full.unsqueeze(1).expand(b_total, t_len, 2).reshape(bt, 2)
+
+    t_flat = None
+    t_conf_flat = None
     if teacher is not None:
         with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16):
             t_mb = max(1, teacher_chunk)
-            t_preds = []
-            for i in range(t_len):
-                if b_total <= t_mb:
-                    t_preds.append(teacher(lr[:, i], prior_full))
-                else:
-                    chunks = [
-                        teacher(lr[s : s + t_mb, i], prior_full[s : s + t_mb])
-                        for s in range(0, b_total, t_mb)
-                    ]
-                    t_preds.append(torch.cat(chunks, dim=0))
-            t_seq = torch.stack(t_preds, dim=1)
+            if bt <= t_mb:
+                t_flat = teacher(lr_flat, prior_bt)
+            else:
+                t_flat = torch.cat(
+                    [teacher(lr_flat[s : s + t_mb], prior_bt[s : s + t_mb]) for s in range(0, bt, t_mb)],
+                    dim=0,
+                )
+            t_conf_flat = torch.exp(-l_dist.alpha * (t_flat - gt_flat).abs()).clamp(0.05, 1.0)
+
+    gt_temp_diffs = None
+    mask_f = None
+    flow_f = None
+    p_len = max(1, t_len - 1)
+    if phase == "B":
+        assert flow is not None and mask is not None
+        with torch.no_grad():
+            flow_f = flow.float()
+            mask_f = mask.float()
+            gt_f = gt.float()
+            gt_prev_flat = gt_f[:, :-1].reshape(b_total * p_len, 1, hr_h, hr_w)
+            flow_all_flat = flow_f.reshape(b_total * p_len, 2, hr_h, hr_w)
+            warped_gt = warp_tensor(gt_prev_flat, flow_all_flat).view(b_total, p_len, 1, hr_h, hr_w)
+            gt_temp_diffs = gt_f[:, 1:] - warped_gt
 
     step_losses: dict[str, float] = {}
     for slot in step_slots:
         slot.optimizer.zero_grad(set_to_none=True)
-        s_prior_full = prior_full if slot.use_prior else None
+        s_prior_bt = prior_bt if slot.use_prior else None
         eff_sub = slot.sub_batch if (0 < slot.sub_batch < b_total) else b_total
         step_loss_val = 0.0
 
         for s_idx in range(0, b_total, eff_sub):
             e_idx = min(b_total, s_idx + eff_sub)
-            w_chunk = float(e_idx - s_idx) / float(b_total)
-            lr_c = lr[s_idx:e_idx]
-            gt_c = gt[s_idx:e_idx]
-            prior_c = s_prior_full[s_idx:e_idx] if s_prior_full is not None else None
+            b_sub = e_idx - s_idx
+            bt_s = s_idx * t_len
+            bt_e = e_idx * t_len
+            w_chunk = float(b_sub) / float(b_total)
+
+            lr_c = lr_flat[bt_s:bt_e]
+            gt_c = gt_flat[bt_s:bt_e]
+            prior_c = s_prior_bt[bt_s:bt_e] if s_prior_bt is not None else None
 
             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                preds_c = [slot.model(lr_c[:, i], prior_c) for i in range(t_len)]
-                pred_seq_c = torch.stack(preds_c, dim=1)
-                loss_c = l_char(pred_seq_c, gt_c) + 0.05 * l_fft(pred_seq_c.flatten(0, 1), gt_c.flatten(0, 1))
+                pred_flat_c = slot.fwd_model(lr_c, prior_c)
+                loss_c = l_char(pred_flat_c, gt_c) + 0.05 * l_fft(pred_flat_c, gt_c)
 
                 if phase == "B":
-                    loss_c = loss_c + 0.1 * l_edge(pred_seq_c.flatten(0, 1), gt_c.flatten(0, 1))
-                    flow_c = flow[s_idx:e_idx]
-                    mask_c = mask[s_idx:e_idx]
-                    lt = 0.0
-                    for i in range(1, t_len):
-                        lt = lt + l_temp(
-                            preds_c[i],
-                            preds_c[i - 1],
-                            gt_c[:, i],
-                            gt_c[:, i - 1],
-                            flow_c[:, i - 1],
-                            mask_c[:, i - 1],
-                        )
-                    loss_c = loss_c + 0.25 * (lt / max(1, t_len - 1))
+                    loss_c = loss_c + 0.1 * l_edge(pred_flat_c, gt_c)
+                    pred_seq_c = pred_flat_c.view(b_sub, t_len, 1, hr_h, hr_w).float()
+                    pred_prev_flat = pred_seq_c[:, :-1].reshape(b_sub * p_len, 1, hr_h, hr_w)
+                    flow_sub_flat = flow_f[s_idx:e_idx].reshape(b_sub * p_len, 2, hr_h, hr_w)
+                    warped_pred = warp_tensor(pred_prev_flat, flow_sub_flat).view(b_sub, p_len, 1, hr_h, hr_w)
+                    diff = (pred_seq_c[:, 1:] - warped_pred) - gt_temp_diffs[s_idx:e_idx]
+                    mask_sub = mask_f[s_idx:e_idx]
+                    mask_denom = mask_sub.sum(dim=(0, 2, 3, 4)).clamp(min=1.0)
+                    lt_mean = ((mask_sub * diff.abs()).sum(dim=(0, 2, 3, 4)) / mask_denom).mean()
+                    loss_c = loss_c + 0.25 * lt_mean
 
-                if t_seq is not None:
-                    loss_c = loss_c + 0.35 * l_dist(pred_seq_c, t_seq[s_idx:e_idx], gt_c)
+                if t_flat is not None and t_conf_flat is not None:
+                    loss_c = loss_c + 0.35 * (t_conf_flat[bt_s:bt_e] * (pred_flat_c - t_flat[bt_s:bt_e]).abs()).mean()
 
             if not torch.isfinite(loss_c):
                 raise RuntimeError(f"Non-finite loss for {slot.tag} in phase {phase}: {loss_c.item()}")
-            (loss_c * w_chunk).backward()
+            if w_chunk == 1.0:
+                loss_c.backward()
+            else:
+                (loss_c * w_chunk).backward()
             step_loss_val += float(loss_c.item()) * w_chunk
 
         torch.nn.utils.clip_grad_norm_(slot.model.parameters(), 1.0)
@@ -369,8 +563,9 @@ def run_benchmark(
     l_char: CharbonnierLoss,
     l_fft: FFTFreqLoss,
     l_edge: EdgeGradientLoss,
-    l_temp: OcclusionTemporalLoss,
     l_dist: ConfidenceWeightedDistillLoss,
+    vram_gt_cache: dict[str, torch.Tensor] | None = None,
+    vram_raft_cache: dict[str, dict] | None = None,
 ) -> None:
     """Dry-run N steps in Phase A and N steps in Phase B without mutating checkpoints or GDrive."""
     print(f"[Benchmark] Running {bench_steps} Phase A + {bench_steps} Phase B steps (no ckpt/GDrive writes)...", flush=True)
@@ -402,8 +597,9 @@ def run_benchmark(
                 l_char=l_char,
                 l_fft=l_fft,
                 l_edge=l_edge,
-                l_temp=l_temp,
                 l_dist=l_dist,
+                vram_gt_cache=vram_gt_cache,
+                vram_raft_cache=vram_raft_cache,
             )
             torch.cuda.synchronize(device)
             dt = time.time() - t0
@@ -428,7 +624,7 @@ def run_benchmark(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Shared-Teacher Multi-Student Stage 4 Distillation (Idea #001)")
+    parser = argparse.ArgumentParser(description="Shared-Teacher Multi-Student Stage 4 Distillation (Idea #001 & #002)")
     parser.add_argument(
         "--students",
         default="S:prior,S:noprior,L:noprior,P:prior",
@@ -437,25 +633,65 @@ def main() -> None:
     parser.add_argument("--res", default="540p", choices=["540p", "720p"])
     parser.add_argument("--epochs", type=int, default=150)
     parser.add_argument("--batch-size", type=int, default=224)
-    parser.add_argument("--p-sub-batch", type=int, default=112, help="Micro-batch size for Client-P grad accumulation (0=disabled)")
-    parser.add_argument("--teacher-chunk", type=int, default=64, help="TA-Net micro-batch size under torch.no_grad()")
+    parser.add_argument("--p-sub-batch", type=int, default=0, help="Micro-batch size for Client-P grad accumulation (0=disabled)")
+    parser.add_argument("--teacher-chunk", type=int, default=336, help="TA-Net flattened B*T micro-batch size under torch.no_grad()")
     parser.add_argument("--lr-patch", type=int, default=192)
     parser.add_argument("--samples-per-epoch", type=int, default=17920)
     parser.add_argument("--lr", type=float, default=5e-4)
     parser.add_argument("--ta-ckpt", type=Path, default=PROJECT_ROOT / "checkpoints" / "ta_540p_best.pt")
     parser.add_argument("--vmaf-every", type=int, default=10)
     parser.add_argument("--vmaf-threads", type=int, default=12)
+    parser.add_argument("--val-batch-size", type=int, default=8, help="Batch size for shared validation pass")
     parser.add_argument("--save-every-steps", type=int, default=25, help="Save & sync checkpoints every N steps")
     parser.add_argument("--save-every-sec", type=int, default=120, help="Save & sync checkpoints every T seconds")
     parser.add_argument("--log-every-steps", type=int, default=10, help="Print step progress every K steps")
-    parser.add_argument("--num-workers", type=int, default=10, help="Single DataLoader worker processes")
+    parser.add_argument("--num-workers", type=int, default=28, help="Single DataLoader worker processes")
     parser.add_argument("--include-gdrive-cache", action="store_true", help="Include GDrive-symlinked caches in training")
+    parser.add_argument(
+        "--vram-raft-cache",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Preload compact RAFT flows into GPU VRAM (auto-enabled if VRAM >= 75 GiB)",
+    )
+    parser.add_argument(
+        "--vram-gt-gb",
+        type=float,
+        default=-1.0,
+        help="VRAM budget in GiB for hot GT clip cache (<0: auto 18.0 GiB if VRAM >= 80 GiB else 0.0)",
+    )
+    parser.add_argument(
+        "--compile",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable torch.compile on teacher and student forward graphs",
+    )
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--benchmark-steps", type=int, default=0, help="If >0, run Phase A/B timing & VRAM dry-run and exit")
     args = parser.parse_args()
 
     scale = 2.0 if args.res == "540p" else 1.5
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device.type == "cuda":
+        torch.backends.cudnn.benchmark = True
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.set_float32_matmul_precision("high")
+        gpu_vram_gb = torch.cuda.get_device_properties(device).total_memory / (1024**3)
+    else:
+        gpu_vram_gb = 0.0
+
+    use_vram_raft = (
+        bool(args.vram_raft_cache)
+        if args.vram_raft_cache is not None
+        else (device.type == "cuda" and gpu_vram_gb >= 75.0)
+    )
+    vram_gt_gb = (
+        float(args.vram_gt_gb)
+        if args.vram_gt_gb >= 0.0
+        else (18.0 if (device.type == "cuda" and gpu_vram_gb >= 80.0) else 0.0)
+    )
+    use_compile = bool(args.compile) and (device.type == "cuda")
+
     specs = parse_student_specs(args.students, args.res, args.p_sub_batch)
 
     stream_sources = [
@@ -473,6 +709,9 @@ def main() -> None:
         samples_per_epoch=args.samples_per_epoch,
         cache_dir=PROJECT_ROOT / "dataset" / "y_cache",
         prefer_local_cache=not args.include_gdrive_cache,
+        return_uint8_compact=(device.type == "cuda"),
+        skip_raft=False,
+        decode_threads=1,
     )
     val_ds = CodecSRClipDataset(
         streams_jsonl=stream_sources,
@@ -483,7 +722,33 @@ def main() -> None:
         clip_len=3,
         cache_dir=PROJECT_ROOT / "dataset" / "y_cache",
         prefer_local_cache=True,
+        decode_threads=2,
     )
+
+    t_preload_start = time.time()
+    vram_raft_cache: dict[str, dict] | None = None
+    raft_gb = 0.0
+    if use_vram_raft:
+        vram_raft_cache, raft_gb = preload_vram_raft_cache(train_ds.raft_paths, device=device, max_workers=16)
+
+    vram_gt_cache, gt_gb = preload_vram_gt_cache(
+        streams=train_ds.streams,
+        gt_sources=train_ds.gt_sources,
+        max_frames=train_ds.max_frames,
+        budget_gb=vram_gt_gb,
+        device=device,
+        max_workers=16,
+    )
+
+    train_ds.skip_raft = bool(vram_raft_cache is not None)
+    train_ds.skip_gt_cids = set(vram_gt_cache.keys())
+    if use_vram_raft or vram_gt_cache:
+        print(
+            f"[VRAMCache] Preloaded RAFT={len(vram_raft_cache or {})} clips ({raft_gb:.2f} GiB) | "
+            f"GT={len(vram_gt_cache)} hot clips ({gt_gb:.2f}/{vram_gt_gb:.1f} GiB) in {time.time() - t_preload_start:.1f}s "
+            f"| GPU total={gpu_vram_gb:.1f} GiB | compile={use_compile}",
+            flush=True,
+        )
 
     use_train_workers = args.num_workers > 0
     train_loader = DataLoader(
@@ -494,15 +759,15 @@ def main() -> None:
         pin_memory=True,
         drop_last=True,
         persistent_workers=use_train_workers,
-        prefetch_factor=(2 if use_train_workers else None),
+        prefetch_factor=(3 if use_train_workers else None),
         multiprocessing_context=("spawn" if use_train_workers else None),
         worker_init_fn=(_multi_worker_init_fn if use_train_workers else None),
     )
 
-    val_workers = 2 if use_train_workers else 0
+    val_workers = 4 if use_train_workers else 0
     val_loader = DataLoader(
         val_ds,
-        batch_size=1,
+        batch_size=max(1, args.val_batch_size),
         shuffle=False,
         num_workers=val_workers,
         pin_memory=True,
@@ -513,6 +778,7 @@ def main() -> None:
     )
 
     teacher = None
+    fwd_teacher = None
     if args.ta_ckpt is not None:
         if not args.ta_ckpt.exists():
             raise FileNotFoundError(f"TA-Net teacher checkpoint not found: {args.ta_ckpt}")
@@ -521,7 +787,12 @@ def main() -> None:
         teacher.load_state_dict(t_state["model"])
         for p in teacher.parameters():
             p.requires_grad_(False)
-        print(f"[MultiStage4] Loaded shared TA-Net teacher from {args.ta_ckpt} (chunk={args.teacher_chunk})", flush=True)
+        fwd_teacher = torch.compile(teacher, mode="default") if use_compile else teacher
+        print(
+            f"[MultiStage4] Loaded shared TA-Net teacher from {args.ta_ckpt} "
+            f"(chunk={args.teacher_chunk}, compile={use_compile})",
+            flush=True,
+        )
 
     ckpt_dir = PROJECT_ROOT / "checkpoints"
     logs_dir = PROJECT_ROOT / "logs"
@@ -534,15 +805,21 @@ def main() -> None:
     slots: list[StudentSlot] = []
     for tier, use_prior, sub_bs, tag in specs:
         model = build_client_model(tier=tier, scale=scale, use_prior=use_prior).to(device)
+        fwd_model = torch.compile(model, mode="default") if use_compile else model
         ema_model = copy.deepcopy(model).eval()
         stats = count_params_and_macs(model, h_in, w_in)
         sub_label = sub_bs if sub_bs > 0 else args.batch_size
         print(
             f"[{tag}] Train-mode params={stats['params_k']}K | MACs={stats['gmacs']} GMACs | "
-            f"sub_batch={sub_label}/{args.batch_size}",
+            f"sub_batch={sub_label}/{args.batch_size} | compile={use_compile}",
             flush=True,
         )
-        optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+        optimizer = torch.optim.AdamW(
+            model.parameters(),
+            lr=args.lr,
+            weight_decay=1e-4,
+            fused=(device.type == "cuda"),
+        )
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
         slots.append(
             StudentSlot(
@@ -551,6 +828,7 @@ def main() -> None:
                 use_prior=use_prior,
                 sub_batch=sub_bs,
                 model=model,
+                fwd_model=fwd_model,
                 ema_model=ema_model,
                 optimizer=optimizer,
                 scheduler=scheduler,
@@ -563,7 +841,6 @@ def main() -> None:
     l_char = CharbonnierLoss()
     l_fft = FFTFreqLoss()
     l_edge = EdgeGradientLoss()
-    l_temp = OcclusionTemporalLoss()
     l_dist = ConfidenceWeightedDistillLoss(alpha=15.0)
     fsr1 = FSR1Baseline(scale=scale).to(device)
 
@@ -571,15 +848,16 @@ def main() -> None:
         run_benchmark(
             slots=slots,
             train_loader=train_loader,
-            teacher=teacher,
+            teacher=fwd_teacher,
             teacher_chunk=args.teacher_chunk,
             device=device,
             bench_steps=args.benchmark_steps,
             l_char=l_char,
             l_fft=l_fft,
             l_edge=l_edge,
-            l_temp=l_temp,
             l_dist=l_dist,
+            vram_gt_cache=vram_gt_cache,
+            vram_raft_cache=vram_raft_cache,
         )
         return
 
@@ -590,6 +868,10 @@ def main() -> None:
             slot.model.load_state_dict(state["model"])
             slot.ema_model.load_state_dict(state["ema"])
             slot.optimizer.load_state_dict(state["optimizer"])
+            if device.type == "cuda":
+                for st in slot.optimizer.state.values():
+                    if "step" in st and isinstance(st["step"], torch.Tensor):
+                        st["step"] = st["step"].to(device=device, dtype=torch.float32)
             slot.scheduler.load_state_dict(state["scheduler"])
             if not rng_restored and state.get("rng_state") is not None:
                 restore_rng_state(state.get("rng_state"))
@@ -648,7 +930,8 @@ def main() -> None:
             slot.total_loss = 0.0
             slot.steps_ran = 0
 
-        torch.cuda.reset_peak_memory_stats(device)
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(device)
         t_train_start = time.time()
 
         for step, batch in enumerate(train_loader, 1):
@@ -663,15 +946,16 @@ def main() -> None:
             step_losses = run_shared_step(
                 batch=batch,
                 step_slots=step_slots,
-                teacher=teacher,
+                teacher=fwd_teacher,
                 teacher_chunk=args.teacher_chunk,
                 phase=phase,
                 device=device,
                 l_char=l_char,
                 l_fft=l_fft,
                 l_edge=l_edge,
-                l_temp=l_temp,
                 l_dist=l_dist,
+                vram_gt_cache=vram_gt_cache,
+                vram_raft_cache=vram_raft_cache,
             )
 
             if step == 1 or step == total_steps_per_epoch or (args.log_every_steps > 0 and step % args.log_every_steps == 0):
@@ -684,8 +968,8 @@ def main() -> None:
 
             now = time.time()
             if step < total_steps_per_epoch and (
-                (args.save_every_steps > 0 and step % args.save_every_steps == 0)
-                or (now - last_save_time >= args.save_every_sec)
+                (args.save_every_steps > 0 and step % args.save_every_steps == 0 and (now - last_save_time >= 45.0))
+                or (args.save_every_sec > 0 and now - last_save_time >= args.save_every_sec)
             ):
                 rng_state = capture_rng_state()
                 sync_rels: list[str] = []
@@ -708,7 +992,7 @@ def main() -> None:
                     atomic_torch_save(mid_payload, slot.latest_ckpt)
                     sync_rels.append(f"checkpoints/{slot.tag}_latest.pt")
                 _safe_sync_gdrive(sync_rels)
-                last_save_time = now
+                last_save_time = time.time()
                 print(f"[MidSave] Ep {epoch:03d} step {step:03d} -> synced {len(sync_rels)} checkpoints", flush=True)
 
         train_sec = time.time() - t_train_start
@@ -729,7 +1013,7 @@ def main() -> None:
         )
         val_sec = time.time() - t_val_start
         elapsed = time.time() - t_start
-        vram_gb = torch.cuda.max_memory_reserved(device) / (1024**3)
+        vram_gb = (torch.cuda.max_memory_reserved(device) / (1024**3)) if device.type == "cuda" else 0.0
 
         rng_state = capture_rng_state()
         epoch_sync_rels: list[str] = []
