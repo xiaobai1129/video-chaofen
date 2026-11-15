@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -114,6 +115,32 @@ def archive_initial_run() -> None:
     print(f"[{now_str()}] [Archive] Initial run checkpoints & reports archived.", flush=True)
 
 
+def full_lake_already_ingested(min_clips: int = 1062) -> bool:
+    manifest_p = ROOT / "manifests" / "dataset_manifest.json"
+    gt_dir = ROOT / "dataset" / "gt_compact"
+    if not manifest_p.is_file() or not gt_dir.is_dir():
+        return False
+    try:
+        clips = json.loads(manifest_p.read_text(encoding="utf-8"))
+        return len(clips) >= min_clips and any(gt_dir.iterdir())
+    except Exception:
+        return False
+
+
+def stage3_already_completed(target_epochs: int = 120) -> bool:
+    best_p = ROOT / "checkpoints" / "ta_540p_best.pt"
+    latest_p = ROOT / "checkpoints" / "ta_540p_latest.pt"
+    if not best_p.is_file() or not latest_p.is_file():
+        return False
+    try:
+        import torch
+
+        st = torch.load(latest_p, map_location="cpu", weights_only=False)
+        return int(st.get("epoch", 0)) >= target_epochs and bool(st.get("epoch_completed", False))
+    except Exception:
+        return False
+
+
 def main() -> None:
     print(f"[{now_str()}] [AutoPipeline] Started two-gate watcher.", flush=True)
     while True:
@@ -128,36 +155,48 @@ def main() -> None:
     archive_initial_run()
     run_sync_safe("Sync initial run archive")
 
-    # Ensure continuous compact shard sync daemon is running before ingestion
-    ensure_shard_sync_daemon()
-
-    # Ingest full lake (Xiph + Inter4K + MCL-JCV + UVG) in pure-local compact format
-    run_step(
-        ["python3", "-u", "scripts/data_governance/ingest_full_lake.py", "--max-inter4k", "1000", "--max-frames", "120"],
-        "Ingest full data lake",
-    )
-    try:
-        run_step(
-            ["python3", "-u", "scripts/data_governance/compact_shard_sync_daemon.py", "--flush"],
-            "Flush remaining compact dataset shards to GDrive",
+    if full_lake_already_ingested():
+        print(
+            f"[{now_str()}] [Skip] Full data lake already ingested (>=1062 clips); skipping ingest_full_lake.py.",
+            flush=True,
         )
-    except Exception as exc:
-        print(f"[{now_str()}] [WARN] Final shard flush failed (continuing pipeline): {exc}", flush=True)
-    run_sync_safe("Sync manifests after full-lake ingestion")
+    else:
+        # Ensure continuous compact shard sync daemon is running before ingestion
+        ensure_shard_sync_daemon()
 
-    # Stage 3: Formal full-scale Teacher (TA-Net 540p, 120 epochs x 10,240 samples/epoch)
-    ta_bs = select_stage3_batch_size()
-    print(f"[{now_str()}] [Stage 3] Selected TA-Net batch-size={ta_bs}", flush=True)
-    run_step(
-        [
-            "python3", "-u", "research_core/train_ta.py",
-            "--res", "540p", "--epochs", "120", "--batch-size", ta_bs, "--lr-patch", "224",
-            "--samples-per-epoch", "10240", "--num-workers", "8",
-            "--save-every-steps", "25", "--save-every-sec", "120", "--resume",
-        ],
-        "Formal Stage 3: TA-Net 540p (120 epochs)",
-    )
-    run_sync_safe("Sync converged TA-Net teacher")
+        # Ingest full lake (Xiph + Inter4K + MCL-JCV + UVG) in pure-local compact format
+        run_step(
+            ["python3", "-u", "scripts/data_governance/ingest_full_lake.py", "--max-inter4k", "1000", "--max-frames", "120"],
+            "Ingest full data lake",
+        )
+        try:
+            run_step(
+                ["python3", "-u", "scripts/data_governance/compact_shard_sync_daemon.py", "--flush"],
+                "Flush remaining compact dataset shards to GDrive",
+            )
+        except Exception as exc:
+            print(f"[{now_str()}] [WARN] Final shard flush failed (continuing pipeline): {exc}", flush=True)
+        run_sync_safe("Sync manifests after full-lake ingestion")
+
+    if stage3_already_completed():
+        print(
+            f"[{now_str()}] [Skip] Formal Stage 3 TA-Net already completed (120/120 epochs); skipping train_ta.py.",
+            flush=True,
+        )
+    else:
+        # Stage 3: Formal full-scale Teacher (TA-Net 540p, 120 epochs x 10,240 samples/epoch)
+        ta_bs = select_stage3_batch_size()
+        print(f"[{now_str()}] [Stage 3] Selected TA-Net batch-size={ta_bs}", flush=True)
+        run_step(
+            [
+                "python3", "-u", "research_core/train_ta.py",
+                "--res", "540p", "--epochs", "120", "--batch-size", ta_bs, "--lr-patch", "224",
+                "--samples-per-epoch", "10240", "--num-workers", "8",
+                "--save-every-steps", "25", "--save-every-sec", "120", "--resume",
+            ],
+            "Formal Stage 3: TA-Net 540p (120 epochs)",
+        )
+        run_sync_safe("Sync converged TA-Net teacher")
 
     # Stage 4: Formal full-scale 4-way CUDA MPS Distillation from converged TA-Net
     run_step(["bash", "scripts/launch_formal_stage4_mps.sh"], "Launch Formal Stage 4 MPS distillation (150 epochs)")

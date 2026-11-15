@@ -273,7 +273,7 @@ restore_from_gdrive() {
     done
     chmod +x "${LOCAL_ROOT}/tools/vmaf" 2>/dev/null || true
     sync_root_files "${GDRIVE_ROOT}" "${LOCAL_ROOT}"
-    chmod +x "${LOCAL_ROOT}/colab_sync.sh" 2>/dev/null || true
+    chmod +x "${LOCAL_ROOT}"/*.sh "${LOCAL_ROOT}"/scripts/*.sh 2>/dev/null || true
 
     # 2. Restore Git config & repository history
     echo "[2/6] 恢复 Git 配置与提交历史..."
