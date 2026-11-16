@@ -37,6 +37,8 @@ def pack_deploy_weights(deploy_ckpt: Path, out_bin: Path) -> dict:
         "tier": payload["tier"],
         "scale": payload["scale"],
         "use_prior": payload["use_prior"],
+        "arch_version": payload.get("arch_version", "v1"),
+        "prior_dim": payload.get("prior_dim", 2),
         "tensors": manifest,
     }, separators=(",", ":")).encode("utf-8")
 
