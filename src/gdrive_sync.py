@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-DEFAULT_PROJECT_NAME = os.environ.get("GDRIVE_PROJECT_NAME", "video-chaofen-2")
+DEFAULT_PROJECT_NAME = os.environ.get("GDRIVE_PROJECT_NAME", "video-chaofen")
 DEFAULT_LOCAL_ROOT = Path("/root/workspace/video-chaofen")
 
 
