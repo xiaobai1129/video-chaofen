@@ -56,6 +56,10 @@ class CodecSRClipDataset(Dataset):
         prefer_local_cache: bool = True,
         gt_compact_dir: Path | None = None,
         shm_pool_dir: Path | None = SHM_POOL_DIR,
+        return_uint8_compact: bool = False,
+        skip_raft: bool = False,
+        skip_gt_cids: set[str] | None = None,
+        decode_threads: int = 2,
     ):
         super().__init__()
         self.split = split
@@ -67,6 +71,10 @@ class CodecSRClipDataset(Dataset):
         self.max_frames = max_frames
         self.samples_per_epoch = samples_per_epoch
         self.prior_dropout = prior_dropout if split == "train" else 0.0
+        self.return_uint8_compact = bool(return_uint8_compact)
+        self.skip_raft = bool(skip_raft)
+        self.skip_gt_cids = set(skip_gt_cids) if skip_gt_cids is not None else set()
+        self.decode_threads = max(1, int(decode_threads))
 
         manifest = {m["source_content_id"]: m for m in json.loads(manifest_json.read_text(encoding="utf-8"))}
         jsonl_paths = [streams_jsonl] if isinstance(streams_jsonl, (str, Path)) else list(streams_jsonl)
@@ -202,6 +210,7 @@ class CodecSRClipDataset(Dataset):
         t0: int,
         count: int,
         min_free_bytes: int,
+        allow_shm_write: bool = True,
     ) -> torch.Tensor:
         pt_path: Path | None = None
         if kind == "pt":
@@ -210,7 +219,7 @@ class CodecSRClipDataset(Dataset):
             shm_file = self.shm_pool_dir / shm_name
             if shm_file.exists():
                 pt_path = shm_file
-            elif self.split == "train":
+            elif self.split == "train" and allow_shm_write:
                 pt_path = maybe_cache_y_in_shm(
                     path,
                     shm_file,
@@ -227,7 +236,7 @@ class CodecSRClipDataset(Dataset):
                 win = torch.cat([win, pad], dim=0)
             return win
 
-        return decode_y_window_uint8(path, t0=t0, count=count, threads=2)
+        return decode_y_window_uint8(path, t0=t0, count=count, threads=self.decode_threads)
 
     def __len__(self) -> int:
         return self.samples_per_epoch if self.split == "train" else len(self.streams)
@@ -257,17 +266,24 @@ class CodecSRClipDataset(Dataset):
             count=self.clip_len,
             min_free_bytes=SHM_LR_MIN_FREE_BYTES,
         )
-        gt_win = self._read_clip_window(
-            gt_kind,
-            gt_path,
-            f"gt_{cid}_{self.max_frames}.pt",
-            t0=t0,
-            count=self.clip_len,
-            min_free_bytes=SHM_GT_MIN_FREE_BYTES,
-        )
+        gt_in_vram = (self.split == "train") and (cid in self.skip_gt_cids)
+        if not gt_in_vram:
+            gt_win = self._read_clip_window(
+                gt_kind,
+                gt_path,
+                f"gt_{cid}_{self.max_frames}.pt",
+                t0=t0,
+                count=self.clip_len,
+                min_free_bytes=SHM_GT_MIN_FREE_BYTES,
+                allow_shm_write=(len(self.skip_gt_cids) == 0),
+            )
+        else:
+            gt_win = None
 
         num_pairs = self.clip_len - 1
-        raft = self._get_mmap(self.raft_paths[cid]) if cid in self.raft_paths else None
+        raft = None
+        if not self.skip_raft and cid in self.raft_paths:
+            raft = self._get_mmap(self.raft_paths[cid])
 
         if self.split == "train":
             lr_h, lr_w = lr_win.shape[-2:]
@@ -278,42 +294,73 @@ class CodecSRClipDataset(Dataset):
             hy0 = int(round(y0 * self.scale))
             hx0 = int(round(x0 * self.scale))
 
-            lr_clip = lr_win[:, y0 : y0 + self.lr_patch, x0 : x0 + self.lr_patch].unsqueeze(1).float() / 255.0
-            gt_clip = gt_win[:, hy0 : hy0 + self.hr_patch, hx0 : hx0 + self.hr_patch].unsqueeze(1).float() / 255.0
-
-            if raft is not None and t0 + num_pairs <= raft_num_pairs(raft):
-                crop_540 = (hy0 // 2, hx0 // 2, self.hr_patch // 2, self.hr_patch // 2)
-                flow_hr, mask_hr = extract_raft_window(
-                    raft,
-                    t0=t0,
-                    num_pairs=num_pairs,
-                    out_size=(self.hr_patch, self.hr_patch),
-                    crop_540=crop_540,
-                )
+            lr_u8 = lr_win[:, y0 : y0 + self.lr_patch, x0 : x0 + self.lr_patch].unsqueeze(1).contiguous()
+            if gt_win is not None:
+                gt_u8 = gt_win[:, hy0 : hy0 + self.hr_patch, hx0 : hx0 + self.hr_patch].unsqueeze(1).contiguous()
             else:
-                flow_hr = torch.zeros(num_pairs, 2, self.hr_patch, self.hr_patch)
-                mask_hr = torch.ones(num_pairs, 1, self.hr_patch, self.hr_patch)
+                gt_u8 = torch.zeros((self.clip_len, 1, self.hr_patch, self.hr_patch), dtype=torch.uint8)
+
+            # Segment-level prior: [segment_qp_mean / 51.0, codec_id] with 15% random dropout
+            if random.random() < self.prior_dropout:
+                prior = torch.tensor([0.5, 0.0], dtype=torch.float32)
+            else:
+                prior = torch.tensor([float(s["segment_qp_mean"]) / 51.0, float(s["codec_id"])], dtype=torch.float32)
+
+            if self.return_uint8_compact:
+                out_compact: dict[str, torch.Tensor | str | int | bool] = {
+                    "lr_u8": lr_u8,
+                    "gt_u8": gt_u8,
+                    "gt_in_vram": gt_in_vram,
+                    "t0": int(t0),
+                    "hy0": int(hy0),
+                    "hx0": int(hx0),
+                    "cid": cid,
+                    "prior": prior,
+                }
+                if not self.skip_raft:
+                    if raft is not None and t0 + num_pairs <= raft_num_pairs(raft):
+                        crop_540 = (hy0 // 2, hx0 // 2, self.hr_patch // 2, self.hr_patch // 2)
+                        flow_hr, mask_hr = extract_raft_window(
+                            raft,
+                            t0=t0,
+                            num_pairs=num_pairs,
+                            out_size=(self.hr_patch, self.hr_patch),
+                            crop_540=crop_540,
+                        )
+                    else:
+                        flow_hr = torch.zeros(num_pairs, 2, self.hr_patch, self.hr_patch)
+                        mask_hr = torch.ones(num_pairs, 1, self.hr_patch, self.hr_patch)
+                    out_compact["flow"] = flow_hr
+                    out_compact["valid_mask"] = mask_hr
+                return out_compact
+
+            lr_clip = lr_u8.float() / 255.0
+            gt_clip = gt_u8.float() / 255.0
+            crop_540 = (hy0 // 2, hx0 // 2, self.hr_patch // 2, self.hr_patch // 2)
+            out_hw = (self.hr_patch, self.hr_patch)
         else:
             lr_clip = lr_win.unsqueeze(1).float() / 255.0
             gt_clip = gt_win.unsqueeze(1).float() / 255.0
+            crop_540 = None
+            out_hw = (int(gt_clip.shape[-2]), int(gt_clip.shape[-1]))
 
-            if raft is not None and t0 + num_pairs <= raft_num_pairs(raft):
-                flow_hr, mask_hr = extract_raft_window(
-                    raft,
-                    t0=t0,
-                    num_pairs=num_pairs,
-                    out_size=(int(gt_clip.shape[-2]), int(gt_clip.shape[-1])),
-                    crop_540=None,
-                )
+            # Segment-level prior: [segment_qp_mean / 51.0, codec_id] with 15% random dropout
+            if random.random() < self.prior_dropout:
+                prior = torch.tensor([0.5, 0.0], dtype=torch.float32)
             else:
-                flow_hr = torch.zeros(num_pairs, 2, *gt_clip.shape[-2:])
-                mask_hr = torch.ones(num_pairs, 1, *gt_clip.shape[-2:])
+                prior = torch.tensor([float(s["segment_qp_mean"]) / 51.0, float(s["codec_id"])], dtype=torch.float32)
 
-        # Segment-level prior: [segment_qp_mean / 51.0, codec_id] with 15% random dropout
-        if random.random() < self.prior_dropout:
-            prior = torch.tensor([0.5, 0.0], dtype=torch.float32)
+        if not self.skip_raft and raft is not None and t0 + num_pairs <= raft_num_pairs(raft):
+            flow_hr, mask_hr = extract_raft_window(
+                raft,
+                t0=t0,
+                num_pairs=num_pairs,
+                out_size=out_hw,
+                crop_540=crop_540,
+            )
         else:
-            prior = torch.tensor([float(s["segment_qp_mean"]) / 51.0, float(s["codec_id"])], dtype=torch.float32)
+            flow_hr = torch.zeros(num_pairs, 2, *out_hw)
+            mask_hr = torch.ones(num_pairs, 1, *out_hw)
 
         return {
             "lr": lr_clip,

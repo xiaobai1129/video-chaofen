@@ -23,7 +23,7 @@ import torch.nn.functional as F
 
 SHM_POOL_DIR = Path("/dev/shm/chaofen_y_pool")
 SHM_GT_MIN_FREE_BYTES = int(72 * 1024**3)
-SHM_LR_MIN_FREE_BYTES = int(32 * 1024**3)
+SHM_LR_MIN_FREE_BYTES = int(20 * 1024**3)
 RAFT_COMPACT_FORMAT = "compact_int8_v1"
 
 
@@ -275,3 +275,108 @@ def maybe_cache_y_in_shm(
             return None
     except OSError:
         return None
+
+
+_BIT_SHIFTS_CUDA: dict[int, torch.Tensor] = {}
+
+
+def _get_bit_shifts(device: torch.device) -> torch.Tensor:
+    """Return cached MSB-first uint8 bit shift vector matching np.unpackbits."""
+    dev_idx = device.index if device.index is not None else -1
+    t = _BIT_SHIFTS_CUDA.get(dev_idx)
+    if t is None or t.device != device:
+        t = torch.tensor([7, 6, 5, 4, 3, 2, 1, 0], dtype=torch.uint8, device=device)
+        _BIT_SHIFTS_CUDA[dev_idx] = t
+    return t
+
+
+def extract_raft_batch_gpu(
+    raft_cache: dict[str, dict],
+    cids: list[str] | tuple[str, ...],
+    t0s: torch.Tensor | list[int],
+    fy0s: torch.Tensor | list[int],
+    fx0s: torch.Tensor | list[int],
+    crop_540_hw: tuple[int, int],
+    num_pairs: int,
+    out_size: tuple[int, int],
+    device: torch.device,
+    chunk_size: int = 112,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Batched GPU extraction for compact RAFT dicts matching extract_raft_window."""
+    bsz = len(cids)
+    fh, fw = int(crop_540_hw[0]), int(crop_540_hw[1])
+    oh, ow = int(out_size[0]), int(out_size[1])
+    flow_out = torch.zeros((bsz, num_pairs, 2, oh, ow), dtype=torch.float32, device=device)
+    mask_out = torch.ones((bsz, num_pairs, 1, oh, ow), dtype=torch.float32, device=device)
+
+    t0_list = t0s.tolist() if isinstance(t0s, torch.Tensor) else [int(v) for v in t0s]
+    fy0_t = fy0s.to(device=device, dtype=torch.long) if isinstance(fy0s, torch.Tensor) else torch.tensor(fy0s, dtype=torch.long, device=device)
+    fx0_t = fx0s.to(device=device, dtype=torch.long) if isinstance(fx0s, torch.Tensor) else torch.tensor(fx0s, dtype=torch.long, device=device)
+    fy0_list = fy0_t.tolist()
+    fx0_list = fx0_t.tolist()
+
+    compact_indices: list[int] = []
+    for idx, cid in enumerate(cids):
+        rd = raft_cache.get(cid)
+        if rd is None:
+            continue
+        t0 = t0_list[idx]
+        if rd.get("format") == RAFT_COMPACT_FORMAT:
+            if t0 + num_pairs <= int(rd["flow_q"].shape[0]):
+                compact_indices.append(idx)
+        else:
+            if t0 + num_pairs <= int(rd["flow"].shape[0]):
+                fy0, fx0 = fy0_list[idx], fx0_list[idx]
+                f_hr, m_hr = extract_raft_window(
+                    rd,
+                    t0=t0,
+                    num_pairs=num_pairs,
+                    out_size=out_size,
+                    crop_540=(fy0, fx0, fh, fw),
+                )
+                flow_out[idx] = f_hr.to(device=device, non_blocking=True)
+                mask_out[idx] = m_hr.to(device=device, non_blocking=True)
+
+    if not compact_indices:
+        return flow_out, mask_out
+
+    shifts = _get_bit_shifts(device)
+    fy_off = torch.arange(fh, dtype=torch.long, device=device)
+    fx_off = torch.arange(fw, dtype=torch.long, device=device)
+
+    for start in range(0, len(compact_indices), max(1, chunk_size)):
+        sub_ids = compact_indices[start : start + max(1, chunk_size)]
+        m = len(sub_ids)
+        fq_list = []
+        fs_list = []
+        mp_list = []
+        for b_i in sub_ids:
+            rd = raft_cache[cids[b_i]]
+            t0 = t0_list[b_i]
+            fy0 = fy0_list[b_i]
+            fq_list.append(rd["flow_q"][t0 : t0 + num_pairs])
+            fs_list.append(rd["flow_scale"][t0 : t0 + num_pairs])
+            mp_list.append(rd["mask_packed"][t0 : t0 + num_pairs, :, fy0 : fy0 + fh, :])
+
+        fq_c = torch.stack(fq_list, dim=0)
+        fs_c = torch.stack(fs_list, dim=0)
+        fq_flat = fq_c.reshape(m * num_pairs, *fq_c.shape[2:]).float() * fs_c.reshape(m * num_pairs, *fs_c.shape[2:]).float()
+        flow_540 = F.interpolate(fq_flat, size=(540, 960), mode="bilinear", align_corners=False).view(m, num_pairs, 2, 540, 960)
+
+        idx_t = torch.tensor(sub_ids, dtype=torch.long, device=device)
+        m_idx = torch.arange(m, dtype=torch.long, device=device)[:, None, None]
+        iy = fy0_t[idx_t][:, None, None] + fy_off[None, :, None]
+        ix = fx0_t[idx_t][:, None, None] + fx_off[None, None, :]
+        flow_sub = flow_540[m_idx, :, :, iy, ix].permute(0, 3, 4, 1, 2).contiguous().reshape(m * num_pairs, 2, fh, fw)
+        flow_hr = F.interpolate(flow_sub, size=out_size, mode="bilinear", align_corners=False) * 2.0
+        flow_out[idx_t] = flow_hr.view(m, num_pairs, 2, oh, ow)
+
+        mp_c = torch.stack(mp_list, dim=0)
+        unpacked = ((mp_c.unsqueeze(-1) >> shifts) & 1).reshape(m, num_pairs, 1, fh, mp_c.shape[-1] * 8)
+        m_1d = torch.arange(m, dtype=torch.long, device=device)[:, None]
+        ix_m = fx0_t[idx_t][:, None] + fx_off[None, :]
+        mask_sub = unpacked[m_1d, :, :, :, ix_m].permute(0, 2, 3, 4, 1).contiguous().reshape(m * num_pairs, 1, fh, fw).float()
+        mask_hr = F.interpolate(mask_sub, size=out_size, mode="nearest")
+        mask_out[idx_t] = mask_hr.view(m, num_pairs, 1, oh, ow)
+
+    return flow_out, mask_out
