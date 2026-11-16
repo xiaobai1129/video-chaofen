@@ -34,8 +34,8 @@ Colab 断开通常来自四个原因：**浏览器前端空闲超时**、**TTY/S
   - `@zhangfengshun/dsh-remote-ssh` 的 `timeoutMs` 只是本地等待超时，到点不会杀远端进程；但**点击停止按钮**或直接关闭非守护前台进程会向远端进程组发送 `SIGHUP`。
   - **所有长时训练与后台守护进程都必须脱离终端（`setsid -f` 或 `nohup`）**。
 - **警惕纯无头 SSH / CLI 接入导致的“2 小时 `kernels=0` 闲置回收”与训后空载断连**：
-  - 多数 Colab SSH 隧道工具在容器内拉起 `sshd` 后初始化 Cell 即退出，使内部 Jupyter Server 长期处于 `kernels=0, connections=0` 状态；即便 GPU 100% 满载，仍可能在 ~90–120 分钟（`7,200s`）被判定闲置或被同账号次实例配额抢占；而训练全部结束后若 GPU 长时间 `0%` 无任何 CUDA API 活动，也可能触发“未使用加速器”回收。
-  - **推荐采用“四层协同保活机制”**：① 通过 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 挂载原生 `colab_kernel_launcher` 维持 `k=1, c=1` 与 `last_activity`；② `src/keepalive.py` 在训练期 `active_workload_skip` 零干扰，在训后空载期每 45s 启动**短命子进程**执行微秒级 CUDA 脉冲（占 0 MB 显存，平时仅保持驱动基础空载）；③ DriveFS 90s 原子刷盘 + 30s `rsync` + SSH `ServerAliveInterval 30` 心跳流；④ `auto_pipeline.enabled` / `pipeline_all_done.flag` 三态看门狗防完工后误拉起，并在 23.5h 主动触发一次预同步。实测可支撑跨夜连续运行 `12.6h+`（含训完后 `7h+` 零任务待命而 GPU 不掉线）。详见**第六章经验 10**。
+  - Colab 容器内部隔离了两条独立网络通道：**SSH 数据通道**（`8080 /datalab/web/app.js -> 2222 sshd`）与 **Jupyter 控制面通道**（`6000 kernel_manager_proxy -> 9000 jupyter-server`），而 **Colab 回收调度器仅追踪后者**、对 `2222` 端口的 SSH 流量完全无感。多数无头 SSH 隧道工具在容器内挂载完云盘、拉起 `sshd` 后初始 Kernel Cell 即退出，使 Jupyter Server 长期处于 `kernels=0, connections=0` 状态；即便 GPU 100% 满载，仍可能在 ~90–120 分钟（`7,200s`）被判定闲置或被同账号次实例配额抢占；而训练全部结束后若 GPU 长时间 `0%` 无任何 CUDA API 活动，也可能触发“未使用加速器”回收。
+  - **推荐采用“四层协同保活机制”**：① 通过保留初始化挂载内核或挂载 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 让 `colab_kernel_launcher` 在 `6000->9000` 通道保持 `k=1, c=1`（完全无需开启浏览器）；② `src/keepalive.py` 在训练期 `active_workload_skip` 零干扰，在训后空载期每 45s 启动**短命子进程**执行微秒级 CUDA 脉冲（退出即释放，平时保持 `0 MiB` 业务显存占用，仅留驱动基础开销）；③ DriveFS 原子心跳刷盘 + 30s `rsync` + SSH `ServerAliveInterval 30` 心跳流；④ `auto_pipeline.enabled` / `pipeline_all_done.flag` 三态看门狗防完工后误拉起，并在 23.5h 主动触发一次预同步。实测已在双实例上先后稳定支撑跨夜连续运行 **`19.4h+`**（2 号机纯 SSH 无浏览器，含训完后 **`7.3h+`** 零任务待命、`0 MiB` 业务显存占用而 GPU 不掉线）及 **`12.6h+`**（1 号机挂 `colab_keepalive.ipynb`，含训完后 **`7.0h+`** 空载待命）。详见**第六章经验 10**。
 
 ### 2. 进程保活与无缓冲日志规范
 参考 `reproduce_all.sh`：
@@ -696,19 +696,23 @@ esac
 
 ### 经验 10：无头 SSH / VS Code 下的“四层协同保活架构”（防 2h `kernels=0` 回收 + 训后空载 7h+ 防降级脉冲 + 状态机看门狗）
 
-#### 1. 实测对照复盘（为什么同样纯 SSH，前一次 2h 被杀，升级后训完空载 7h 仍稳如泰山）
+#### 1. 实测对照复盘（容器双通道机制 + 三种实测态真值表）
 
-| 观测维度 | 未挂载内核旧态（同账号第 2 台 PRO 6000） | 启用四层协同保活后（同账号第 2 台 PRO 6000） |
-| :--- | :--- | :--- |
-| **Jupyter `/api/status`** | `kernels=0, connections=0`（初始化进程退出成 `<defunct>`） | **`kernels=1, connections=1`**（`colab_keepalive.ipynb` 托管 `colab_kernel_launcher`） |
-| **训练期 GPU/保活行为** | GPU 100% 满载仍不保底前端租约 | `keepalive.py` 自动置 `active_workload_skip`，**0 显存干扰** |
-| **训后空载行为** | 未撑到训完即被回收 | `19:56 UTC` 完工释放显存后，每 45s **短命子进程 CUDA 短脉冲**接管（常驻显存仅 `66 MiB` 驱动开销） |
-| **实际存活寿命** | **精确 `7,200s`（2.00 小时）被强收** | **连续运行 `45,275s+`（12.58 小时+），含训完后 `7 小时+` 空载待命仍未退** |
+- **底层根因（容器双通道隔离机制）**：Colab 容器内部并行运行两条完全独立的网络通道——**SSH 数据通道**（`8080 /datalab/web/app.js -> 2222 sshd`）与 **Jupyter 控制面通道**（`6000 kernel_manager_proxy -> 9000 jupyter-server`）。Colab 后端调度器**完全忽略 `2222` 端口 SSH 流量，只认 `6000 -> 9000` 通道上的 Kernel 与客户端会话状态**；而在任务收官释放显存后，后台则依赖“非侵入式 CUDA 活动”来避免 GPU 被判定闲置回收。
+
+| 观测维度 | 对照态 A（初始 Kernel 退出的无头 SSH） | 对照态 B（无浏览器纯 SSH，但保留初始 Kernel 与 `6000` 长连接，2 号机实测） | 终极稳态 C（挂载 `colab_keepalive.ipynb` `busy` + 后台执行 + 四层看门狗，1 号机实测） |
+| :--- | :--- | :--- | :--- |
+| **Jupyter `/api/status`** | `kernels=0, connections=0`（初始化进程退出成 `<defunct>`） | `kernels=1, connections=1`（初始化挂载 Kernel 未退出，状态为 `idle`，`6000` 端口持续 `ESTAB`） | **`kernels=1, connections=1`（`colab_keepalive.ipynb` `busy` 运行态，`60s` 周期刷 IOPub）** |
+| **训练期 GPU/保活行为** | GPU 100% 满载仍不保底前端租约 | `keepalive.py` 自动置 `active_workload_skip`，**0 显存干扰** | `keepalive.py` 自动置 `active_workload_skip`，**0 显存干扰** |
+| **训后空载行为** | 未撑到训完即被回收 | `19:39 UTC` 完工释放显存后，每 45s **短命子进程 CUDA 短脉冲**接管（退出即归零，`nvidia-smi` 业务显存 **`0 MiB`**） | `19:56 UTC` 完工释放显存后，每 45s **短命子进程 CUDA 短脉冲**接管（常驻显存仅 **`66 MiB`** 驱动开销） |
+| **实际存活与断连边界** | **精确 `7,200s`（2.00 小时）被强收** | **连续运行 `69,746s+`（`19.4 小时+`），含训完后 `7.3 小时+` 空载待命未退卡**；*边界：一旦本机电脑休眠断网使 `c` 掉为 `0`，`idle` 态仍可能在断连后 90–120 分钟超时* | **连续运行 `45,275s+`（`12.6 小时+`），含训完后 `7.0 小时+` 空载待命**；*且即便本机彻底合盖断网（`c -> 0`）仍可稳跑至 24 小时硬上限* |
 
 #### 2. 四层协同保活架构原理（训练期零干扰 -> 训后空载期无缝接管）
 
-1. **第 1 层：原生内核与 IOPub 活跃层（防 2h `kernels=0` 闲置回收）**：
-   - 在项目根目录标配 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb)（并纳入 `colab_sync.sh` 同步），让用户通过 VS Code `Remote-SSH` 连上实例即可挂载原生 Colab 内核，无需切回浏览器：
+1. **第 1 层：原生内核与 Jupyter 通道保活层（防 2h `kernels=0` 闲置回收，无需开浏览器）**：
+   - 如上表对照态 B 所示，只要新建实例挂载云盘时的原生 `colab_kernel_launcher` 未退出且 `6000` 控制面连接维持 `ESTAB`（`k=1, c=1`），即便全程纯 SSH、浏览器从未打开且 Kernel 为 `idle`，也可稳定存活 **`19.4h+`**；而若本地电脑可能关机断网（或 SSH 初始化工具退出了初始 Kernel 导致 `k=0`），则应挂载 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 使 Kernel 处于活跃执行态：
+     - **合规边界**：`src/keepalive.py` 仅对 `http://172.28.0.12:9000/api/status` 做**只读 `GET`** 观测 `k`/`c` 指标；严禁尝试伪造、劫持或绕过 `6000` 端口控制面协议。
+     - **在项目根目录标配 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb)**（并纳入 `colab_sync.sh` 同步），供用户通过 VS Code `Remote-SSH` 连上实例即可挂载原生 Colab 内核，无需切回浏览器：
      - **VS Code `Remote-SSH` 正确选核步骤（最关键）**：点击右上角 **Select Kernel → Existing Jupyter Server...** → 输入容器内网关 **`http://172.28.0.12:9000`** → 在弹窗 **“从 `172.28.0.12` 中选择内核”** 下选中 **`★ Python 3 (ipykernel) /usr/bin/python3`**（注意：此列表中的 `/usr/bin/python3` 是由 `172.28.0.12:9000` 的 `jupyter-server` 托管的官方内核，会在后台拉起 `/usr/bin/python3 -m colab_kernel_launcher` 进程使 `kernels=1`；**切勿**在外层顶部菜单直接选普通本地 `Python Environments`）。
      - **VS Code 官方 `Google Colab` 扩展**：点击 **Select Kernel → Colab** → 选择**当前已分配的已有 Server**（勿点新建 Server 以免开出多余实例）。
      - **建隧道期治本（可选）**：若自研或可控的 Colab SSH 隧道工具允许保留初始化 Cell 阻塞循环不退出，可使机器一开机即保持 `kernels=1`。
