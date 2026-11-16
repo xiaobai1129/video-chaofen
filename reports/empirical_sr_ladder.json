@@ -1,0 +1,52 @@
+{
+  "source_report": "/root/workspace/video-chaofen/reports/round1_v1_badcase_and_bdrate.json",
+  "primary_model_540p": "client_S_540p_prior",
+  "measured_540p_vmaf_neg_all": 59.849,
+  "measured_540p_delta_vs_lanczos_all": 2.807,
+  "measured_540p_crf22_vmaf_neg": 82.148,
+  "measured_540p_crf26_vmaf_neg": 68.933,
+  "std_ladder": [
+    {
+      "name": "360p",
+      "bitrate_kbps": 500.0,
+      "eff_vmaf_neg": 62.0
+    },
+    {
+      "name": "540p",
+      "bitrate_kbps": 1100.0,
+      "eff_vmaf_neg": 74.0
+    },
+    {
+      "name": "720p",
+      "bitrate_kbps": 2200.0,
+      "eff_vmaf_neg": 83.5
+    },
+    {
+      "name": "1080p",
+      "bitrate_kbps": 4500.0,
+      "eff_vmaf_neg": 91.5
+    }
+  ],
+  "sr_ladder": [
+    {
+      "name": "360p",
+      "bitrate_kbps": 500.0,
+      "eff_vmaf_neg": 62.0
+    },
+    {
+      "name": "540p+SR",
+      "bitrate_kbps": 1100.0,
+      "eff_vmaf_neg": 76.81
+    },
+    {
+      "name": "720p+SR",
+      "bitrate_kbps": 2200.0,
+      "eff_vmaf_neg": 86.49
+    },
+    {
+      "name": "1080p",
+      "bitrate_kbps": 4500.0,
+      "eff_vmaf_neg": 91.5
+    }
+  ]
+}

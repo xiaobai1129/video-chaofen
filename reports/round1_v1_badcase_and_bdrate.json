@@ -1,0 +1,3356 @@
+{
+  "ckpt_dir": "/root/workspace/video-chaofen/archive/round1_150ep/inst1_main/checkpoints",
+  "res_label": "540p",
+  "max_frames": 30,
+  "num_val_streams": 64,
+  "baselines": {
+    "A1_lanczos3": {
+      "psnr_y": 28.3683,
+      "vmaf_neg": 57.042,
+      "e_temporal": 0.013255
+    },
+    "A1plus_fsr1": {
+      "psnr_y": 26.6102,
+      "vmaf_neg": 57.073,
+      "e_temporal": 0.018041
+    }
+  },
+  "models": {
+    "client_L_540p_noprior": {
+      "overall": {
+        "num_streams": 64,
+        "psnr_y": 28.5231,
+        "vmaf_neg": 58.748,
+        "vmaf": 61.291,
+        "e_temporal": 0.013078,
+        "halo_overshoot": 0.15499,
+        "flat_mse_1e4": 6.8933,
+        "d_psnr_vs_lanc": 0.1548,
+        "d_vmaf_neg_vs_lanc": 1.706,
+        "d_psnr_vs_fsr1": 1.913,
+        "d_vmaf_neg_vs_fsr1": 1.675
+      },
+      "mean_bdrate_vmaf_neg_vs_1080p_pct": -11.04,
+      "bdrate_valid_pairs_vs_1080p": "7/8",
+      "mean_bdrate_vmaf_neg_vs_lanczos_pct": -8.717,
+      "mean_bdrate_psnr_vs_lanczos_pct": -8.357,
+      "by_codec": {
+        "libx264": {
+          "n": 32,
+          "psnr_y": 28.1186,
+          "vmaf_neg": 55.709,
+          "d_psnr_vs_lanc": 0.1397,
+          "d_vmaf_neg_vs_lanc": 1.679
+        },
+        "libx265": {
+          "n": 32,
+          "psnr_y": 28.9277,
+          "vmaf_neg": 61.787,
+          "d_psnr_vs_lanc": 0.17,
+          "d_vmaf_neg_vs_lanc": 1.733
+        }
+      },
+      "by_mode": {
+        "live": {
+          "n": 24,
+          "psnr_y": 27.9398,
+          "vmaf_neg": 52.967,
+          "d_psnr_vs_lanc": 0.1178,
+          "d_vmaf_neg_vs_lanc": 1.588
+        },
+        "vod": {
+          "n": 40,
+          "psnr_y": 28.8731,
+          "vmaf_neg": 62.217,
+          "d_psnr_vs_lanc": 0.177,
+          "d_vmaf_neg_vs_lanc": 1.777
+        }
+      },
+      "by_crf": {
+        "22": {
+          "n": 8,
+          "psnr_y": 30.8591,
+          "vmaf_neg": 80.796,
+          "d_psnr_vs_lanc": 0.2586,
+          "d_vmaf_neg_vs_lanc": 2.006
+        },
+        "26": {
+          "n": 16,
+          "psnr_y": 29.4749,
+          "vmaf_neg": 67.717,
+          "d_psnr_vs_lanc": 0.2026,
+          "d_vmaf_neg_vs_lanc": 1.874
+        },
+        "30": {
+          "n": 8,
+          "psnr_y": 29.109,
+          "vmaf_neg": 64.337,
+          "d_psnr_vs_lanc": 0.1767,
+          "d_vmaf_neg_vs_lanc": 1.924
+        },
+        "32": {
+          "n": 8,
+          "psnr_y": 28.1788,
+          "vmaf_neg": 54.775,
+          "d_psnr_vs_lanc": 0.1166,
+          "d_vmaf_neg_vs_lanc": 1.643
+        },
+        "34": {
+          "n": 8,
+          "psnr_y": 27.8651,
+          "vmaf_neg": 52.525,
+          "d_psnr_vs_lanc": 0.1282,
+          "d_vmaf_neg_vs_lanc": 1.633
+        },
+        "36": {
+          "n": 8,
+          "psnr_y": 26.8182,
+          "vmaf_neg": 42.535,
+          "d_psnr_vs_lanc": 0.0662,
+          "d_vmaf_neg_vs_lanc": 1.375
+        },
+        "38": {
+          "n": 8,
+          "psnr_y": 26.4051,
+          "vmaf_neg": 39.586,
+          "d_psnr_vs_lanc": 0.087,
+          "d_vmaf_neg_vs_lanc": 1.317
+        }
+      },
+      "by_clip": {
+        "synth_screen_val": {
+          "n": 16,
+          "psnr_y": 31.0567,
+          "vmaf_neg": 71.286,
+          "d_psnr_vs_lanc": 0.2505,
+          "d_vmaf_neg_vs_lanc": 0.859
+        },
+        "xiph_life": {
+          "n": 16,
+          "psnr_y": 28.2865,
+          "vmaf_neg": 57.066,
+          "d_psnr_vs_lanc": 0.2897,
+          "d_vmaf_neg_vs_lanc": 3.345
+        },
+        "xiph_park_joy": {
+          "n": 16,
+          "psnr_y": 24.6899,
+          "vmaf_neg": 41.088,
+          "d_psnr_vs_lanc": 0.126,
+          "d_vmaf_neg_vs_lanc": 1.431
+        },
+        "xiph_tractor": {
+          "n": 16,
+          "psnr_y": 30.0595,
+          "vmaf_neg": 65.554,
+          "d_psnr_vs_lanc": -0.0471,
+          "d_vmaf_neg_vs_lanc": 1.189
+        }
+      },
+      "bdrate_vs_1080p_detail": [
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": 0.481,
+            "q_min": 74.371,
+            "q_max": 81.293
+          },
+          "psnr_y": {
+            "valid": false,
+            "bd_rate_pct": null,
+            "q_min": 32.3553,
+            "q_max": 32.1722
+          }
+        },
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": false,
+            "bd_rate_pct": null,
+            "q_min": 82.469,
+            "q_max": 82.375
+          },
+          "psnr_y": {
+            "valid": false,
+            "bd_rate_pct": null,
+            "q_min": 34.8654,
+            "q_max": 32.3103
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -19.401,
+            "q_min": 58.548,
+            "q_max": 76.03
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 1.349,
+            "q_min": 28.6525,
+            "q_max": 30.0494
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": 10.816,
+            "q_min": 63.502,
+            "q_max": 77.233
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 77.834,
+            "q_min": 29.4547,
+            "q_max": 30.1775
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -23.045,
+            "q_min": 36.763,
+            "q_max": 72.555
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -23.583,
+            "q_min": 24.0111,
+            "q_max": 27.5711
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -6.691,
+            "q_min": 43.194,
+            "q_max": 74.734
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 7.724,
+            "q_min": 25.0721,
+            "q_max": 27.8034
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -32.302,
+            "q_min": 59.338,
+            "q_max": 90.419
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -28.035,
+            "q_min": 29.2919,
+            "q_max": 33.1726
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -7.141,
+            "q_min": 64.59,
+            "q_max": 91.732
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 3.717,
+            "q_min": 30.3739,
+            "q_max": 33.616
+          }
+        }
+      ],
+      "bdrate_vs_lanczos_detail": [
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -4.512,
+            "q_min": 53.599,
+            "q_max": 80.513
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -8.38,
+            "q_min": 28.8617,
+            "q_max": 31.7838
+          }
+        },
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -5.372,
+            "q_min": 63.333,
+            "q_max": 81.688
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -13.366,
+            "q_min": 30.0453,
+            "q_max": 31.8938
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -14.186,
+            "q_min": 34.739,
+            "q_max": 72.174
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -13.559,
+            "q_min": 26.1052,
+            "q_max": 29.6099
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -18.824,
+            "q_min": 40.863,
+            "q_max": 73.473
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -19.264,
+            "q_min": 26.7945,
+            "q_max": 29.7327
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -7.428,
+            "q_min": 16.496,
+            "q_max": 70.103
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -6.309,
+            "q_min": 22.1552,
+            "q_max": 27.2695
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -8.447,
+            "q_min": 21.072,
+            "q_max": 72.378
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -8.853,
+            "q_min": 22.9347,
+            "q_max": 27.4982
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -5.193,
+            "q_min": 41.023,
+            "q_max": 89.188
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 0.825,
+            "q_min": 26.7064,
+            "q_max": 33.1726
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -5.774,
+            "q_min": 45.561,
+            "q_max": 90.804
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 2.049,
+            "q_min": 27.6452,
+            "q_max": 33.616
+          }
+        }
+      ],
+      "worst_badcases_vmaf_delta": [
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 634.504,
+          "psnr_y": 22.1552,
+          "e_temporal": 0.02552,
+          "halo_overshoot": 0.02132,
+          "flat_mse_1e4": 13.3676,
+          "vmaf": 17.008,
+          "vmaf_neg": 16.496,
+          "d_psnr_vs_lanc": 0.0273,
+          "d_vmaf_neg_vs_lanc": 0.519,
+          "d_psnr_vs_fsr1": 0.3701,
+          "d_vmaf_neg_vs_fsr1": -0.238
+        },
+        {
+          "source_content_id": "synth_screen_val",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 717.1,
+          "psnr_y": 32.127,
+          "e_temporal": 0.001957,
+          "halo_overshoot": 0.4702,
+          "flat_mse_1e4": 3.0706,
+          "vmaf": 83.786,
+          "vmaf_neg": 80.392,
+          "d_psnr_vs_lanc": 0.3429,
+          "d_vmaf_neg_vs_lanc": 0.543,
+          "d_psnr_vs_fsr1": 2.9771,
+          "d_vmaf_neg_vs_fsr1": 2.497
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.4241,
+          "e_temporal": 0.024351,
+          "halo_overshoot": 0.02017,
+          "flat_mse_1e4": 12.9258,
+          "vmaf": 18.034,
+          "vmaf_neg": 17.623,
+          "d_psnr_vs_lanc": 0.0242,
+          "d_vmaf_neg_vs_lanc": 0.572,
+          "d_psnr_vs_fsr1": 0.4057,
+          "d_vmaf_neg_vs_fsr1": -0.218
+        },
+        {
+          "source_content_id": "synth_screen_val",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 26,
+          "es_bitrate_kbps": 594.832,
+          "psnr_y": 32.137,
+          "e_temporal": 0.001968,
+          "halo_overshoot": 0.47045,
+          "flat_mse_1e4": 3.0734,
+          "vmaf": 84.038,
+          "vmaf_neg": 80.659,
+          "d_psnr_vs_lanc": 0.3673,
+          "d_vmaf_neg_vs_lanc": 0.616,
+          "d_psnr_vs_fsr1": 3.0034,
+          "d_vmaf_neg_vs_fsr1": 2.533
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 779.061,
+          "psnr_y": 22.9347,
+          "e_temporal": 0.023611,
+          "halo_overshoot": 0.01988,
+          "flat_mse_1e4": 10.9321,
+          "vmaf": 21.627,
+          "vmaf_neg": 21.072,
+          "d_psnr_vs_lanc": 0.0569,
+          "d_vmaf_neg_vs_lanc": 0.661,
+          "d_psnr_vs_fsr1": 0.4989,
+          "d_vmaf_neg_vs_fsr1": -0.307
+        },
+        {
+          "source_content_id": "synth_screen_val",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 414.86,
+          "psnr_y": 31.5044,
+          "e_temporal": 0.002287,
+          "halo_overshoot": 0.48154,
+          "flat_mse_1e4": 3.4122,
+          "vmaf": 78.279,
+          "vmaf_neg": 74.857,
+          "d_psnr_vs_lanc": 0.2018,
+          "d_vmaf_neg_vs_lanc": 0.684,
+          "d_psnr_vs_fsr1": 2.6007,
+          "d_vmaf_neg_vs_fsr1": 2.076
+        },
+        {
+          "source_content_id": "synth_screen_val",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 822.508,
+          "psnr_y": 32.3103,
+          "e_temporal": 0.001854,
+          "halo_overshoot": 0.46627,
+          "flat_mse_1e4": 2.9759,
+          "vmaf": 85.904,
+          "vmaf_neg": 82.375,
+          "d_psnr_vs_lanc": 0.4165,
+          "d_vmaf_neg_vs_lanc": 0.687,
+          "d_psnr_vs_fsr1": 3.1117,
+          "d_vmaf_neg_vs_fsr1": 2.8
+        },
+        {
+          "source_content_id": "synth_screen_val",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 276.74,
+          "psnr_y": 30.7264,
+          "e_temporal": 0.00267,
+          "halo_overshoot": 0.48636,
+          "flat_mse_1e4": 4.0426,
+          "vmaf": 71.264,
+          "vmaf_neg": 67.896,
+          "d_psnr_vs_lanc": 0.1839,
+          "d_vmaf_neg_vs_lanc": 0.696,
+          "d_psnr_vs_fsr1": 2.2847,
+          "d_vmaf_neg_vs_fsr1": 1.764
+        }
+      ],
+      "worst_badcases_psnr_delta": [
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 3102.253,
+          "psnr_y": 33.616,
+          "e_temporal": 0.013016,
+          "halo_overshoot": 0.0257,
+          "flat_mse_1e4": 3.4439,
+          "vmaf": 95.439,
+          "vmaf_neg": 91.732,
+          "d_psnr_vs_lanc": -0.1457,
+          "d_vmaf_neg_vs_lanc": 0.928,
+          "d_psnr_vs_fsr1": 4.1326,
+          "d_vmaf_neg_vs_fsr1": 1.918
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 26,
+          "es_bitrate_kbps": 1791.655,
+          "psnr_y": 32.5772,
+          "e_temporal": 0.014411,
+          "halo_overshoot": 0.0281,
+          "flat_mse_1e4": 4.2416,
+          "vmaf": 87.239,
+          "vmaf_neg": 83.687,
+          "d_psnr_vs_lanc": -0.0961,
+          "d_vmaf_neg_vs_lanc": 1.141,
+          "d_psnr_vs_fsr1": 3.4567,
+          "d_vmaf_neg_vs_fsr1": 1.708
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 2981.327,
+          "psnr_y": 33.1726,
+          "e_temporal": 0.013392,
+          "halo_overshoot": 0.03015,
+          "flat_mse_1e4": 3.7953,
+          "vmaf": 94.358,
+          "vmaf_neg": 90.419,
+          "d_psnr_vs_lanc": -0.0813,
+          "d_vmaf_neg_vs_lanc": 1.231,
+          "d_psnr_vs_fsr1": 3.9561,
+          "d_vmaf_neg_vs_fsr1": 2.098
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 919.548,
+          "psnr_y": 29.7372,
+          "e_temporal": 0.016265,
+          "halo_overshoot": 0.04024,
+          "flat_mse_1e4": 8.1951,
+          "vmaf": 67.899,
+          "vmaf_neg": 64.802,
+          "d_psnr_vs_lanc": -0.0619,
+          "d_vmaf_neg_vs_lanc": 1.26,
+          "d_psnr_vs_fsr1": 2.052,
+          "d_vmaf_neg_vs_fsr1": 1.371
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 923.929,
+          "psnr_y": 30.8495,
+          "e_temporal": 0.015999,
+          "halo_overshoot": 0.03424,
+          "flat_mse_1e4": 6.1409,
+          "vmaf": 74.606,
+          "vmaf_neg": 71.28,
+          "d_psnr_vs_lanc": -0.0596,
+          "d_vmaf_neg_vs_lanc": 1.267,
+          "d_psnr_vs_fsr1": 2.4934,
+          "d_vmaf_neg_vs_fsr1": 1.515
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 885.605,
+          "psnr_y": 30.727,
+          "e_temporal": 0.016031,
+          "halo_overshoot": 0.03413,
+          "flat_mse_1e4": 6.2913,
+          "vmaf": 73.507,
+          "vmaf_neg": 70.222,
+          "d_psnr_vs_lanc": -0.0562,
+          "d_vmaf_neg_vs_lanc": 1.286,
+          "d_psnr_vs_fsr1": 2.4138,
+          "d_vmaf_neg_vs_fsr1": 1.489
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 816.892,
+          "psnr_y": 28.7316,
+          "e_temporal": 0.017263,
+          "halo_overshoot": 0.0395,
+          "flat_mse_1e4": 10.1917,
+          "vmaf": 58.27,
+          "vmaf_neg": 55.855,
+          "d_psnr_vs_lanc": -0.0525,
+          "d_vmaf_neg_vs_lanc": 1.168,
+          "d_psnr_vs_fsr1": 1.56,
+          "d_vmaf_neg_vs_fsr1": 1.094
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 30,
+          "es_bitrate_kbps": 1030.699,
+          "psnr_y": 31.2208,
+          "e_temporal": 0.016078,
+          "halo_overshoot": 0.03104,
+          "flat_mse_1e4": 5.6302,
+          "vmaf": 75.83,
+          "vmaf_neg": 72.812,
+          "d_psnr_vs_lanc": -0.0481,
+          "d_vmaf_neg_vs_lanc": 1.316,
+          "d_psnr_vs_fsr1": 2.6783,
+          "d_vmaf_neg_vs_fsr1": 1.508
+        }
+      ],
+      "worst_badcases_etemp": [
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 634.504,
+          "psnr_y": 22.1552,
+          "e_temporal": 0.02552,
+          "halo_overshoot": 0.02132,
+          "flat_mse_1e4": 13.3676,
+          "vmaf": 17.008,
+          "vmaf_neg": 16.496,
+          "d_psnr_vs_lanc": 0.0273,
+          "d_vmaf_neg_vs_lanc": 0.519,
+          "d_psnr_vs_fsr1": 0.3701,
+          "d_vmaf_neg_vs_fsr1": -0.238
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.4241,
+          "e_temporal": 0.024351,
+          "halo_overshoot": 0.02017,
+          "flat_mse_1e4": 12.9258,
+          "vmaf": 18.034,
+          "vmaf_neg": 17.623,
+          "d_psnr_vs_lanc": 0.0242,
+          "d_vmaf_neg_vs_lanc": 0.572,
+          "d_psnr_vs_fsr1": 0.4057,
+          "d_vmaf_neg_vs_fsr1": -0.218
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 34,
+          "es_bitrate_kbps": 1325.102,
+          "psnr_y": 23.5216,
+          "e_temporal": 0.023693,
+          "halo_overshoot": 0.03573,
+          "flat_mse_1e4": 8.9501,
+          "vmaf": 31.748,
+          "vmaf_neg": 30.688,
+          "d_psnr_vs_lanc": 0.051,
+          "d_vmaf_neg_vs_lanc": 1.021,
+          "d_psnr_vs_fsr1": 0.7466,
+          "d_vmaf_neg_vs_fsr1": 0.406
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 779.061,
+          "psnr_y": 22.9347,
+          "e_temporal": 0.023611,
+          "halo_overshoot": 0.01988,
+          "flat_mse_1e4": 10.9321,
+          "vmaf": 21.627,
+          "vmaf_neg": 21.072,
+          "d_psnr_vs_lanc": 0.0569,
+          "d_vmaf_neg_vs_lanc": 0.661,
+          "d_psnr_vs_fsr1": 0.4989,
+          "d_vmaf_neg_vs_fsr1": -0.307
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 974.086,
+          "psnr_y": 24.1447,
+          "e_temporal": 0.023318,
+          "halo_overshoot": 0.02779,
+          "flat_mse_1e4": 7.7205,
+          "vmaf": 36.617,
+          "vmaf_neg": 35.662,
+          "d_psnr_vs_lanc": 0.0873,
+          "d_vmaf_neg_vs_lanc": 1.304,
+          "d_psnr_vs_fsr1": 0.831,
+          "d_vmaf_neg_vs_fsr1": 0.665
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 972.857,
+          "psnr_y": 24.3083,
+          "e_temporal": 0.023254,
+          "halo_overshoot": 0.02863,
+          "flat_mse_1e4": 7.4324,
+          "vmaf": 37.839,
+          "vmaf_neg": 36.89,
+          "d_psnr_vs_lanc": 0.0946,
+          "d_vmaf_neg_vs_lanc": 1.388,
+          "d_psnr_vs_fsr1": 0.8832,
+          "d_vmaf_neg_vs_fsr1": 0.764
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 967.077,
+          "psnr_y": 23.792,
+          "e_temporal": 0.023249,
+          "halo_overshoot": 0.02399,
+          "flat_mse_1e4": 8.3989,
+          "vmaf": 30.105,
+          "vmaf_neg": 29.313,
+          "d_psnr_vs_lanc": 0.0723,
+          "d_vmaf_neg_vs_lanc": 0.971,
+          "d_psnr_vs_fsr1": 0.6924,
+          "d_vmaf_neg_vs_fsr1": 0.113
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 392.361,
+          "psnr_y": 26.6988,
+          "e_temporal": 0.0226,
+          "halo_overshoot": 0.04008,
+          "flat_mse_1e4": 15.7571,
+          "vmaf": 42.879,
+          "vmaf_neg": 41.023,
+          "d_psnr_vs_lanc": -0.0076,
+          "d_vmaf_neg_vs_lanc": 0.901,
+          "d_psnr_vs_fsr1": 0.8898,
+          "d_vmaf_neg_vs_fsr1": 0.599
+        }
+      ],
+      "ckpt_path": "/root/workspace/video-chaofen/archive/round1_150ep/inst1_main/checkpoints/client_L_540p_noprior_best.pt",
+      "epoch": 150,
+      "arch_version": "v1",
+      "prior_dim": 2
+    },
+    "client_P_540p_prior": {
+      "overall": {
+        "num_streams": 64,
+        "psnr_y": 29.17,
+        "vmaf_neg": 61.643,
+        "vmaf": 64.37,
+        "e_temporal": 0.012486,
+        "halo_overshoot": 0.10117,
+        "flat_mse_1e4": 6.2153,
+        "d_psnr_vs_lanc": 0.8016,
+        "d_vmaf_neg_vs_lanc": 4.601,
+        "d_psnr_vs_fsr1": 2.5598,
+        "d_vmaf_neg_vs_fsr1": 4.57
+      },
+      "mean_bdrate_vmaf_neg_vs_1080p_pct": -20.155,
+      "bdrate_valid_pairs_vs_1080p": "8/8",
+      "mean_bdrate_vmaf_neg_vs_lanczos_pct": -21.056,
+      "mean_bdrate_psnr_vs_lanczos_pct": -22.847,
+      "by_codec": {
+        "libx264": {
+          "n": 32,
+          "psnr_y": 28.7033,
+          "vmaf_neg": 58.559,
+          "d_psnr_vs_lanc": 0.7244,
+          "d_vmaf_neg_vs_lanc": 4.528
+        },
+        "libx265": {
+          "n": 32,
+          "psnr_y": 29.6366,
+          "vmaf_neg": 64.727,
+          "d_psnr_vs_lanc": 0.8789,
+          "d_vmaf_neg_vs_lanc": 4.673
+        }
+      },
+      "by_mode": {
+        "live": {
+          "n": 24,
+          "psnr_y": 28.5133,
+          "vmaf_neg": 55.702,
+          "d_psnr_vs_lanc": 0.6913,
+          "d_vmaf_neg_vs_lanc": 4.323
+        },
+        "vod": {
+          "n": 40,
+          "psnr_y": 29.564,
+          "vmaf_neg": 65.207,
+          "d_psnr_vs_lanc": 0.8679,
+          "d_vmaf_neg_vs_lanc": 4.767
+        }
+      },
+      "by_crf": {
+        "22": {
+          "n": 8,
+          "psnr_y": 31.8462,
+          "vmaf_neg": 84.062,
+          "d_psnr_vs_lanc": 1.2458,
+          "d_vmaf_neg_vs_lanc": 5.272
+        },
+        "26": {
+          "n": 16,
+          "psnr_y": 30.2938,
+          "vmaf_neg": 70.837,
+          "d_psnr_vs_lanc": 1.0214,
+          "d_vmaf_neg_vs_lanc": 4.994
+        },
+        "30": {
+          "n": 8,
+          "psnr_y": 29.8115,
+          "vmaf_neg": 67.453,
+          "d_psnr_vs_lanc": 0.8792,
+          "d_vmaf_neg_vs_lanc": 5.04
+        },
+        "32": {
+          "n": 8,
+          "psnr_y": 28.7473,
+          "vmaf_neg": 57.645,
+          "d_psnr_vs_lanc": 0.6851,
+          "d_vmaf_neg_vs_lanc": 4.514
+        },
+        "34": {
+          "n": 8,
+          "psnr_y": 28.4034,
+          "vmaf_neg": 55.396,
+          "d_psnr_vs_lanc": 0.6665,
+          "d_vmaf_neg_vs_lanc": 4.504
+        },
+        "36": {
+          "n": 8,
+          "psnr_y": 27.1989,
+          "vmaf_neg": 44.924,
+          "d_psnr_vs_lanc": 0.4468,
+          "d_vmaf_neg_vs_lanc": 3.765
+        },
+        "38": {
+          "n": 8,
+          "psnr_y": 26.765,
+          "vmaf_neg": 41.989,
+          "d_psnr_vs_lanc": 0.4469,
+          "d_vmaf_neg_vs_lanc": 3.719
+        }
+      },
+      "by_clip": {
+        "synth_screen_val": {
+          "n": 16,
+          "psnr_y": 33.1037,
+          "vmaf_neg": 78.221,
+          "d_psnr_vs_lanc": 2.2975,
+          "d_vmaf_neg_vs_lanc": 7.795
+        },
+        "xiph_life": {
+          "n": 16,
+          "psnr_y": 28.6056,
+          "vmaf_neg": 59.181,
+          "d_psnr_vs_lanc": 0.6089,
+          "d_vmaf_neg_vs_lanc": 5.46
+        },
+        "xiph_park_joy": {
+          "n": 16,
+          "psnr_y": 24.7963,
+          "vmaf_neg": 42.475,
+          "d_psnr_vs_lanc": 0.2325,
+          "d_vmaf_neg_vs_lanc": 2.818
+        },
+        "xiph_tractor": {
+          "n": 16,
+          "psnr_y": 30.1743,
+          "vmaf_neg": 66.694,
+          "d_psnr_vs_lanc": 0.0677,
+          "d_vmaf_neg_vs_lanc": 2.329
+        }
+      },
+      "bdrate_vs_1080p_detail": [
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -28.871,
+            "q_min": 74.371,
+            "q_max": 88.572
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -18.151,
+            "q_min": 32.3553,
+            "q_max": 35.0726
+          }
+        },
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -6.113,
+            "q_min": 82.469,
+            "q_max": 89.759
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 47.786,
+            "q_min": 34.8654,
+            "q_max": 35.4053
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -28.453,
+            "q_min": 58.548,
+            "q_max": 77.945
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -14.704,
+            "q_min": 28.6525,
+            "q_max": 30.5042
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -4.352,
+            "q_min": 63.502,
+            "q_max": 79.515
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 43.74,
+            "q_min": 29.4547,
+            "q_max": 30.5985
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -29.191,
+            "q_min": 36.763,
+            "q_max": 75.277
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -24.938,
+            "q_min": 24.0111,
+            "q_max": 27.8899
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -17.002,
+            "q_min": 43.194,
+            "q_max": 78.045
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -3.654,
+            "q_min": 25.0721,
+            "q_max": 28.3895
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -35.915,
+            "q_min": 59.338,
+            "q_max": 90.873
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -32.428,
+            "q_min": 29.2919,
+            "q_max": 33.2944
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -11.344,
+            "q_min": 64.59,
+            "q_max": 92.514
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 2.442,
+            "q_min": 30.3739,
+            "q_max": 33.6152
+          }
+        }
+      ],
+      "bdrate_vs_lanczos_detail": [
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -27.559,
+            "q_min": 59.786,
+            "q_max": 80.513
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -35.473,
+            "q_min": 29.6512,
+            "q_max": 31.7838
+          }
+        },
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -40.913,
+            "q_min": 69.776,
+            "q_max": 81.688
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -61.894,
+            "q_min": 31.3659,
+            "q_max": 31.8938
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -22.344,
+            "q_min": 36.744,
+            "q_max": 72.174
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -26.088,
+            "q_min": 26.374,
+            "q_max": 29.6099
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -27.356,
+            "q_min": 42.565,
+            "q_max": 73.473
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -30.291,
+            "q_min": 26.9638,
+            "q_max": 29.7327
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -13.319,
+            "q_min": 16.502,
+            "q_max": 70.103
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -8.053,
+            "q_min": 22.1677,
+            "q_max": 27.2695
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -16.198,
+            "q_min": 21.62,
+            "q_max": 72.378
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -15.658,
+            "q_min": 22.971,
+            "q_max": 27.4982
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -10.495,
+            "q_min": 42.275,
+            "q_max": 89.188
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -5.51,
+            "q_min": 26.8837,
+            "q_max": 33.2539
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -10.268,
+            "q_min": 46.641,
+            "q_max": 90.804
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 0.19,
+            "q_min": 27.7424,
+            "q_max": 33.6152
+          }
+        }
+      ],
+      "worst_badcases_vmaf_delta": [
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 634.504,
+          "psnr_y": 22.1677,
+          "e_temporal": 0.02478,
+          "halo_overshoot": 0.0182,
+          "flat_mse_1e4": 12.7646,
+          "vmaf": 16.999,
+          "vmaf_neg": 16.502,
+          "d_psnr_vs_lanc": 0.0398,
+          "d_vmaf_neg_vs_lanc": 0.525,
+          "d_psnr_vs_fsr1": 0.3826,
+          "d_vmaf_neg_vs_fsr1": -0.232
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.412,
+          "e_temporal": 0.023918,
+          "halo_overshoot": 0.01875,
+          "flat_mse_1e4": 12.4412,
+          "vmaf": 18.37,
+          "vmaf_neg": 17.963,
+          "d_psnr_vs_lanc": 0.0121,
+          "d_vmaf_neg_vs_lanc": 0.912,
+          "d_psnr_vs_fsr1": 0.3936,
+          "d_vmaf_neg_vs_fsr1": 0.122
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 779.061,
+          "psnr_y": 22.971,
+          "e_temporal": 0.023214,
+          "halo_overshoot": 0.01905,
+          "flat_mse_1e4": 10.5155,
+          "vmaf": 22.207,
+          "vmaf_neg": 21.62,
+          "d_psnr_vs_lanc": 0.0932,
+          "d_vmaf_neg_vs_lanc": 1.209,
+          "d_psnr_vs_fsr1": 0.5352,
+          "d_vmaf_neg_vs_fsr1": 0.241
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 2981.327,
+          "psnr_y": 33.2944,
+          "e_temporal": 0.012801,
+          "halo_overshoot": 0.03107,
+          "flat_mse_1e4": 3.6575,
+          "vmaf": 95.416,
+          "vmaf_neg": 90.873,
+          "d_psnr_vs_lanc": 0.0405,
+          "d_vmaf_neg_vs_lanc": 1.685,
+          "d_psnr_vs_fsr1": 4.0779,
+          "d_vmaf_neg_vs_fsr1": 2.552
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 3102.253,
+          "psnr_y": 33.6152,
+          "e_temporal": 0.012633,
+          "halo_overshoot": 0.02782,
+          "flat_mse_1e4": 3.4933,
+          "vmaf": 96.136,
+          "vmaf_neg": 92.514,
+          "d_psnr_vs_lanc": -0.1465,
+          "d_vmaf_neg_vs_lanc": 1.71,
+          "d_psnr_vs_fsr1": 4.1318,
+          "d_vmaf_neg_vs_fsr1": 2.7
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 967.077,
+          "psnr_y": 23.8273,
+          "e_temporal": 0.022773,
+          "halo_overshoot": 0.02347,
+          "flat_mse_1e4": 7.9966,
+          "vmaf": 30.96,
+          "vmaf_neg": 30.163,
+          "d_psnr_vs_lanc": 0.1076,
+          "d_vmaf_neg_vs_lanc": 1.821,
+          "d_psnr_vs_fsr1": 0.7277,
+          "d_vmaf_neg_vs_fsr1": 0.963
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 34,
+          "es_bitrate_kbps": 1325.102,
+          "psnr_y": 23.5168,
+          "e_temporal": 0.023185,
+          "halo_overshoot": 0.03314,
+          "flat_mse_1e4": 8.4921,
+          "vmaf": 32.569,
+          "vmaf_neg": 31.517,
+          "d_psnr_vs_lanc": 0.0462,
+          "d_vmaf_neg_vs_lanc": 1.85,
+          "d_psnr_vs_fsr1": 0.7418,
+          "d_vmaf_neg_vs_fsr1": 1.235
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 966.292,
+          "psnr_y": 23.973,
+          "e_temporal": 0.022126,
+          "halo_overshoot": 0.02731,
+          "flat_mse_1e4": 7.7274,
+          "vmaf": 33.269,
+          "vmaf_neg": 32.471,
+          "d_psnr_vs_lanc": 0.0514,
+          "d_vmaf_neg_vs_lanc": 1.91,
+          "d_psnr_vs_fsr1": 0.7861,
+          "d_vmaf_neg_vs_fsr1": 1.215
+        }
+      ],
+      "worst_badcases_psnr_delta": [
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 3102.253,
+          "psnr_y": 33.6152,
+          "e_temporal": 0.012633,
+          "halo_overshoot": 0.02782,
+          "flat_mse_1e4": 3.4933,
+          "vmaf": 96.136,
+          "vmaf_neg": 92.514,
+          "d_psnr_vs_lanc": -0.1465,
+          "d_vmaf_neg_vs_lanc": 1.71,
+          "d_psnr_vs_fsr1": 4.1318,
+          "d_vmaf_neg_vs_fsr1": 2.7
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 26,
+          "es_bitrate_kbps": 1791.655,
+          "psnr_y": 32.597,
+          "e_temporal": 0.013996,
+          "halo_overshoot": 0.02997,
+          "flat_mse_1e4": 4.2513,
+          "vmaf": 88.313,
+          "vmaf_neg": 84.55,
+          "d_psnr_vs_lanc": -0.0763,
+          "d_vmaf_neg_vs_lanc": 2.004,
+          "d_psnr_vs_fsr1": 3.4765,
+          "d_vmaf_neg_vs_fsr1": 2.571
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 923.929,
+          "psnr_y": 30.8769,
+          "e_temporal": 0.015522,
+          "halo_overshoot": 0.03613,
+          "flat_mse_1e4": 6.0932,
+          "vmaf": 75.815,
+          "vmaf_neg": 72.196,
+          "d_psnr_vs_lanc": -0.0322,
+          "d_vmaf_neg_vs_lanc": 2.183,
+          "d_psnr_vs_fsr1": 2.5208,
+          "d_vmaf_neg_vs_fsr1": 2.431
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 885.605,
+          "psnr_y": 30.7584,
+          "e_temporal": 0.015548,
+          "halo_overshoot": 0.03578,
+          "flat_mse_1e4": 6.2408,
+          "vmaf": 74.74,
+          "vmaf_neg": 71.193,
+          "d_psnr_vs_lanc": -0.0248,
+          "d_vmaf_neg_vs_lanc": 2.257,
+          "d_psnr_vs_fsr1": 2.4452,
+          "d_vmaf_neg_vs_fsr1": 2.46
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 30,
+          "es_bitrate_kbps": 1030.699,
+          "psnr_y": 31.2674,
+          "e_temporal": 0.015614,
+          "halo_overshoot": 0.03221,
+          "flat_mse_1e4": 5.5748,
+          "vmaf": 77.075,
+          "vmaf_neg": 73.791,
+          "d_psnr_vs_lanc": -0.0015,
+          "d_vmaf_neg_vs_lanc": 2.295,
+          "d_psnr_vs_fsr1": 2.7249,
+          "d_vmaf_neg_vs_fsr1": 2.487
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.412,
+          "e_temporal": 0.023918,
+          "halo_overshoot": 0.01875,
+          "flat_mse_1e4": 12.4412,
+          "vmaf": 18.37,
+          "vmaf_neg": 17.963,
+          "d_psnr_vs_lanc": 0.0121,
+          "d_vmaf_neg_vs_lanc": 0.912,
+          "d_psnr_vs_fsr1": 0.3936,
+          "d_vmaf_neg_vs_fsr1": 0.122
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 577.525,
+          "psnr_y": 29.0218,
+          "e_temporal": 0.017452,
+          "halo_overshoot": 0.03537,
+          "flat_mse_1e4": 9.1316,
+          "vmaf": 59.867,
+          "vmaf_neg": 56.99,
+          "d_psnr_vs_lanc": 0.0288,
+          "d_vmaf_neg_vs_lanc": 2.258,
+          "d_psnr_vs_fsr1": 1.6301,
+          "d_vmaf_neg_vs_fsr1": 2.161
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 634.504,
+          "psnr_y": 22.1677,
+          "e_temporal": 0.02478,
+          "halo_overshoot": 0.0182,
+          "flat_mse_1e4": 12.7646,
+          "vmaf": 16.999,
+          "vmaf_neg": 16.502,
+          "d_psnr_vs_lanc": 0.0398,
+          "d_vmaf_neg_vs_lanc": 0.525,
+          "d_psnr_vs_fsr1": 0.3826,
+          "d_vmaf_neg_vs_fsr1": -0.232
+        }
+      ],
+      "worst_badcases_etemp": [
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 634.504,
+          "psnr_y": 22.1677,
+          "e_temporal": 0.02478,
+          "halo_overshoot": 0.0182,
+          "flat_mse_1e4": 12.7646,
+          "vmaf": 16.999,
+          "vmaf_neg": 16.502,
+          "d_psnr_vs_lanc": 0.0398,
+          "d_vmaf_neg_vs_lanc": 0.525,
+          "d_psnr_vs_fsr1": 0.3826,
+          "d_vmaf_neg_vs_fsr1": -0.232
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.412,
+          "e_temporal": 0.023918,
+          "halo_overshoot": 0.01875,
+          "flat_mse_1e4": 12.4412,
+          "vmaf": 18.37,
+          "vmaf_neg": 17.963,
+          "d_psnr_vs_lanc": 0.0121,
+          "d_vmaf_neg_vs_lanc": 0.912,
+          "d_psnr_vs_fsr1": 0.3936,
+          "d_vmaf_neg_vs_fsr1": 0.122
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 779.061,
+          "psnr_y": 22.971,
+          "e_temporal": 0.023214,
+          "halo_overshoot": 0.01905,
+          "flat_mse_1e4": 10.5155,
+          "vmaf": 22.207,
+          "vmaf_neg": 21.62,
+          "d_psnr_vs_lanc": 0.0932,
+          "d_vmaf_neg_vs_lanc": 1.209,
+          "d_psnr_vs_fsr1": 0.5352,
+          "d_vmaf_neg_vs_fsr1": 0.241
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 34,
+          "es_bitrate_kbps": 1325.102,
+          "psnr_y": 23.5168,
+          "e_temporal": 0.023185,
+          "halo_overshoot": 0.03314,
+          "flat_mse_1e4": 8.4921,
+          "vmaf": 32.569,
+          "vmaf_neg": 31.517,
+          "d_psnr_vs_lanc": 0.0462,
+          "d_vmaf_neg_vs_lanc": 1.85,
+          "d_psnr_vs_fsr1": 0.7418,
+          "d_vmaf_neg_vs_fsr1": 1.235
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 967.077,
+          "psnr_y": 23.8273,
+          "e_temporal": 0.022773,
+          "halo_overshoot": 0.02347,
+          "flat_mse_1e4": 7.9966,
+          "vmaf": 30.96,
+          "vmaf_neg": 30.163,
+          "d_psnr_vs_lanc": 0.1076,
+          "d_vmaf_neg_vs_lanc": 1.821,
+          "d_psnr_vs_fsr1": 0.7277,
+          "d_vmaf_neg_vs_fsr1": 0.963
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 974.086,
+          "psnr_y": 24.189,
+          "e_temporal": 0.022771,
+          "halo_overshoot": 0.02739,
+          "flat_mse_1e4": 7.3034,
+          "vmaf": 37.662,
+          "vmaf_neg": 36.702,
+          "d_psnr_vs_lanc": 0.1316,
+          "d_vmaf_neg_vs_lanc": 2.344,
+          "d_psnr_vs_fsr1": 0.8753,
+          "d_vmaf_neg_vs_fsr1": 1.705
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 972.857,
+          "psnr_y": 24.3544,
+          "e_temporal": 0.022729,
+          "halo_overshoot": 0.02814,
+          "flat_mse_1e4": 7.0064,
+          "vmaf": 38.946,
+          "vmaf_neg": 37.992,
+          "d_psnr_vs_lanc": 0.1407,
+          "d_vmaf_neg_vs_lanc": 2.49,
+          "d_psnr_vs_fsr1": 0.9293,
+          "d_vmaf_neg_vs_fsr1": 1.866
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 966.292,
+          "psnr_y": 23.973,
+          "e_temporal": 0.022126,
+          "halo_overshoot": 0.02731,
+          "flat_mse_1e4": 7.7274,
+          "vmaf": 33.269,
+          "vmaf_neg": 32.471,
+          "d_psnr_vs_lanc": 0.0514,
+          "d_vmaf_neg_vs_lanc": 1.91,
+          "d_psnr_vs_fsr1": 0.7861,
+          "d_vmaf_neg_vs_fsr1": 1.215
+        }
+      ],
+      "ckpt_path": "/root/workspace/video-chaofen/archive/round1_150ep/inst1_main/checkpoints/client_P_540p_prior_best.pt",
+      "epoch": 144,
+      "arch_version": "v1",
+      "prior_dim": 2
+    },
+    "client_S_540p_noprior": {
+      "overall": {
+        "num_streams": 64,
+        "psnr_y": 28.7311,
+        "vmaf_neg": 59.815,
+        "vmaf": 62.45,
+        "e_temporal": 0.012948,
+        "halo_overshoot": 0.13686,
+        "flat_mse_1e4": 6.5775,
+        "d_psnr_vs_lanc": 0.3628,
+        "d_vmaf_neg_vs_lanc": 2.772,
+        "d_psnr_vs_fsr1": 2.1209,
+        "d_vmaf_neg_vs_fsr1": 2.742
+      },
+      "mean_bdrate_vmaf_neg_vs_1080p_pct": -6.517,
+      "bdrate_valid_pairs_vs_1080p": "8/8",
+      "mean_bdrate_vmaf_neg_vs_lanczos_pct": -13.917,
+      "mean_bdrate_psnr_vs_lanczos_pct": -15.205,
+      "by_codec": {
+        "libx264": {
+          "n": 32,
+          "psnr_y": 28.3114,
+          "vmaf_neg": 56.807,
+          "d_psnr_vs_lanc": 0.3324,
+          "d_vmaf_neg_vs_lanc": 2.776
+        },
+        "libx265": {
+          "n": 32,
+          "psnr_y": 29.1508,
+          "vmaf_neg": 62.822,
+          "d_psnr_vs_lanc": 0.3931,
+          "d_vmaf_neg_vs_lanc": 2.768
+        }
+      },
+      "by_mode": {
+        "live": {
+          "n": 24,
+          "psnr_y": 28.1265,
+          "vmaf_neg": 53.995,
+          "d_psnr_vs_lanc": 0.3045,
+          "d_vmaf_neg_vs_lanc": 2.616
+        },
+        "vod": {
+          "n": 40,
+          "psnr_y": 29.0939,
+          "vmaf_neg": 63.307,
+          "d_psnr_vs_lanc": 0.3977,
+          "d_vmaf_neg_vs_lanc": 2.866
+        }
+      },
+      "by_crf": {
+        "22": {
+          "n": 8,
+          "psnr_y": 31.1512,
+          "vmaf_neg": 81.812,
+          "d_psnr_vs_lanc": 0.5507,
+          "d_vmaf_neg_vs_lanc": 3.022
+        },
+        "26": {
+          "n": 16,
+          "psnr_y": 29.7251,
+          "vmaf_neg": 68.827,
+          "d_psnr_vs_lanc": 0.4527,
+          "d_vmaf_neg_vs_lanc": 2.985
+        },
+        "30": {
+          "n": 8,
+          "psnr_y": 29.3411,
+          "vmaf_neg": 65.493,
+          "d_psnr_vs_lanc": 0.4088,
+          "d_vmaf_neg_vs_lanc": 3.08
+        },
+        "32": {
+          "n": 8,
+          "psnr_y": 28.3701,
+          "vmaf_neg": 55.853,
+          "d_psnr_vs_lanc": 0.3079,
+          "d_vmaf_neg_vs_lanc": 2.722
+        },
+        "34": {
+          "n": 8,
+          "psnr_y": 28.0519,
+          "vmaf_neg": 53.661,
+          "d_psnr_vs_lanc": 0.315,
+          "d_vmaf_neg_vs_lanc": 2.77
+        },
+        "36": {
+          "n": 8,
+          "psnr_y": 26.9521,
+          "vmaf_neg": 43.471,
+          "d_psnr_vs_lanc": 0.2001,
+          "d_vmaf_neg_vs_lanc": 2.311
+        },
+        "38": {
+          "n": 8,
+          "psnr_y": 26.5322,
+          "vmaf_neg": 40.573,
+          "d_psnr_vs_lanc": 0.2141,
+          "d_vmaf_neg_vs_lanc": 2.304
+        }
+      },
+      "by_clip": {
+        "synth_screen_val": {
+          "n": 16,
+          "psnr_y": 31.628,
+          "vmaf_neg": 73.245,
+          "d_psnr_vs_lanc": 0.8218,
+          "d_vmaf_neg_vs_lanc": 2.818
+        },
+        "xiph_life": {
+          "n": 16,
+          "psnr_y": 28.4721,
+          "vmaf_neg": 58.102,
+          "d_psnr_vs_lanc": 0.4753,
+          "d_vmaf_neg_vs_lanc": 4.381
+        },
+        "xiph_park_joy": {
+          "n": 16,
+          "psnr_y": 24.7329,
+          "vmaf_neg": 41.844,
+          "d_psnr_vs_lanc": 0.1691,
+          "d_vmaf_neg_vs_lanc": 2.187
+        },
+        "xiph_tractor": {
+          "n": 16,
+          "psnr_y": 30.0914,
+          "vmaf_neg": 66.068,
+          "d_psnr_vs_lanc": -0.0152,
+          "d_vmaf_neg_vs_lanc": 1.703
+        }
+      },
+      "bdrate_vs_1080p_detail": [
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -10.575,
+            "q_min": 74.371,
+            "q_max": 83.349
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 19.055,
+            "q_min": 32.3553,
+            "q_max": 32.923
+          }
+        },
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": 59.187,
+            "q_min": 82.469,
+            "q_max": 84.089
+          },
+          "psnr_y": {
+            "valid": false,
+            "bd_rate_pct": null,
+            "q_min": 34.8654,
+            "q_max": 33.087
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -24.028,
+            "q_min": 58.548,
+            "q_max": 76.969
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -8.28,
+            "q_min": 28.6525,
+            "q_max": 30.2851
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": 3.766,
+            "q_min": 63.502,
+            "q_max": 77.981
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 55.925,
+            "q_min": 29.4547,
+            "q_max": 30.3903
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -26.169,
+            "q_min": 36.763,
+            "q_max": 73.768
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -24.617,
+            "q_min": 24.0111,
+            "q_max": 27.7414
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -11.509,
+            "q_min": 43.194,
+            "q_max": 76.004
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 3.134,
+            "q_min": 25.0721,
+            "q_max": 28.0149
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -33.756,
+            "q_min": 59.338,
+            "q_max": 90.601
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -29.108,
+            "q_min": 29.2919,
+            "q_max": 33.1783
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -9.051,
+            "q_min": 64.59,
+            "q_max": 91.736
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 2.847,
+            "q_min": 30.3739,
+            "q_max": 33.5893
+          }
+        }
+      ],
+      "bdrate_vs_lanczos_detail": [
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -13.46,
+            "q_min": 55.781,
+            "q_max": 80.513
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -20.743,
+            "q_min": 29.1423,
+            "q_max": 31.7838
+          }
+        },
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -16.904,
+            "q_min": 64.962,
+            "q_max": 81.688
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -34.132,
+            "q_min": 30.4473,
+            "q_max": 31.8938
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -18.337,
+            "q_min": 35.72,
+            "q_max": 72.174
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -20.792,
+            "q_min": 26.2377,
+            "q_max": 29.6099
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -23.742,
+            "q_min": 41.957,
+            "q_max": 73.473
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -27.176,
+            "q_min": 26.9152,
+            "q_max": 29.7327
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -10.819,
+            "q_min": 16.796,
+            "q_max": 70.103
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -7.343,
+            "q_min": 22.1384,
+            "q_max": 27.2695
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -12.552,
+            "q_min": 21.512,
+            "q_max": 72.378
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -11.785,
+            "q_min": 22.946,
+            "q_max": 27.4982
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -7.362,
+            "q_min": 41.602,
+            "q_max": 89.188
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -0.625,
+            "q_min": 26.7392,
+            "q_max": 33.1783
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -8.157,
+            "q_min": 46.257,
+            "q_max": 90.804
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 0.958,
+            "q_min": 27.6913,
+            "q_max": 33.5893
+          }
+        }
+      ],
+      "worst_badcases_vmaf_delta": [
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 634.504,
+          "psnr_y": 22.1384,
+          "e_temporal": 0.025537,
+          "halo_overshoot": 0.02159,
+          "flat_mse_1e4": 13.3012,
+          "vmaf": 17.303,
+          "vmaf_neg": 16.796,
+          "d_psnr_vs_lanc": 0.0105,
+          "d_vmaf_neg_vs_lanc": 0.819,
+          "d_psnr_vs_fsr1": 0.3533,
+          "d_vmaf_neg_vs_fsr1": 0.062
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.4029,
+          "e_temporal": 0.024375,
+          "halo_overshoot": 0.02055,
+          "flat_mse_1e4": 12.8596,
+          "vmaf": 18.385,
+          "vmaf_neg": 17.964,
+          "d_psnr_vs_lanc": 0.003,
+          "d_vmaf_neg_vs_lanc": 0.913,
+          "d_psnr_vs_fsr1": 0.3845,
+          "d_vmaf_neg_vs_fsr1": 0.123
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 3102.253,
+          "psnr_y": 33.5893,
+          "e_temporal": 0.012839,
+          "halo_overshoot": 0.02934,
+          "flat_mse_1e4": 3.3841,
+          "vmaf": 95.764,
+          "vmaf_neg": 91.736,
+          "d_psnr_vs_lanc": -0.1724,
+          "d_vmaf_neg_vs_lanc": 0.932,
+          "d_psnr_vs_fsr1": 4.1059,
+          "d_vmaf_neg_vs_fsr1": 1.922
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 779.061,
+          "psnr_y": 22.946,
+          "e_temporal": 0.023605,
+          "halo_overshoot": 0.02025,
+          "flat_mse_1e4": 10.8109,
+          "vmaf": 22.1,
+          "vmaf_neg": 21.512,
+          "d_psnr_vs_lanc": 0.0682,
+          "d_vmaf_neg_vs_lanc": 1.101,
+          "d_psnr_vs_fsr1": 0.5102,
+          "d_vmaf_neg_vs_fsr1": 0.133
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 496.03,
+          "psnr_y": 26.7357,
+          "e_temporal": 0.019961,
+          "halo_overshoot": 0.03843,
+          "flat_mse_1e4": 15.9309,
+          "vmaf": 44.151,
+          "vmaf_neg": 42.12,
+          "d_psnr_vs_lanc": -0.0167,
+          "d_vmaf_neg_vs_lanc": 1.409,
+          "d_psnr_vs_fsr1": 0.8867,
+          "d_vmaf_neg_vs_fsr1": 1.122
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 2981.327,
+          "psnr_y": 33.1783,
+          "e_temporal": 0.013205,
+          "halo_overshoot": 0.03283,
+          "flat_mse_1e4": 3.7185,
+          "vmaf": 94.948,
+          "vmaf_neg": 90.601,
+          "d_psnr_vs_lanc": -0.0756,
+          "d_vmaf_neg_vs_lanc": 1.413,
+          "d_psnr_vs_fsr1": 3.9618,
+          "d_vmaf_neg_vs_fsr1": 2.28
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 26,
+          "es_bitrate_kbps": 1791.655,
+          "psnr_y": 32.586,
+          "e_temporal": 0.014228,
+          "halo_overshoot": 0.03122,
+          "flat_mse_1e4": 4.1489,
+          "vmaf": 87.896,
+          "vmaf_neg": 83.994,
+          "d_psnr_vs_lanc": -0.0873,
+          "d_vmaf_neg_vs_lanc": 1.448,
+          "d_psnr_vs_fsr1": 3.4655,
+          "d_vmaf_neg_vs_fsr1": 2.015
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 392.361,
+          "psnr_y": 26.7392,
+          "e_temporal": 0.0225,
+          "halo_overshoot": 0.04045,
+          "flat_mse_1e4": 15.4898,
+          "vmaf": 43.613,
+          "vmaf_neg": 41.602,
+          "d_psnr_vs_lanc": 0.0328,
+          "d_vmaf_neg_vs_lanc": 1.48,
+          "d_psnr_vs_fsr1": 0.9302,
+          "d_vmaf_neg_vs_fsr1": 1.178
+        }
+      ],
+      "worst_badcases_psnr_delta": [
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 3102.253,
+          "psnr_y": 33.5893,
+          "e_temporal": 0.012839,
+          "halo_overshoot": 0.02934,
+          "flat_mse_1e4": 3.3841,
+          "vmaf": 95.764,
+          "vmaf_neg": 91.736,
+          "d_psnr_vs_lanc": -0.1724,
+          "d_vmaf_neg_vs_lanc": 0.932,
+          "d_psnr_vs_fsr1": 4.1059,
+          "d_vmaf_neg_vs_fsr1": 1.922
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 26,
+          "es_bitrate_kbps": 1791.655,
+          "psnr_y": 32.586,
+          "e_temporal": 0.014228,
+          "halo_overshoot": 0.03122,
+          "flat_mse_1e4": 4.1489,
+          "vmaf": 87.896,
+          "vmaf_neg": 83.994,
+          "d_psnr_vs_lanc": -0.0873,
+          "d_vmaf_neg_vs_lanc": 1.448,
+          "d_psnr_vs_fsr1": 3.4655,
+          "d_vmaf_neg_vs_fsr1": 2.015
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 2981.327,
+          "psnr_y": 33.1783,
+          "e_temporal": 0.013205,
+          "halo_overshoot": 0.03283,
+          "flat_mse_1e4": 3.7185,
+          "vmaf": 94.948,
+          "vmaf_neg": 90.601,
+          "d_psnr_vs_lanc": -0.0756,
+          "d_vmaf_neg_vs_lanc": 1.413,
+          "d_psnr_vs_fsr1": 3.9618,
+          "d_vmaf_neg_vs_fsr1": 2.28
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 923.929,
+          "psnr_y": 30.8739,
+          "e_temporal": 0.015789,
+          "halo_overshoot": 0.03718,
+          "flat_mse_1e4": 6.0016,
+          "vmaf": 75.413,
+          "vmaf_neg": 71.79,
+          "d_psnr_vs_lanc": -0.0352,
+          "d_vmaf_neg_vs_lanc": 1.777,
+          "d_psnr_vs_fsr1": 2.5178,
+          "d_vmaf_neg_vs_fsr1": 2.025
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 885.605,
+          "psnr_y": 30.7542,
+          "e_temporal": 0.01581,
+          "halo_overshoot": 0.03694,
+          "flat_mse_1e4": 6.149,
+          "vmaf": 74.379,
+          "vmaf_neg": 70.772,
+          "d_psnr_vs_lanc": -0.029,
+          "d_vmaf_neg_vs_lanc": 1.836,
+          "d_psnr_vs_fsr1": 2.441,
+          "d_vmaf_neg_vs_fsr1": 2.039
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 919.548,
+          "psnr_y": 29.7727,
+          "e_temporal": 0.016125,
+          "halo_overshoot": 0.04157,
+          "flat_mse_1e4": 8.0532,
+          "vmaf": 68.703,
+          "vmaf_neg": 65.33,
+          "d_psnr_vs_lanc": -0.0264,
+          "d_vmaf_neg_vs_lanc": 1.788,
+          "d_psnr_vs_fsr1": 2.0875,
+          "d_vmaf_neg_vs_fsr1": 1.899
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 496.03,
+          "psnr_y": 26.7357,
+          "e_temporal": 0.019961,
+          "halo_overshoot": 0.03843,
+          "flat_mse_1e4": 15.9309,
+          "vmaf": 44.151,
+          "vmaf_neg": 42.12,
+          "d_psnr_vs_lanc": -0.0167,
+          "d_vmaf_neg_vs_lanc": 1.409,
+          "d_psnr_vs_fsr1": 0.8867,
+          "d_vmaf_neg_vs_fsr1": 1.122
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 816.892,
+          "psnr_y": 28.7723,
+          "e_temporal": 0.017142,
+          "halo_overshoot": 0.04026,
+          "flat_mse_1e4": 10.0169,
+          "vmaf": 59.087,
+          "vmaf_neg": 56.453,
+          "d_psnr_vs_lanc": -0.0118,
+          "d_vmaf_neg_vs_lanc": 1.766,
+          "d_psnr_vs_fsr1": 1.6007,
+          "d_vmaf_neg_vs_fsr1": 1.692
+        }
+      ],
+      "worst_badcases_etemp": [
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 634.504,
+          "psnr_y": 22.1384,
+          "e_temporal": 0.025537,
+          "halo_overshoot": 0.02159,
+          "flat_mse_1e4": 13.3012,
+          "vmaf": 17.303,
+          "vmaf_neg": 16.796,
+          "d_psnr_vs_lanc": 0.0105,
+          "d_vmaf_neg_vs_lanc": 0.819,
+          "d_psnr_vs_fsr1": 0.3533,
+          "d_vmaf_neg_vs_fsr1": 0.062
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.4029,
+          "e_temporal": 0.024375,
+          "halo_overshoot": 0.02055,
+          "flat_mse_1e4": 12.8596,
+          "vmaf": 18.385,
+          "vmaf_neg": 17.964,
+          "d_psnr_vs_lanc": 0.003,
+          "d_vmaf_neg_vs_lanc": 0.913,
+          "d_psnr_vs_fsr1": 0.3845,
+          "d_vmaf_neg_vs_fsr1": 0.123
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 34,
+          "es_bitrate_kbps": 1325.102,
+          "psnr_y": 23.511,
+          "e_temporal": 0.023718,
+          "halo_overshoot": 0.03651,
+          "flat_mse_1e4": 8.8575,
+          "vmaf": 32.3,
+          "vmaf_neg": 31.229,
+          "d_psnr_vs_lanc": 0.0404,
+          "d_vmaf_neg_vs_lanc": 1.562,
+          "d_psnr_vs_fsr1": 0.736,
+          "d_vmaf_neg_vs_fsr1": 0.947
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 779.061,
+          "psnr_y": 22.946,
+          "e_temporal": 0.023605,
+          "halo_overshoot": 0.02025,
+          "flat_mse_1e4": 10.8109,
+          "vmaf": 22.1,
+          "vmaf_neg": 21.512,
+          "d_psnr_vs_lanc": 0.0682,
+          "d_vmaf_neg_vs_lanc": 1.101,
+          "d_psnr_vs_fsr1": 0.5102,
+          "d_vmaf_neg_vs_fsr1": 0.133
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 974.086,
+          "psnr_y": 24.1641,
+          "e_temporal": 0.023266,
+          "halo_overshoot": 0.02861,
+          "flat_mse_1e4": 7.5724,
+          "vmaf": 37.317,
+          "vmaf_neg": 36.337,
+          "d_psnr_vs_lanc": 0.1067,
+          "d_vmaf_neg_vs_lanc": 1.979,
+          "d_psnr_vs_fsr1": 0.8504,
+          "d_vmaf_neg_vs_fsr1": 1.34
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 972.857,
+          "psnr_y": 24.3272,
+          "e_temporal": 0.02322,
+          "halo_overshoot": 0.02944,
+          "flat_mse_1e4": 7.2822,
+          "vmaf": 38.579,
+          "vmaf_neg": 37.588,
+          "d_psnr_vs_lanc": 0.1135,
+          "d_vmaf_neg_vs_lanc": 2.086,
+          "d_psnr_vs_fsr1": 0.9021,
+          "d_vmaf_neg_vs_fsr1": 1.462
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 967.077,
+          "psnr_y": 23.8026,
+          "e_temporal": 0.023194,
+          "halo_overshoot": 0.02448,
+          "flat_mse_1e4": 8.2648,
+          "vmaf": 30.678,
+          "vmaf_neg": 29.851,
+          "d_psnr_vs_lanc": 0.0829,
+          "d_vmaf_neg_vs_lanc": 1.509,
+          "d_psnr_vs_fsr1": 0.703,
+          "d_vmaf_neg_vs_fsr1": 0.651
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 966.292,
+          "psnr_y": 23.9822,
+          "e_temporal": 0.022603,
+          "halo_overshoot": 0.0306,
+          "flat_mse_1e4": 8.0404,
+          "vmaf": 33.097,
+          "vmaf_neg": 32.272,
+          "d_psnr_vs_lanc": 0.0606,
+          "d_vmaf_neg_vs_lanc": 1.711,
+          "d_psnr_vs_fsr1": 0.7953,
+          "d_vmaf_neg_vs_fsr1": 1.016
+        }
+      ],
+      "ckpt_path": "/root/workspace/video-chaofen/archive/round1_150ep/inst1_main/checkpoints/client_S_540p_noprior_best.pt",
+      "epoch": 150,
+      "arch_version": "v1",
+      "prior_dim": 2
+    },
+    "client_S_540p_prior": {
+      "overall": {
+        "num_streams": 64,
+        "psnr_y": 28.7461,
+        "vmaf_neg": 59.849,
+        "vmaf": 62.41,
+        "e_temporal": 0.012842,
+        "halo_overshoot": 0.13567,
+        "flat_mse_1e4": 6.5326,
+        "d_psnr_vs_lanc": 0.3777,
+        "d_vmaf_neg_vs_lanc": 2.807,
+        "d_psnr_vs_fsr1": 2.1359,
+        "d_vmaf_neg_vs_fsr1": 2.776
+      },
+      "mean_bdrate_vmaf_neg_vs_1080p_pct": -8.171,
+      "bdrate_valid_pairs_vs_1080p": "8/8",
+      "mean_bdrate_vmaf_neg_vs_lanczos_pct": -13.972,
+      "mean_bdrate_psnr_vs_lanczos_pct": -15.232,
+      "by_codec": {
+        "libx264": {
+          "n": 32,
+          "psnr_y": 28.3296,
+          "vmaf_neg": 56.738,
+          "d_psnr_vs_lanc": 0.3506,
+          "d_vmaf_neg_vs_lanc": 2.708
+        },
+        "libx265": {
+          "n": 32,
+          "psnr_y": 29.1625,
+          "vmaf_neg": 62.961,
+          "d_psnr_vs_lanc": 0.4048,
+          "d_vmaf_neg_vs_lanc": 2.907
+        }
+      },
+      "by_mode": {
+        "live": {
+          "n": 24,
+          "psnr_y": 28.1377,
+          "vmaf_neg": 53.993,
+          "d_psnr_vs_lanc": 0.3156,
+          "d_vmaf_neg_vs_lanc": 2.615
+        },
+        "vod": {
+          "n": 40,
+          "psnr_y": 29.1111,
+          "vmaf_neg": 63.363,
+          "d_psnr_vs_lanc": 0.415,
+          "d_vmaf_neg_vs_lanc": 2.923
+        }
+      },
+      "by_crf": {
+        "22": {
+          "n": 8,
+          "psnr_y": 31.1839,
+          "vmaf_neg": 82.148,
+          "d_psnr_vs_lanc": 0.5835,
+          "d_vmaf_neg_vs_lanc": 3.358
+        },
+        "26": {
+          "n": 16,
+          "psnr_y": 29.7431,
+          "vmaf_neg": 68.933,
+          "d_psnr_vs_lanc": 0.4707,
+          "d_vmaf_neg_vs_lanc": 3.091
+        },
+        "30": {
+          "n": 8,
+          "psnr_y": 29.3499,
+          "vmaf_neg": 65.557,
+          "d_psnr_vs_lanc": 0.4176,
+          "d_vmaf_neg_vs_lanc": 3.144
+        },
+        "32": {
+          "n": 8,
+          "psnr_y": 28.3745,
+          "vmaf_neg": 55.897,
+          "d_psnr_vs_lanc": 0.3122,
+          "d_vmaf_neg_vs_lanc": 2.766
+        },
+        "34": {
+          "n": 8,
+          "psnr_y": 28.0605,
+          "vmaf_neg": 53.576,
+          "d_psnr_vs_lanc": 0.3236,
+          "d_vmaf_neg_vs_lanc": 2.685
+        },
+        "36": {
+          "n": 8,
+          "psnr_y": 26.9641,
+          "vmaf_neg": 43.409,
+          "d_psnr_vs_lanc": 0.212,
+          "d_vmaf_neg_vs_lanc": 2.249
+        },
+        "38": {
+          "n": 8,
+          "psnr_y": 26.5495,
+          "vmaf_neg": 40.342,
+          "d_psnr_vs_lanc": 0.2314,
+          "d_vmaf_neg_vs_lanc": 2.073
+        }
+      },
+      "by_clip": {
+        "synth_screen_val": {
+          "n": 16,
+          "psnr_y": 31.6799,
+          "vmaf_neg": 73.402,
+          "d_psnr_vs_lanc": 0.8737,
+          "d_vmaf_neg_vs_lanc": 2.976
+        },
+        "xiph_life": {
+          "n": 16,
+          "psnr_y": 28.4492,
+          "vmaf_neg": 58.147,
+          "d_psnr_vs_lanc": 0.4525,
+          "d_vmaf_neg_vs_lanc": 4.425
+        },
+        "xiph_park_joy": {
+          "n": 16,
+          "psnr_y": 24.7425,
+          "vmaf_neg": 41.651,
+          "d_psnr_vs_lanc": 0.1787,
+          "d_vmaf_neg_vs_lanc": 1.995
+        },
+        "xiph_tractor": {
+          "n": 16,
+          "psnr_y": 30.1126,
+          "vmaf_neg": 66.197,
+          "d_psnr_vs_lanc": 0.006,
+          "d_vmaf_neg_vs_lanc": 1.832
+        }
+      },
+      "bdrate_vs_1080p_detail": [
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -10.209,
+            "q_min": 74.371,
+            "q_max": 83.129
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 17.215,
+            "q_min": 32.3553,
+            "q_max": 32.9829
+          }
+        },
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": 49.823,
+            "q_min": 82.469,
+            "q_max": 84.713
+          },
+          "psnr_y": {
+            "valid": false,
+            "bd_rate_pct": null,
+            "q_min": 34.8654,
+            "q_max": 33.3175
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -23.916,
+            "q_min": 58.548,
+            "q_max": 76.908
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -8.237,
+            "q_min": 28.6525,
+            "q_max": 30.2812
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": 1.749,
+            "q_min": 63.502,
+            "q_max": 78.688
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 62.351,
+            "q_min": 29.4547,
+            "q_max": 30.2982
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -25.843,
+            "q_min": 36.763,
+            "q_max": 73.822
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -23.856,
+            "q_min": 24.0111,
+            "q_max": 27.7251
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -12.429,
+            "q_min": 43.194,
+            "q_max": 76.743
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 0.598,
+            "q_min": 25.0721,
+            "q_max": 28.1442
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -34.077,
+            "q_min": 59.338,
+            "q_max": 90.613
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -30.443,
+            "q_min": 29.2919,
+            "q_max": 33.2214
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -10.462,
+            "q_min": 64.59,
+            "q_max": 92.569
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 4.541,
+            "q_min": 30.3739,
+            "q_max": 33.5007
+          }
+        }
+      ],
+      "bdrate_vs_lanczos_detail": [
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -12.955,
+            "q_min": 55.52,
+            "q_max": 80.513
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -20.132,
+            "q_min": 29.1193,
+            "q_max": 31.7838
+          }
+        },
+        {
+          "cid": "synth_screen_val",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -18.652,
+            "q_min": 64.91,
+            "q_max": 81.688
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -34.774,
+            "q_min": 30.4669,
+            "q_max": 31.8938
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -18.011,
+            "q_min": 35.574,
+            "q_max": 72.174
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -21.341,
+            "q_min": 26.2769,
+            "q_max": 29.6099
+          }
+        },
+        {
+          "cid": "xiph_life",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -23.321,
+            "q_min": 41.6,
+            "q_max": 73.473
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -24.855,
+            "q_min": 26.8903,
+            "q_max": 29.7327
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -9.94,
+            "q_min": 16.39,
+            "q_max": 70.103
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -6.564,
+            "q_min": 22.1386,
+            "q_max": 27.2695
+          }
+        },
+        {
+          "cid": "xiph_park_joy",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -12.305,
+            "q_min": 21.138,
+            "q_max": 72.378
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -13.427,
+            "q_min": 22.9593,
+            "q_max": 27.4982
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx264",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -7.75,
+            "q_min": 41.555,
+            "q_max": 89.188
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": -2.838,
+            "q_min": 26.8314,
+            "q_max": 33.2214
+          }
+        },
+        {
+          "cid": "xiph_tractor",
+          "codec": "libx265",
+          "vmaf_neg": {
+            "valid": true,
+            "bd_rate_pct": -8.846,
+            "q_min": 46.048,
+            "q_max": 90.804
+          },
+          "psnr_y": {
+            "valid": true,
+            "bd_rate_pct": 2.075,
+            "q_min": 27.7132,
+            "q_max": 33.5007
+          }
+        }
+      ],
+      "worst_badcases_vmaf_delta": [
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 634.504,
+          "psnr_y": 22.1386,
+          "e_temporal": 0.02498,
+          "halo_overshoot": 0.01882,
+          "flat_mse_1e4": 12.8099,
+          "vmaf": 16.88,
+          "vmaf_neg": 16.39,
+          "d_psnr_vs_lanc": 0.0107,
+          "d_vmaf_neg_vs_lanc": 0.413,
+          "d_psnr_vs_fsr1": 0.3535,
+          "d_vmaf_neg_vs_fsr1": -0.344
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.3971,
+          "e_temporal": 0.024052,
+          "halo_overshoot": 0.01875,
+          "flat_mse_1e4": 12.5419,
+          "vmaf": 18.084,
+          "vmaf_neg": 17.671,
+          "d_psnr_vs_lanc": -0.0028,
+          "d_vmaf_neg_vs_lanc": 0.62,
+          "d_psnr_vs_fsr1": 0.3787,
+          "d_vmaf_neg_vs_fsr1": -0.17
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 779.061,
+          "psnr_y": 22.9593,
+          "e_temporal": 0.023378,
+          "halo_overshoot": 0.01843,
+          "flat_mse_1e4": 10.587,
+          "vmaf": 21.687,
+          "vmaf_neg": 21.138,
+          "d_psnr_vs_lanc": 0.0815,
+          "d_vmaf_neg_vs_lanc": 0.727,
+          "d_psnr_vs_fsr1": 0.5235,
+          "d_vmaf_neg_vs_fsr1": -0.241
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 967.077,
+          "psnr_y": 23.8119,
+          "e_temporal": 0.022936,
+          "halo_overshoot": 0.02264,
+          "flat_mse_1e4": 8.1086,
+          "vmaf": 30.254,
+          "vmaf_neg": 29.493,
+          "d_psnr_vs_lanc": 0.0922,
+          "d_vmaf_neg_vs_lanc": 1.151,
+          "d_psnr_vs_fsr1": 0.7123,
+          "d_vmaf_neg_vs_fsr1": 0.293
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 976.309,
+          "psnr_y": 23.9053,
+          "e_temporal": 0.022325,
+          "halo_overshoot": 0.0274,
+          "flat_mse_1e4": 7.8719,
+          "vmaf": 34.932,
+          "vmaf_neg": 34.129,
+          "d_psnr_vs_lanc": 0.0369,
+          "d_vmaf_neg_vs_lanc": 1.235,
+          "d_psnr_vs_fsr1": 0.7693,
+          "d_vmaf_neg_vs_fsr1": 0.609
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 966.292,
+          "psnr_y": 23.955,
+          "e_temporal": 0.022355,
+          "halo_overshoot": 0.02747,
+          "flat_mse_1e4": 7.8841,
+          "vmaf": 32.573,
+          "vmaf_neg": 31.807,
+          "d_psnr_vs_lanc": 0.0334,
+          "d_vmaf_neg_vs_lanc": 1.246,
+          "d_psnr_vs_fsr1": 0.7681,
+          "d_vmaf_neg_vs_fsr1": 0.551
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 34,
+          "es_bitrate_kbps": 1325.102,
+          "psnr_y": 23.5023,
+          "e_temporal": 0.023419,
+          "halo_overshoot": 0.03309,
+          "flat_mse_1e4": 8.658,
+          "vmaf": 31.966,
+          "vmaf_neg": 30.935,
+          "d_psnr_vs_lanc": 0.0317,
+          "d_vmaf_neg_vs_lanc": 1.268,
+          "d_psnr_vs_fsr1": 0.7273,
+          "d_vmaf_neg_vs_fsr1": 0.653
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 2981.327,
+          "psnr_y": 33.2214,
+          "e_temporal": 0.013152,
+          "halo_overshoot": 0.03301,
+          "flat_mse_1e4": 3.6932,
+          "vmaf": 94.996,
+          "vmaf_neg": 90.613,
+          "d_psnr_vs_lanc": -0.0325,
+          "d_vmaf_neg_vs_lanc": 1.425,
+          "d_psnr_vs_fsr1": 4.0049,
+          "d_vmaf_neg_vs_fsr1": 2.292
+        }
+      ],
+      "worst_badcases_psnr_delta": [
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 3102.253,
+          "psnr_y": 33.5007,
+          "e_temporal": 0.012932,
+          "halo_overshoot": 0.03284,
+          "flat_mse_1e4": 3.5262,
+          "vmaf": 96.452,
+          "vmaf_neg": 92.569,
+          "d_psnr_vs_lanc": -0.261,
+          "d_vmaf_neg_vs_lanc": 1.765,
+          "d_psnr_vs_fsr1": 4.0173,
+          "d_vmaf_neg_vs_fsr1": 2.755
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 26,
+          "es_bitrate_kbps": 1791.655,
+          "psnr_y": 32.5302,
+          "e_temporal": 0.014259,
+          "halo_overshoot": 0.03324,
+          "flat_mse_1e4": 4.2737,
+          "vmaf": 88.299,
+          "vmaf_neg": 84.448,
+          "d_psnr_vs_lanc": -0.1431,
+          "d_vmaf_neg_vs_lanc": 1.902,
+          "d_psnr_vs_fsr1": 3.4097,
+          "d_vmaf_neg_vs_fsr1": 2.469
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 923.929,
+          "psnr_y": 30.8382,
+          "e_temporal": 0.015763,
+          "halo_overshoot": 0.03776,
+          "flat_mse_1e4": 6.1259,
+          "vmaf": 75.41,
+          "vmaf_neg": 71.905,
+          "d_psnr_vs_lanc": -0.0709,
+          "d_vmaf_neg_vs_lanc": 1.892,
+          "d_psnr_vs_fsr1": 2.4821,
+          "d_vmaf_neg_vs_fsr1": 2.14
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 885.605,
+          "psnr_y": 30.7191,
+          "e_temporal": 0.015785,
+          "halo_overshoot": 0.0375,
+          "flat_mse_1e4": 6.2746,
+          "vmaf": 74.376,
+          "vmaf_neg": 70.896,
+          "d_psnr_vs_lanc": -0.0641,
+          "d_vmaf_neg_vs_lanc": 1.96,
+          "d_psnr_vs_fsr1": 2.4059,
+          "d_vmaf_neg_vs_fsr1": 2.163
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 30,
+          "es_bitrate_kbps": 1030.699,
+          "psnr_y": 31.2236,
+          "e_temporal": 0.015848,
+          "halo_overshoot": 0.03402,
+          "flat_mse_1e4": 5.6048,
+          "vmaf": 76.709,
+          "vmaf_neg": 73.479,
+          "d_psnr_vs_lanc": -0.0453,
+          "d_vmaf_neg_vs_lanc": 1.983,
+          "d_psnr_vs_fsr1": 2.6811,
+          "d_vmaf_neg_vs_fsr1": 2.175
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 22,
+          "es_bitrate_kbps": 2981.327,
+          "psnr_y": 33.2214,
+          "e_temporal": 0.013152,
+          "halo_overshoot": 0.03301,
+          "flat_mse_1e4": 3.6932,
+          "vmaf": 94.996,
+          "vmaf_neg": 90.613,
+          "d_psnr_vs_lanc": -0.0325,
+          "d_vmaf_neg_vs_lanc": 1.425,
+          "d_psnr_vs_fsr1": 4.0049,
+          "d_vmaf_neg_vs_fsr1": 2.292
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.3971,
+          "e_temporal": 0.024052,
+          "halo_overshoot": 0.01875,
+          "flat_mse_1e4": 12.5419,
+          "vmaf": 18.084,
+          "vmaf_neg": 17.671,
+          "d_psnr_vs_lanc": -0.0028,
+          "d_vmaf_neg_vs_lanc": 0.62,
+          "d_psnr_vs_fsr1": 0.3787,
+          "d_vmaf_neg_vs_fsr1": -0.17
+        },
+        {
+          "source_content_id": "xiph_tractor",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 577.525,
+          "psnr_y": 28.9939,
+          "e_temporal": 0.017689,
+          "halo_overshoot": 0.03634,
+          "flat_mse_1e4": 9.1812,
+          "vmaf": 59.365,
+          "vmaf_neg": 56.595,
+          "d_psnr_vs_lanc": 0.0009,
+          "d_vmaf_neg_vs_lanc": 1.863,
+          "d_psnr_vs_fsr1": 1.6022,
+          "d_vmaf_neg_vs_fsr1": 1.766
+        }
+      ],
+      "worst_badcases_etemp": [
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 634.504,
+          "psnr_y": 22.1386,
+          "e_temporal": 0.02498,
+          "halo_overshoot": 0.01882,
+          "flat_mse_1e4": 12.8099,
+          "vmaf": 16.88,
+          "vmaf_neg": 16.39,
+          "d_psnr_vs_lanc": 0.0107,
+          "d_vmaf_neg_vs_lanc": 0.413,
+          "d_psnr_vs_fsr1": 0.3535,
+          "d_vmaf_neg_vs_fsr1": -0.344
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 838.453,
+          "psnr_y": 22.3971,
+          "e_temporal": 0.024052,
+          "halo_overshoot": 0.01875,
+          "flat_mse_1e4": 12.5419,
+          "vmaf": 18.084,
+          "vmaf_neg": 17.671,
+          "d_psnr_vs_lanc": -0.0028,
+          "d_vmaf_neg_vs_lanc": 0.62,
+          "d_psnr_vs_fsr1": 0.3787,
+          "d_vmaf_neg_vs_fsr1": -0.17
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "vod",
+          "crf": 34,
+          "es_bitrate_kbps": 1325.102,
+          "psnr_y": 23.5023,
+          "e_temporal": 0.023419,
+          "halo_overshoot": 0.03309,
+          "flat_mse_1e4": 8.658,
+          "vmaf": 31.966,
+          "vmaf_neg": 30.935,
+          "d_psnr_vs_lanc": 0.0317,
+          "d_vmaf_neg_vs_lanc": 1.268,
+          "d_psnr_vs_fsr1": 0.7273,
+          "d_vmaf_neg_vs_fsr1": 0.653
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "vod",
+          "crf": 38,
+          "es_bitrate_kbps": 779.061,
+          "psnr_y": 22.9593,
+          "e_temporal": 0.023378,
+          "halo_overshoot": 0.01843,
+          "flat_mse_1e4": 10.587,
+          "vmaf": 21.687,
+          "vmaf_neg": 21.138,
+          "d_psnr_vs_lanc": 0.0815,
+          "d_vmaf_neg_vs_lanc": 0.727,
+          "d_psnr_vs_fsr1": 0.5235,
+          "d_vmaf_neg_vs_fsr1": -0.241
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 26,
+          "es_bitrate_kbps": 974.086,
+          "psnr_y": 24.1703,
+          "e_temporal": 0.022985,
+          "halo_overshoot": 0.02629,
+          "flat_mse_1e4": 7.4317,
+          "vmaf": 36.717,
+          "vmaf_neg": 35.831,
+          "d_psnr_vs_lanc": 0.1129,
+          "d_vmaf_neg_vs_lanc": 1.473,
+          "d_psnr_vs_fsr1": 0.8566,
+          "d_vmaf_neg_vs_fsr1": 0.834
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 972.857,
+          "psnr_y": 24.3339,
+          "e_temporal": 0.022937,
+          "halo_overshoot": 0.02704,
+          "flat_mse_1e4": 7.1434,
+          "vmaf": 38.008,
+          "vmaf_neg": 37.11,
+          "d_psnr_vs_lanc": 0.1202,
+          "d_vmaf_neg_vs_lanc": 1.608,
+          "d_psnr_vs_fsr1": 0.9088,
+          "d_vmaf_neg_vs_fsr1": 0.984
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx265",
+          "mode": "live",
+          "crf": 36,
+          "es_bitrate_kbps": 967.077,
+          "psnr_y": 23.8119,
+          "e_temporal": 0.022936,
+          "halo_overshoot": 0.02264,
+          "flat_mse_1e4": 8.1086,
+          "vmaf": 30.254,
+          "vmaf_neg": 29.493,
+          "d_psnr_vs_lanc": 0.0922,
+          "d_vmaf_neg_vs_lanc": 1.151,
+          "d_psnr_vs_fsr1": 0.7123,
+          "d_vmaf_neg_vs_fsr1": 0.293
+        },
+        {
+          "source_content_id": "xiph_park_joy",
+          "res_label": "540p",
+          "codec": "libx264",
+          "mode": "live",
+          "crf": 32,
+          "es_bitrate_kbps": 966.292,
+          "psnr_y": 23.955,
+          "e_temporal": 0.022355,
+          "halo_overshoot": 0.02747,
+          "flat_mse_1e4": 7.8841,
+          "vmaf": 32.573,
+          "vmaf_neg": 31.807,
+          "d_psnr_vs_lanc": 0.0334,
+          "d_vmaf_neg_vs_lanc": 1.246,
+          "d_psnr_vs_fsr1": 0.7681,
+          "d_vmaf_neg_vs_fsr1": 0.551
+        }
+      ],
+      "ckpt_path": "/root/workspace/video-chaofen/archive/round1_150ep/inst1_main/checkpoints/client_S_540p_prior_best.pt",
+      "epoch": 149,
+      "arch_version": "v1",
+      "prior_dim": 2
+    }
+  }
+}

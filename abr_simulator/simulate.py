@@ -113,18 +113,35 @@ def generate_synthetic_traces(num_traces: int = 50, length_s: int = 120, seed: i
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Stage 7 SR-aware ABR trace simulation")
     parser.add_argument("--vmaf-cap", type=float, default=88.0)
+    parser.add_argument(
+        "--ladder-json",
+        type=Path,
+        default=Path("/root/workspace/video-chaofen/reports/empirical_sr_ladder.json"),
+        help="Optional empirical RD ladder JSON generated from validation evaluation",
+    )
     parser.add_argument("--out", type=Path, default=Path("/root/workspace/video-chaofen/reports/abr_sim_summary.json"))
     args = parser.parse_args()
 
+    std_ladder = DEFAULT_STD_LADDER
+    sr_ladder = DEFAULT_SR_LADDER
+    ladder_source = "default_static_ladder"
+    if args.ladder_json and args.ladder_json.is_file():
+        l_data = json.loads(args.ladder_json.read_text(encoding="utf-8"))
+        if l_data.get("std_ladder") and l_data.get("sr_ladder"):
+            std_ladder = [LadderRung(**r) for r in l_data["std_ladder"]]
+            sr_ladder = [LadderRung(**r) for r in l_data["sr_ladder"]]
+            ladder_source = str(args.ladder_json)
+
     traces = generate_synthetic_traces(num_traces=100)
-    std_res = [simulate_session(tr, DEFAULT_STD_LADDER, vmaf_cap=None) for tr in traces]
-    sr_res = [simulate_session(tr, DEFAULT_SR_LADDER, vmaf_cap=args.vmaf_cap) for tr in traces]
+    std_res = [simulate_session(tr, std_ladder, vmaf_cap=None) for tr in traces]
+    sr_res = [simulate_session(tr, sr_ladder, vmaf_cap=args.vmaf_cap) for tr in traces]
 
     std_mb = float(np.mean([r["mb_per_min"] for r in std_res]))
     sr_mb = float(np.mean([r["mb_per_min"] for r in sr_res]))
     summary = {
         "num_traces": len(traces),
         "vmaf_cap": args.vmaf_cap,
+        "ladder_source": ladder_source,
         "standard_abr": {
             "mb_per_min": round(std_mb, 3),
             "avg_vmaf_neg": round(float(np.mean([r["avg_vmaf_neg"] for r in std_res])), 2),
