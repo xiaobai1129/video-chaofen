@@ -1,0 +1,85 @@
+{
+  "exported": [
+    {
+      "source_ckpt": "/tmp/pilot_v2_run/checkpoints/client_L_540p_noprior_best.pt",
+      "deploy_ckpt": "/tmp/pilot_v2_run/exported/client_L_540p_noprior_best_deploy.pt",
+      "tier": "L",
+      "scale": 2.0,
+      "arch_version": "v2",
+      "prior_dim": 5,
+      "stats": {
+        "params": 12528,
+        "params_k": 12.53,
+        "gmacs": 1.568
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 0.0,
+      "fp16_vs_fp32_psnr": 62.86
+    },
+    {
+      "source_ckpt": "/tmp/pilot_v2_run/checkpoints/client_L_540p_prior_best.pt",
+      "deploy_ckpt": "/tmp/pilot_v2_run/exported/client_L_540p_prior_best_deploy.pt",
+      "tier": "L",
+      "scale": 2.0,
+      "arch_version": "v2",
+      "prior_dim": 5,
+      "stats": {
+        "params": 16672,
+        "params_k": 16.67,
+        "gmacs": 1.568
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 5.960464477539063e-08,
+      "fp16_vs_fp32_psnr": 62.89
+    },
+    {
+      "source_ckpt": "/tmp/pilot_v2_run/checkpoints/client_P_540p_prior_best.pt",
+      "deploy_ckpt": "/tmp/pilot_v2_run/exported/client_P_540p_prior_best_deploy.pt",
+      "tier": "P",
+      "scale": 2.0,
+      "arch_version": "v2",
+      "prior_dim": 5,
+      "stats": {
+        "params": 70580,
+        "params_k": 70.58,
+        "gmacs": 29.412
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 5.960464477539063e-08,
+      "fp16_vs_fp32_psnr": 62.88
+    },
+    {
+      "source_ckpt": "/tmp/pilot_v2_run/checkpoints/client_S_540p_noprior_best.pt",
+      "deploy_ckpt": "/tmp/pilot_v2_run/exported/client_S_540p_noprior_best_deploy.pt",
+      "tier": "S",
+      "scale": 2.0,
+      "arch_version": "v2",
+      "prior_dim": 5,
+      "stats": {
+        "params": 41120,
+        "params_k": 41.12,
+        "gmacs": 5.225
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 0.0,
+      "fp16_vs_fp32_psnr": 62.82
+    },
+    {
+      "source_ckpt": "/tmp/pilot_v2_run/checkpoints/client_S_540p_prior_best.pt",
+      "deploy_ckpt": "/tmp/pilot_v2_run/exported/client_S_540p_prior_best_deploy.pt",
+      "tier": "S",
+      "scale": 2.0,
+      "arch_version": "v2",
+      "prior_dim": 5,
+      "stats": {
+        "params": 49664,
+        "params_k": 49.66,
+        "gmacs": 5.225
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 5.960464477539063e-08,
+      "fp16_vs_fp32_psnr": 62.84
+    }
+  ],
+  "errors": []
+}

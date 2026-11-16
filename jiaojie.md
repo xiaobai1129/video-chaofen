@@ -42,6 +42,9 @@
    - 保留 `train_multi_client_gpu.py` 全内存 MP4 + GPU 常驻光流极速底座与 `Client-P micro_bs=96` 高频步进；
    - 两候选纹理能量竞标裁剪（70%）+ 难例重要性采样（Phase B/C `1.35x`）+ `10%` BT.709 8-bit 抖动；
    - Phase C（`Ep 132+`）切 `256` 大 Patch 微调 + 最后 `8` 轮 **STE-FP16 QAT** + 收官 **Dual-EMA Model Soup**。
+4. **小规模 3-Epoch 全流程端到端试跑验收已通过**（`Phase A -> B -> C + QAT + Model Soup + libvmaf`）：
+   - 全 5 档模型显存峰值 **`82.81 GB`**（`< 96 GB`），折叠误差 `0.0`，CPU 先验烘焙误差 `5.96e-8`（`< 1e-5`），FP16 对齐 PSNR **`62.82–62.89 dB`**（[`pilot_v2_fold_summary.json`](./reports/pilot_v2_fold_summary.json)）；
+   - Shader 体积 `26.22–140.55 KB`（<< `500 KB` 限制，[`pilot_v2_shader_summary.json`](./reports/pilot_v2_shader_summary.json)），`sender_opt` 双人群 Pareto 搜索与 `abr_simulator` 全链路打通（[`sender_opt_pareto.json`](./reports/sender_opt_pareto.json)）。
 
 ---
 

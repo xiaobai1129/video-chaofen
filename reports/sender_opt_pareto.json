@@ -1,0 +1,105 @@
+{
+  "clip_path": "/root/workspace/video-chaofen/dataset/y_cache/gt_synth_screen_val_120.pt",
+  "sr_evaluator": "SR(client_S_540p_prior_best.pt)",
+  "crfs": [
+    22,
+    26,
+    30,
+    34
+  ],
+  "frames": 10,
+  "candidates": [
+    {
+      "recipe": {
+        "name": "baseline_lanczos3_aq2",
+        "sws_flags": "lanczos+accurate_rnd",
+        "aq_mode": 2,
+        "deblock": "0,0",
+        "psy_rd": "1.0,0.0"
+      },
+      "points": [
+        {
+          "crf": 22,
+          "kbps": 818.71,
+          "lanc_vmaf_neg": 82.37,
+          "sr_vmaf_neg": 82.378,
+          "lanc_psnr": 32.7159,
+          "sr_psnr": 32.6903
+        },
+        {
+          "crf": 26,
+          "kbps": 626.18,
+          "lanc_vmaf_neg": 79.177,
+          "sr_vmaf_neg": 79.206,
+          "lanc_psnr": 32.4078,
+          "sr_psnr": 32.3785
+        },
+        {
+          "crf": 30,
+          "kbps": 460.73,
+          "lanc_vmaf_neg": 74.419,
+          "sr_vmaf_neg": 74.482,
+          "lanc_psnr": 31.8573,
+          "sr_psnr": 31.8378
+        },
+        {
+          "crf": 34,
+          "kbps": 352.56,
+          "lanc_vmaf_neg": 65.715,
+          "sr_vmaf_neg": 65.735,
+          "lanc_psnr": 30.8842,
+          "sr_psnr": 30.8723
+        }
+      ],
+      "legacy_lanczos_bdrate_vmaf_neg_pct": 0.0,
+      "sr_bdrate_vmaf_neg_pct": 0.0,
+      "passes_dual_non_degradation_gate": true
+    },
+    {
+      "recipe": {
+        "name": "lanczos3_aq3_sharp",
+        "sws_flags": "lanczos+accurate_rnd",
+        "aq_mode": 3,
+        "deblock": "-1,-1",
+        "psy_rd": "1.1,0.10"
+      },
+      "points": [
+        {
+          "crf": 22,
+          "kbps": 833.33,
+          "lanc_vmaf_neg": 82.169,
+          "sr_vmaf_neg": 82.159,
+          "lanc_psnr": 32.7047,
+          "sr_psnr": 32.6809
+        },
+        {
+          "crf": 26,
+          "kbps": 637.27,
+          "lanc_vmaf_neg": 78.968,
+          "sr_vmaf_neg": 79.029,
+          "lanc_psnr": 32.3816,
+          "sr_psnr": 32.3576
+        },
+        {
+          "crf": 30,
+          "kbps": 479.5,
+          "lanc_vmaf_neg": 73.669,
+          "sr_vmaf_neg": 73.76,
+          "lanc_psnr": 31.7976,
+          "sr_psnr": 31.7763
+        },
+        {
+          "crf": 34,
+          "kbps": 355.03,
+          "lanc_vmaf_neg": 64.957,
+          "sr_vmaf_neg": 64.943,
+          "lanc_psnr": 30.749,
+          "sr_psnr": 30.7328
+        }
+      ],
+      "legacy_lanczos_bdrate_vmaf_neg_pct": 5.519,
+      "sr_bdrate_vmaf_neg_pct": 5.435,
+      "passes_dual_non_degradation_gate": false
+    }
+  ]
+}
