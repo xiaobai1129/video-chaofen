@@ -249,16 +249,25 @@ def main() -> None:
             flush=True,
         )
 
-    # Stage 5-7: Reparameterize + Shader Export + ABR Simulation
+    # Stage 5-7: Reparameterize + Shader Export + Full-Val Empirical BD-Rate + Calibrated ABR Simulation
     for script in [
         ["python3", "-u", "research_core/fold_and_verify.py"],
         ["python3", "-u", "client_sdk/pack_shader_weights.py"],
+        [
+            "python3",
+            "-u",
+            "scripts/eval_protocol/eval_models_bdrate_and_badcases.py",
+            "--report-out",
+            "reports/round2_v2_badcase_and_bdrate.json",
+            "--ladder-out",
+            "reports/empirical_sr_ladder.json",
+        ],
         ["python3", "-u", "abr_simulator/simulate.py"],
     ]:
         try:
-            run_step(script, script[-1])
+            run_step(script, " ".join(script[2:]))
         except Exception as exc:
-            print(f"[{now_str()}] [WARN] {script[-1]} failed: {exc}", flush=True)
+            print(f"[{now_str()}] [WARN] {script[2]} failed: {exc}", flush=True)
 
     commit_final_artifacts_safe()
     (LOGS / "pipeline_all_done.flag").write_text(f"{now_str()}\n", encoding="utf-8")

@@ -104,21 +104,22 @@ if pgrep -f "[r]esearch_core/train_multi_client_gpu.py" >/dev/null 2>&1; then
 fi
 
 if [ "${VRAM_MIB:-80000}" -lt 65000 ] 2>/dev/null; then
-    SHARED_BS=112
-    P_MBS=56
+    SHARED_BS=96
+    P_MBS=48
 else
-    SHARED_BS=224
-    P_MBS=112
+    SHARED_BS=192
+    P_MBS=96
 fi
 
 rm -f "${ROOT}/logs"/formal_client_*.failed 2>/dev/null || true
-echo "[Formal Stage 4 Unified GPU] GPU VRAM=${VRAM_MIB:-unknown} MiB -> shared_bs=${SHARED_BS}, p_micro_bs=${P_MBS}"
+echo "[Formal Stage 4 V2 Unified GPU] GPU VRAM=${VRAM_MIB:-unknown} MiB -> shared_bs=${SHARED_BS}, p_micro_bs=${P_MBS}"
 
 launch_job "formal_client_shared_gpu_540p" \
-    research_core/train_multi_client_gpu.py --res 540p --epochs 150 \
-    --batch-size "${SHARED_BS}" --p-micro-batch "${P_MBS}" --lr-patch 192 \
-    --samples-per-epoch 17920 --decode-threads 28 --vmaf-every 10 \
-    --save-every-steps 25 --save-every-sec 120 ${TA_ARG} --resume
+    research_core/train_multi_client_gpu.py --res 540p \
+    --students L:prior,L:noprior,S:noprior,S:prior,P:prior \
+    --epochs 150 --clip-len 5 --batch-size "${SHARED_BS}" --p-micro-batch "${P_MBS}" \
+    --lr-patch 192 --phase-c-patch 256 --samples-per-epoch 17856 --decode-threads 28 \
+    --vmaf-every 10 --save-every-steps 25 --save-every-sec 120 ${TA_ARG} --resume
 
 sleep 3
-echo "[Formal Stage 4 Unified GPU] Shared-teacher 4-student job launched!"
+echo "[Formal Stage 4 V2 Unified GPU] Shared-teacher 5-student job launched!"

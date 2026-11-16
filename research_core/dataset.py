@@ -8,9 +8,10 @@ as legacy lossless uint8 .pt caches (e.g., for val evaluation).
 from __future__ import annotations
 
 import json
+import math
 import random
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 import numpy as np
 import torch
@@ -27,7 +28,23 @@ from research_core.compact_storage import (
     raft_num_pairs,
 )
 
-__all__ = ["CodecSRClipDataset", "decode_y_planes_uint8", "worker_init_fn"]
+__all__ = ["CodecSRClipDataset", "decode_y_planes_uint8", "encode_stream_prior_5d", "worker_init_fn"]
+
+
+def encode_stream_prior_5d(s: dict[str, Any], drop: bool = False) -> list[float]:
+    """Build collision-free 5D segment prior [qp_norm, codec_id, is_live_vbv, log_bpp_norm, has_prior]."""
+    w = max(1, int(s.get("width", 960)))
+    h = max(1, int(s.get("height", 540)))
+    fps = max(1.0, float(s.get("native_fps", 30.0)))
+    kbps = max(1.0, float(s.get("es_bitrate_kbps", 800.0)))
+    bpp = (kbps * 1000.0) / (w * h * fps)
+    log_bpp_norm = float(min(1.0, max(0.0, (math.log10(max(bpp, 1e-4)) + 2.5) / 2.0)))
+    if drop:
+        return [0.0, 0.0, 0.0, log_bpp_norm, 0.0]
+    qp_norm = float(s["segment_qp_mean"]) / 51.0
+    codec_id = float(s["codec_id"])
+    is_live_vbv = 1.0 if s.get("mode") == "live" else 0.0
+    return [qp_norm, codec_id, is_live_vbv, log_bpp_norm, 1.0]
 
 
 def worker_init_fn(worker_id: int) -> None:
@@ -60,6 +77,7 @@ class CodecSRClipDataset(Dataset):
         skip_raft: bool = False,
         skip_gt_cids: set[str] | None = None,
         decode_threads: int = 2,
+        prior_dim: int = 5,
     ):
         super().__init__()
         self.split = split
@@ -75,6 +93,7 @@ class CodecSRClipDataset(Dataset):
         self.skip_raft = bool(skip_raft)
         self.skip_gt_cids = set(skip_gt_cids) if skip_gt_cids is not None else set()
         self.decode_threads = max(1, int(decode_threads))
+        self.prior_dim = int(prior_dim)
 
         manifest = {m["source_content_id"]: m for m in json.loads(manifest_json.read_text(encoding="utf-8"))}
         jsonl_paths = [streams_jsonl] if isinstance(streams_jsonl, (str, Path)) else list(streams_jsonl)
@@ -287,8 +306,8 @@ class CodecSRClipDataset(Dataset):
 
         if self.split == "train":
             lr_h, lr_w = lr_win.shape[-2:]
-            # Align crop coordinates cleanly so HR coords are always even (matching 540p RAFT grid)
-            step = 4 if abs(self.scale - 1.5) < 1e-4 else 2
+            # Align crop coordinates to Modulo-8 coding macroblock grid (Idea #014)
+            step = 8
             y0 = random.randrange(0, max(1, lr_h - self.lr_patch + 1), step)
             x0 = random.randrange(0, max(1, lr_w - self.lr_patch + 1), step)
             hy0 = int(round(y0 * self.scale))
@@ -300,11 +319,15 @@ class CodecSRClipDataset(Dataset):
             else:
                 gt_u8 = torch.zeros((self.clip_len, 1, self.hr_patch, self.hr_patch), dtype=torch.uint8)
 
-            # Segment-level prior: [segment_qp_mean / 51.0, codec_id] with 15% random dropout
-            if random.random() < self.prior_dropout:
-                prior = torch.tensor([0.5, 0.0], dtype=torch.float32)
+            # Segment-level prior with collision-free dropout (Idea #003)
+            dropped = random.random() < self.prior_dropout
+            if self.prior_dim <= 2:
+                if dropped:
+                    prior = torch.tensor([0.5, 0.0], dtype=torch.float32)
+                else:
+                    prior = torch.tensor([float(s["segment_qp_mean"]) / 51.0, float(s["codec_id"])], dtype=torch.float32)
             else:
-                prior = torch.tensor([float(s["segment_qp_mean"]) / 51.0, float(s["codec_id"])], dtype=torch.float32)
+                prior = torch.tensor(encode_stream_prior_5d(s, drop=dropped), dtype=torch.float32)
 
             if self.return_uint8_compact:
                 out_compact: dict[str, torch.Tensor | str | int | bool] = {
@@ -344,11 +367,15 @@ class CodecSRClipDataset(Dataset):
             crop_540 = None
             out_hw = (int(gt_clip.shape[-2]), int(gt_clip.shape[-1]))
 
-            # Segment-level prior: [segment_qp_mean / 51.0, codec_id] with 15% random dropout
-            if random.random() < self.prior_dropout:
-                prior = torch.tensor([0.5, 0.0], dtype=torch.float32)
+            # Segment-level prior with collision-free dropout (Idea #003)
+            dropped = random.random() < self.prior_dropout
+            if self.prior_dim <= 2:
+                if dropped:
+                    prior = torch.tensor([0.5, 0.0], dtype=torch.float32)
+                else:
+                    prior = torch.tensor([float(s["segment_qp_mean"]) / 51.0, float(s["codec_id"])], dtype=torch.float32)
             else:
-                prior = torch.tensor([float(s["segment_qp_mean"]) / 51.0, float(s["codec_id"])], dtype=torch.float32)
+                prior = torch.tensor(encode_stream_prior_5d(s, drop=dropped), dtype=torch.float32)
 
         if not self.skip_raft and raft is not None and t0 + num_pairs <= raft_num_pairs(raft):
             flow_hr, mask_hr = extract_raft_window(
