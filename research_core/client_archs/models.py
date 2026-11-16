@@ -189,28 +189,10 @@ class SeqECBRepConv2d(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         if self.deploy:
             return self.reparam_conv(x)
-
-        out = self.conv3x3(x)
-        out = out + self.expand_3x3(self.expand_1x1(x))
-        out = out + self.conv1x1(x)
-        out = out + F.conv2d(
-            self.sobel_x_1x1(x),
-            self.sobel_x_kernel.expand(self.out_ch, 1, 3, 3),
-            bias=None,
-            padding=1,
-            groups=self.out_ch,
-        )
-        out = out + F.conv2d(
-            self.sobel_y_1x1(x),
-            self.sobel_y_kernel.expand(self.out_ch, 1, 3, 3),
-            bias=None,
-            padding=1,
-            groups=self.out_ch,
-        )
-        if self.has_identity:
-            w_lap = self.lap_kernel.expand(self.out_ch, 1, 3, 3) * self.lap_scale
-            out = out + x + F.conv2d(x, w_lap, bias=None, padding=1, groups=self.out_ch)
-        return out
+        # Single fused conv over differentiable equivalent weights preserves exact 5-branch
+        # gradients while eliminating ~6x intermediate branch feature activation memory.
+        w, b = self._compute_equivalent_weight_bias()
+        return F.conv2d(x, w.to(dtype=x.dtype), b.to(dtype=x.dtype), padding=1)
 
     @torch.no_grad()
     def get_equivalent_kernel_bias(self) -> tuple[torch.Tensor, torch.Tensor]:
