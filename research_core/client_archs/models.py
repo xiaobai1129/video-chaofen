@@ -105,7 +105,7 @@ class SeqECBRepConv2d(nn.Module):
         super().__init__()
         self.in_ch = int(in_ch)
         self.out_ch = int(out_ch)
-        self.has_identity = self.in_ch == self.out_ch
+        self.has_identity = (self.in_ch == self.out_ch) and (not zero_init_out)
         self.deploy = bool(deploy)
 
         if self.deploy:

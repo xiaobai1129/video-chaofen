@@ -31,10 +31,10 @@ from scripts.eval_protocol.metrics import compute_pchip_bdrate, compute_psnr, ru
 
 
 CANDIDATE_RECIPES: list[dict[str, Any]] = [
-    {"name": "baseline_lanczos3_aq2", "sws_flags": "lanczos+accurate_rnd", "aq_mode": 2, "deblock": "0:0", "psy_rd": "1.0:0.0"},
-    {"name": "lanczos3_aq3_sharp", "sws_flags": "lanczos+accurate_rnd", "aq_mode": 3, "deblock": "-1:-1", "psy_rd": "1.1:0.10"},
-    {"name": "bicubic_sharp_aq3", "sws_flags": "bicubic+accurate_rnd:param0=0:param1=0.5", "aq_mode": 3, "deblock": "-1:-1", "psy_rd": "1.0:0.05"},
-    {"name": "spline_aq3_balanced", "sws_flags": "spline+accurate_rnd", "aq_mode": 3, "deblock": "-1:0", "psy_rd": "1.1:0.0"},
+    {"name": "baseline_lanczos3_aq2", "sws_flags": "lanczos+accurate_rnd", "aq_mode": 2, "deblock": "0,0", "psy_rd": "1.0,0.0"},
+    {"name": "lanczos3_aq3_sharp", "sws_flags": "lanczos+accurate_rnd", "aq_mode": 3, "deblock": "-1,-1", "psy_rd": "1.1,0.10"},
+    {"name": "bicubic_sharp_aq3", "sws_flags": "bicubic+accurate_rnd:param0=0:param1=0.5", "aq_mode": 3, "deblock": "-1,-1", "psy_rd": "1.0,0.05"},
+    {"name": "spline_aq3_balanced", "sws_flags": "spline+accurate_rnd", "aq_mode": 3, "deblock": "-1,0", "psy_rd": "1.1,0.0"},
 ]
 
 
@@ -62,8 +62,11 @@ def _encode_540p_x264(
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdin is not None
-    proc.stdin.write(gt_y_u8.tobytes())
-    proc.stdin.close()
+    try:
+        proc.stdin.write(gt_y_u8.tobytes())
+        proc.stdin.close()
+    except BrokenPipeError:
+        pass
     err = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
     rc = proc.wait()
     if rc != 0 or not out_mp4.exists():
