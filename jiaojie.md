@@ -1,43 +1,65 @@
 # video-chaofen 跨实例迁移交接文档 (`jiaojie.md`)
 
-> **文档定位**：记录当前项目的最新训练断点、V2 GPU 常驻加速引擎架构，以及切到新 Colab PRO 6000 实例后**如何一条命令从 `Epoch 48` 无缝接力跑完剩余全流程**。
-> - 如果你在新实例里启动了 AI Agent，只需对它说：**“请先阅读 `/root/workspace/video-chaofen/jiaojie.md`，检查当前恢复与训练状态。”**
-> - 通用同步与保活运维细节参见 [`COLAB_OPS.md`](./COLAB_OPS.md)；双实例并行隔离方案参见 [`pro6000-2.md`](./pro6000-2.md)。
+> **文档定位**：记录当前项目 **Stage 1–7 全流程收官归档结果**（Stage 4 四模型 150 轮蒸馏、RepConv 重参数化折叠、Shader FP16 二进制打包与 100 条轨迹 SR-Aware ABR 仿真均已 **100% 完成并同步至云盘**），以及在新 Colab 实例恢复环境查看产物或继续消融实验的标准操作（`resume_on_new_instance.sh --restore-only` + `colab_keepalive.ipynb`）。
+> - 如果你在新实例里启动了 AI Agent，只需对它说：**“请先阅读 `/root/workspace/video-chaofen/jiaojie.md`，检查当前恢复与产物状态。”**
+> - 通用同步与保活运维细节参见 [`COLAB_OPS.md`](./COLAB_OPS.md)；双实例并行隔离方案参见 [`pro6000-2.md`](./pro6000-2.md)；跨项目保活方法论参见 [`agent-colab.md`](./agent-colab.md)。
 
 ---
 
-## 一、 当前进度快照（交接基线：`Epoch 57 / 150` 已完成，最新断点：`Epoch 58 Step 25 / 80`）
+## 一、 全流程收官快照与 150 轮最终成绩单（Stage 1–7 100% 已完成）
 
 - **云盘主目录**：`/content/gdrive/MyDrive/colab/video-chaofen`
 - **本地工作区**：`/root/workspace/video-chaofen`
-- **最新 Git 提交**：包含 V2 共享教师 + GPU/RAM 常驻训练引擎（`research_core/train_multi_client_gpu.py`）及 Stage 5–7 收官自动提交逻辑
+- **完工时间**：`2026-11-15 19:56:35 UTC`（北京时间 `2026-11-16 03:56:35`）
+- **最新产物提交**：`2abd464`（`feat(release): complete Stage 4-7 150-epoch distillation, shader export, and ABR simulation`），后续已补充四层保活与文档沉淀提交
 
 ### 1. 各阶段完成状态
 
 | 阶段 | 内容 | 当前状态 | 产物 / 备注 |
 | :--- | :--- | :--- | :--- |
-| **Stage 1–2** | 全湖数据入库、去重、多码率编码与紧凑 RAFT 光流 | **100% 已完成** | 1,050 训练源（5,360 条 540p 流）+ 64 验证流（清单共 1,062 片段），已归档为云盘 `dataset/compact_shards/` 下 45 个 `.tar` 分片 |
-| **Stage 3** | 教师模型 `TA-Net`（540p，120 Epochs） | **100% 已完成** | 最优权重 `checkpoints/ta_540p_best.pt`（Ep 94，`29.6254 dB`），末轮权重 `ta_540p_latest.pt`（Ep 120） |
-| **Stage 4** | 4 个客户端学生模型联合蒸馏（共 150 Epochs） | **已完成 `57 / 150` 轮，步级断点 `Ep 58 Step 25/80`** | 已于 `Epoch 50` 进入 **Phase B**；4 个模型均保存于 `epoch=58, step=25, done=False`，**新实例直接从 `Ep 58 Step 26` 无损接续** |
-| **Stage 5–7** | RepConv 折叠验证 + Shader FP16 打包 + ABR 仿真 | **待自动触发** | Stage 4 跑完 `Epoch 150` 后，由 `auto_full_pipeline.py` 全自动顺序执行、提交 Git 并同步云盘 |
+| **Stage 1–2** | 全湖数据入库、去重、多码率编码与紧凑 RAFT 光流 | **100% 已完成** | 1,050 训练源（5,360 条 540p 流）+ 64 验证流（清单共 1,062 片段），已归档为云盘 `dataset/compact_shards/` 下 `val_y_cache.tar` 与 45 个 `shard_XXXX.tar` |
+| **Stage 3** | 教师模型 `TA-Net`（540p，120 Epochs） | **100% 已完成** | 最优权重 `checkpoints/ta_540p_best.pt`（Ep 94，PSNR `29.6254 dB`），末轮权重 `ta_540p_latest.pt`（Ep 120） |
+| **Stage 4** | 4 个客户端学生模型联合蒸馏（150 Epochs） | **100% 已完成** | V2 共享教师引擎完整收敛至 `150 / 150` 轮；4 组 `*_best.pt` 与 `*_latest.pt` 均已落盘云盘 |
+| **Stage 5–7** | RepConv 折叠验证 + Shader 打包 + ABR 仿真 | **100% 已完成** | 全部零报错产成：`outputs/exported/*_best_deploy.pt`、`client_sdk/shaders/*.bin` 与 `reports/*.json` |
 
-### 2. 四个学生模型 `Epoch 57` 完成轮实测指标（`Ep 58 Step 25/80` 已同步云盘）
+### 2. Stage 4 四个客户端学生模型 150 轮最终成绩单
 
-| 模型标识 (`tag`) | 已完成轮次 / 步级断点 | `global_step` | 当前最优 PSNR (`Ep 57`) | `E_temporal` (`Ep 57`) | `VMAF-NEG` (`Ep 50`) | 对标基线 (`FSR1` / `Lanczos3`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| `client_L_540p_noprior` | `57 / 150` (`Ep 58 Step 25/80`) | `4125` | **`28.7085 dB`** | `0.012538` | `65.95` | `26.820 dB` (`64.12`) / `28.601 dB` |
-| `client_S_540p_noprior` | `57 / 150` (`Ep 58 Step 25/80`) | `4585` | **`28.9026 dB`** | `0.012359` | `67.19` | `26.820 dB` (`64.12`) / `28.601 dB` |
-| `client_S_540p_prior` | `57 / 150` (`Ep 58 Step 25/80`) | `4585` | **`28.9067 dB`** | `0.012298` | `67.29` | `26.820 dB` (`64.12`) / `28.601 dB` |
-| `client_P_540p_prior` | `57 / 150` (`Ep 58 Step 25/80`) | `8250` | **`29.3676 dB`** | `0.011915` | `69.28` | `26.820 dB` (`64.12`) / `28.601 dB` |
+540p → 1080p 验证集对比基线：**`FSR 1.0`** `PSNR = 26.820 dB` / `VMAF-NEG = 64.12`；**`Lanczos3`** `PSNR = 28.601 dB`；**教师 `TA-Net`** 最优 `PSNR = 29.6254 dB`。
 
-- **剩余时间预估**：Phase B 单轮实测 **`~171.9 秒/轮`**（含每 10 轮 `libvmaf` 评测约 `173.4 秒/轮`）。剩余 **`Epoch 58`（55/80 步）+ 92 轮（`Epoch 59 -> 150`）** 预计约需 **`4.45 小时`**，连同启动预加载与 Stage 5–7 导出及 ABR 仿真合计约 **`4.5 小时`**！
-- **Phase B 运行状态**：已自 **`Epoch 50`** 起自动进入 **Phase B**（激活 `0.1 * L_edge + 0.25 * L_temporal` 遮挡感知时序光流损失）。由于 37.69 GiB 光流已常驻 GPU 显存且插值/位解包全在 GPU 执行，每轮仅比 Phase A 多 ~11 秒，整体 `data_wait` 保持在 ~1.5–1.8 秒/轮。
+| 模型标识 (`tag`) | 参数量 / 算力 | 最优轮次 PSNR (`*_best.pt`) | 末轮 PSNR (`Ep 150`) | 相比 `FSR1` / `Lanczos3` | `VMAF-NEG` (`Ep 150`, vs `64.12`) | $E_{\text{temporal}}$ (`Ep 150`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`client_L_540p_noprior`** | `12.19 K` / `1.568 GMACs` | **`28.7602 dB`** (`Ep 150`) | `28.7602 dB` | `+1.940 dB` / `+0.159 dB` | **`66.14`** (`+2.02`) | `0.012475` |
+| **`client_S_540p_noprior`** | `40.50 K` / `5.225 GMACs` | **`28.9663 dB`** (`Ep 150`) | `28.9663 dB` | `+2.146 dB` / `+0.365 dB` | **`67.23`** (`+3.11`) | `0.012344` |
+| **`client_S_540p_prior`** | `41.50 K` / `5.225 GMACs` | **`28.9828 dB`** (`Ep 149`) | `28.9827 dB` | `+2.163 dB` / `+0.382 dB` | **`67.35`** (`+3.23`) | `0.012239` |
+| **`client_P_540p_prior`** | `58.10 K` / `29.412 GMACs` | **`29.4139 dB`** (`Ep 144`) | `29.4136 dB` | **`+2.594 dB` / `+0.813 dB`** | **`69.24`** (`+5.12`) | **`0.011881`** (最优 `0.011878`) |
+
+- **核心结论**：
+  - **编码先验消融成立**：同 `5.225 GMACs` 算力下，`client_S_540p_prior` 在 PSNR（`+0.0165 dB`）、VMAF-NEG（`+0.12`）与时域稳定性 $E_{\text{temporal}}$（`0.012239 < 0.012344`）三项指标上全面优于 `noprior` 基线；
+  - **轻量极致逼近教师**：旗舰学生 `client_P_540p_prior`（仅 `58.10 K` 参数）最终精度逼近 10-block 教师 `TA-Net`（`29.6254 dB`）仅 `0.21 dB` 差距，全面超越 `FSR 1.0` 与 `Lanczos3`。
+
+### 3. Stage 5–7 部署导出与 SR-Aware ABR 仿真成绩单
+
+#### (1) Stage 5 RepConv 重参数化折叠 & Stage 6 Shader 二进制权重（源自 [`reports/export_fold_summary.json`](./reports/export_fold_summary.json) & [`reports/shader_pack_summary.json`](./reports/shader_pack_summary.json)）
+
+| 模型标识 | 折叠最大绝对误差 (`fold_max_abs_err`) | FP16 vs FP32 精度 (`dB`) | 导出部署权重 (`outputs/exported/`) | Shader 打包体积 (`client_sdk/shaders/`) |
+| :--- | :---: | :---: | :--- | :---: |
+| **`client_L_540p_noprior`** | `0.0` | `62.18 dB` | `client_L_540p_noprior_best_deploy.pt` | **`24.87 KB`** (12 tensors) |
+| **`client_S_540p_noprior`** | `6.56e-7` | `61.58 dB` | `client_S_540p_noprior_best_deploy.pt` | **`80.47 KB`** (14 tensors) |
+| **`client_S_540p_prior`** | `8.34e-7` | `61.13 dB` | `client_S_540p_prior_best_deploy.pt` | **`82.77 KB`** (18 tensors) |
+| **`client_P_540p_prior`** | `7.75e-7` | `61.58 dB` | `client_P_540p_prior_best_deploy.pt` | **`115.38 KB`** (20 tensors) |
+
+#### (2) Stage 7 SR-Aware ABR 离散事件仿真（100 条真实带宽轨迹，源自 [`reports/abr_sim_summary.json`](./reports/abr_sim_summary.json)，`vmaf_cap = 88.0`）
+
+| 调度策略 | 下载流量 (`MB/min`) | CDN 带宽节省 | 平均等效 `VMAF-NEG` | 卡顿率 (`Rebuffering Ratio`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Standard ABR** | `14.634 MB/min` | 基线 | `78.26` | `1.024%` |
+| **SR-Aware ABR** | **`7.035 MB/min`** | **`-51.93%`** | **`83.35`** (**`+5.09`**) | **`0.521%`** (**降低 `49.1%`**) |
 
 ---
 
-## 二、 新实例一键恢复与续训操作步骤（SOP）
+## 二、 新实例环境恢复与后续实验 SOP
 
-> **前提确认**：确保旧 1 号实例已经停止或断开（避免两台机器同时往同一个云盘目录 `/content/gdrive/MyDrive/colab/video-chaofen` 写文件）。
+> **前提确认**：如果要在新实例做消融对比实验或复用数据集，请确认不要在两台在线实例间共享写入同一个云盘目录（并行双实例隔离见 [`pro6000-2.md`](./pro6000-2.md)）。
 
 ### 第 1 步：在新 Colab Notebook 挂载 Google Drive
 
@@ -48,7 +70,7 @@ from google.colab import drive
 drive.mount('/content/drive')
 ```
 
-*(推荐顺手在 Colab 顶部菜单确认已开启后台执行，或保留该页面标签页不休眠。)*
+*(如果通过无头 SSH / VS Code 接入，建议顺手打开根目录 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb)，选 **Existing Jupyter Server → `http://172.28.0.12:9000`** 中的 `Python 3` 内核运行，使 `kernels=1` 防 2 小时闲置回收。)*
 
 ### 第 2 步：（可选）如果你需要在新实例使用 DSH Web 终端 / AI Agent
 
@@ -59,29 +81,23 @@ drive.mount('/content/drive')
 - **情况 B（如果你同时开了另一台实例，需要用隔离版 2 号 DSH 端口 `8878`）**：
   详见 `/content/gdrive/MyDrive/colab/video-chaofen/pro6000-2.md`（使用 `start_dsh_2.sh` + 本地终端 `ssh -L 8878:127.0.0.1:8878 colab-pro6000-2`）。
 
-### 第 3 步：执行一条命令全自动恢复并从 `Epoch 48` 开跑
+### 第 3 步：在新实例一键恢复环境与全套产物（推荐加 `--restore-only`）
 
-无论在 Colab 终端、SSH 终端还是 Notebook `!bash` 中，直接运行：
+当前 Stage 1–7 已全部收官落盘。在新实例中只需执行一行命令，即可通过 **4 路并发解压**（约 **`4～5 分钟`**）还原全套源码、`.git` 历史、45 个数据集分片、已收敛权重与守护进程，方便直接查看结果或展开新一轮消融/微调实验：
 
 ```bash
-bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh
+bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh --restore-only
 ```
 
-#### 这条命令会自动完成以下全部工作（无需人工干预）：
-1. **恢复代码、Git 仓库与 `Epoch 47` 检查点**：同步 `/content/gdrive/MyDrive/colab/video-chaofen` 到本地 `/root/workspace/video-chaofen`，并启动 30s 云盘增量同步守护进程与 45s 保活看门狗。
-2. **解压 45 个紧凑数据集分片到本地 NVMe SSD**（首次在新实例跑约需 `5～10 分钟`）：将 `dataset/compact_shards/` 下的 `val_y_cache.tar` 和 `shard_0000.tar ~ shard_0043.tar` 解包到本地高速盘，并运行 `reconcile_restored_dataset.py` 校验完整性。
-3. **打印恢复摘要并后台拉起 `scripts/auto_full_pipeline.py`**：
-   - 自动检测全湖下载与入库已完成（秒级跳过）；
-   - 自动检测 `TA-Net` 教师模型 `120/120` 已完成（秒级跳过）；
-   - 自动调用 `scripts/launch_formal_stage4_mps.sh` 拉起 **`research_core/train_multi_client_gpu.py`**，从 **`Epoch 48 / 150`** 满速续训；
-   - 等 `Epoch 150` 跑完后，自动接着跑完 **Stage 5（`fold_and_verify.py`） $\rightarrow$ Stage 6（`pack_shader_weights.py`） $\rightarrow$ Stage 7（`simulate.py`）**，并做最终全量云盘同步！
+若不加 `--restore-only` 直接运行 `resume_on_new_instance.sh`，流水线 `scripts/auto_full_pipeline.py` 也会由于幂等检测自动秒跳过已完成阶段（Stage 1–4 检测到 `start_epoch=151` 立即跳过）并重新校验 Stage 5–7 收尾导出；如需手动重跑特定阶段：
 
-> **仅恢复不自动开跑模式（备用）**：如果你只想先把环境和数据集恢复好、自己手动敲命令调试，可以加 `--restore-only`：
-> ```bash
-> bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh --restore-only
-> # 随后随时手动启动 Stage 4：
-> bash /root/workspace/video-chaofen/scripts/launch_formal_stage4_mps.sh
-> ```
+```bash
+cd /root/workspace/video-chaofen
+bash scripts/launch_formal_stage4_mps.sh       # 复跑/新参数续训 Stage 4（已完成 150 轮会自动跳过）
+python3 -u research_core/fold_and_verify.py    # 单独重跑 Stage 5 重参数化折叠与精度校验
+python3 -u client_sdk/pack_shader_weights.py   # 单独重跑 Stage 6 Shader 权重打包
+python3 -u abr_simulator/simulate.py           # 单独重跑 Stage 7 ABR 带宽仿真
+```
 
 ---
 
