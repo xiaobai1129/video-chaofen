@@ -33,8 +33,9 @@ Colab 断开通常来自四个原因：**浏览器前端空闲超时**、**TTY/S
 - **通过 DSH Remote-SSH 操作时注意**：
   - `@zhangfengshun/dsh-remote-ssh` 的 `timeoutMs` 只是本地等待超时，到点不会杀远端进程；但**点击停止按钮**或直接关闭非守护前台进程会向远端进程组发送 `SIGHUP`。
   - **所有长时训练与后台守护进程都必须脱离终端（`setsid -f` 或 `nohup`）**。
-- **警惕纯无头 SSH / CLI 接入导致的“2 小时 `kernels=0` 闲置回收”**：
-  - 多数 Colab SSH 隧道工具在容器内拉起 `sshd` 后初始化 Cell 即退出，使内部 Jupyter Server 长期处于 `kernels=0, connections=0` 状态；即便 GPU 100% 满载，仍可能在 ~90–120 分钟（`7,200s`）被判定闲置或被同账号次实例配额抢占。详见**第六章经验 10**（项目标配 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 与隧道阻塞保活规范）。
+- **警惕纯无头 SSH / CLI 接入导致的“2 小时 `kernels=0` 闲置回收”与训后空载断连**：
+  - 多数 Colab SSH 隧道工具在容器内拉起 `sshd` 后初始化 Cell 即退出，使内部 Jupyter Server 长期处于 `kernels=0, connections=0` 状态；即便 GPU 100% 满载，仍可能在 ~90–120 分钟（`7,200s`）被判定闲置或被同账号次实例配额抢占；而训练全部结束后若 GPU 长时间 `0%` 无任何 CUDA API 活动，也可能触发“未使用加速器”回收。
+  - **推荐采用“四层协同保活机制”**：① 通过 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 挂载原生 `colab_kernel_launcher` 维持 `k=1, c=1` 与 `last_activity`；② `src/keepalive.py` 在训练期 `active_workload_skip` 零干扰，在训后空载期每 45s 启动**短命子进程**执行微秒级 CUDA 脉冲（占 0 MB 显存，平时仅保持驱动基础空载）；③ DriveFS 90s 原子刷盘 + 30s `rsync` + SSH `ServerAliveInterval 30` 心跳流；④ `auto_pipeline.enabled` / `pipeline_all_done.flag` 三态看门狗防完工后误拉起，并在 23.5h 主动触发一次预同步。实测可支撑跨夜连续运行 `12.6h+`（含训完后 `7h+` 零任务待命而 GPU 不掉线）。详见**第六章经验 10**。
 
 ### 2. 进程保活与无缓冲日志规范
 参考 `reproduce_all.sh`：
@@ -141,6 +142,8 @@ def sync_epoch_to_gdrive(gdrive_root: Path, files_to_sync: list[tuple[Path, str]
 ├── requirements_lock.txt       # pip freeze 锁定的依赖版本
 ├── git_repo_backup.tar.gz      # (云盘端) .git 完整历史备份
 ├── src/                        # 源代码
+│   ├── gdrive_sync.py          # 第 1 层原子同步库 (.tmp + os.replace + os.sync)
+│   └── keepalive.py            # 45s 四层保活与三态看门狗（含空载子进程 GPU 短脉冲与 23.5h 预同步）
 ├── dataset/                    # 预处理后的数据集（云盘端额外存 processed.tar.gz）
 ├── checkpoints/                # 模型权重（latest.pt / best.pt）
 ├── logs/                       # 训练日志与 metrics.csv
@@ -691,24 +694,54 @@ esac
   SYNC_DAEMON_TAG="${GDRIVE_PROJECT_NAME}_gdrive_sync_daemon"
   ```
 
-### 经验 10：纯 SSH / 无头（Headless）接入下的“2 小时 `kernels=0` 闲置回收陷阱”与双通道保活规范
+### 经验 10：无头 SSH / VS Code 下的“四层协同保活架构”（防 2h `kernels=0` 回收 + 训后空载 7h+ 防降级脉冲 + 状态机看门狗）
 
-- **痛点根因**：许多用户直接通过本机 SSH 隧道工具（或无头 API）连入 Colab 容器，不打开网页 Notebook；而 SSH 初始化工具在启动完 `sshd` 后往往让初始 Kernel Cell 退出（进程树留下 `[python3] <defunct>`），导致容器内 Jupyter Server `GET http://172.28.0.12:9000/api/status` 长期返回 `{"connections": 0, "kernels": 0}`。
-  - Colab 的后台长时执行（最多 24 小时）在“没有活跃 Notebook Kernel / 前端连接”时，即便 GPU 利用率 100%、VRAM 占满，也可能在 **90–120 分钟（精确 `7,200s`）** 窗口被宿主控制器判定闲置回收；
-  - 当同一账号并发运行两台稀缺高配 GPU 实例（如双 `RTX PRO 6000 96GB`）时，处于 `kernels=0` 状态的后启动次实例往往会被优先抢占回收。
-- **跨项目三层应对准则**：
-  1. **建隧道期治本（推荐新开实例标配）**：若使用支持初始化脚本的本地 Colab SSH 隧道工具，优先启用其保活模式或在初始化末尾保留轻量阻塞循环，使原生 Colab Kernel 全生命周期常驻（开机即 `kernels >= 1`）。
-  2. **运行期免网页挂载（项目标配 `colab_keepalive.ipynb`）**：每个项目根目录放置一份与工程解耦的 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb)（并由 `colab_sync.sh` 自动同步），供用户直接在 VS Code 内点击运行，无需切回浏览器：
-     - **VS Code `Remote-SSH` 模式（极易踩坑）**：打开 `.ipynb` 后点击右上角 **Select Kernel → Existing Jupyter Server...**，填入容器内置网关 **`http://172.28.0.12:9000`** 并选择 `Python 3`；**严禁选择 `Python Environments -> /usr/bin/python3`**（普通 SSH 解释器不会经过 Jupyter，`kernels` 仍为 `0`）。
-     - **VS Code 官方 `Google Colab` 扩展模式**：点击 **Select Kernel → Colab**，务必选择**当前已分配的已有 Server** 运行（勿新建 Server 以免额外开出新机器）。
-  3. **同账号多实例错峰选卡**：第 2 台并行实例在显存允许时优先错开稀缺同型号卡池（如 1 号机占 `RTX PRO 6000 96GB` 时，2 号机选 `A100/H100 80GB` 或使用独立账号），规避同卡池硬配额抢占。
-- **看门狗可观测性与 `pgrep` 防误判规范**：
-  - **只读心跳观测**：`src/keepalive.py` 通过只读 `GET /api/status` 解析 `kernels`/`connections` 写入 `logs/keepalive_heartbeat.json`（禁止 `POST` 篡改内核或探测平台管控端口），在 `k=0 & c=0` 时打印 `SessionRisk` 预警；同时监控 `auto_full_pipeline.py` 掉线自愈，并在容器 `uptime >= 84600s`（23.5h）时自动执行一次全量 `colab_sync.sh --sync`。
-  - **严格锚定进程匹配**：守护/启动脚本中严禁 `pgrep -f "${name}.log"`（会误匹配 `tail -f` / `wc -l` 等读日志命令导致跳过拉起任务），也不要用未转义宽泛串匹配 `bash -c` 外壳；统一使用 `^python3 .*script\.py`、环境变量标签 `[C]HAOFEN_JOB_TAG=${name}` 或首字符括号转义 `[r]esearch_core/...`。
-- **可复用代码模板（`colab_keepalive.ipynb` 核心自检保活单元）**：
+#### 1. 实测对照复盘（为什么同样纯 SSH，前一次 2h 被杀，升级后训完空载 7h 仍稳如泰山）
+
+| 观测维度 | 未挂载内核旧态（同账号第 2 台 PRO 6000） | 启用四层协同保活后（同账号第 2 台 PRO 6000） |
+| :--- | :--- | :--- |
+| **Jupyter `/api/status`** | `kernels=0, connections=0`（初始化进程退出成 `<defunct>`） | **`kernels=1, connections=1`**（`colab_keepalive.ipynb` 托管 `colab_kernel_launcher`） |
+| **训练期 GPU/保活行为** | GPU 100% 满载仍不保底前端租约 | `keepalive.py` 自动置 `active_workload_skip`，**0 显存干扰** |
+| **训后空载行为** | 未撑到训完即被回收 | `19:56 UTC` 完工释放显存后，每 45s **短命子进程 CUDA 短脉冲**接管（常驻显存仅 `66 MiB` 驱动开销） |
+| **实际存活寿命** | **精确 `7,200s`（2.00 小时）被强收** | **连续运行 `45,275s+`（12.58 小时+），含训完后 `7 小时+` 空载待命仍未退** |
+
+#### 2. 四层协同保活架构原理（训练期零干扰 -> 训后空载期无缝接管）
+
+1. **第 1 层：原生内核与 IOPub 活跃层（防 2h `kernels=0` 闲置回收）**：
+   - 在项目根目录标配 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb)（并纳入 `colab_sync.sh` 同步），让用户通过 VS Code `Remote-SSH` 连上实例即可挂载原生 Colab 内核，无需切回浏览器：
+     - **VS Code `Remote-SSH` 正确选核步骤（最关键）**：点击右上角 **Select Kernel → Existing Jupyter Server...** → 输入容器内网关 **`http://172.28.0.12:9000`** → 在弹窗 **“从 `172.28.0.12` 中选择内核”** 下选中 **`★ Python 3 (ipykernel) /usr/bin/python3`**（注意：此列表中的 `/usr/bin/python3` 是由 `172.28.0.12:9000` 的 `jupyter-server` 托管的官方内核，会在后台拉起 `/usr/bin/python3 -m colab_kernel_launcher` 进程使 `kernels=1`；**切勿**在外层顶部菜单直接选普通本地 `Python Environments`）。
+     - **VS Code 官方 `Google Colab` 扩展**：点击 **Select Kernel → Colab** → 选择**当前已分配的已有 Server**（勿点新建 Server 以免开出多余实例）。
+     - **建隧道期治本（可选）**：若自研或可控的 Colab SSH 隧道工具允许保留初始化 Cell 阻塞循环不退出，可使机器一开机即保持 `kernels=1`。
+   - **轻量化输出防爆内存**：保活循环每 60s 输出一行心跳，并每 20 轮调用 `clear_output(wait=True)`，既持续刷新 Jupyter `last_activity`，又防止 24 小时输出积累拖垮 VS Code 前端。
+2. **第 2 层：自适应“零显存驻留”GPU 短脉冲层（防训后空载 GPU 闲置回收，关键核心）**：
+   - 若所有 GPU 任务结束后显卡长期保持 `0%` 利用率且毫无 CUDA API 调用，Colab 容易判定为“未实际使用 GPU 加速器”而回收或降级。
+   - 后台 `src/keepalive.py` 每 45s 通过 `nvidia-smi` 检测：
+     - **训练运行中（`util_pct > 0` 或 `mem_used_mb >= 256`）**：跳过脉冲并记录 `gpu_pulse="active_workload_skip"`，**主守护进程自身永远不 `import torch` 或初始化 CUDA 上下文，0 MB 显存占用**；
+     - **训练已结束 / 空载期（`util_pct == 0` 且 `mem_used_mb < 256`）**：立即通过 `subprocess` 拉起一个**独立短命 Python 子进程**执行一次 `256×256` CUDA 矩阵乘法 + `torch.cuda.synchronize()` 并退出（`pulse=ok(...)`）。子进程退出瞬间 CUDA 上下文与显存完全释放回驱动（实测空载期显存恒定仅 `66 MiB` 驱动基础值），因此**随时可以直接拉起新训练而绝对不会撞 OOM**。
+3. **第 3 层：DriveFS FUSE 原子心跳与 SSH 保活流（防挂载休眠与隧道断流）**：
+   - `keepalive.py` 每 90s 向 Google Drive 原子写入 `logs/keepalive_heartbeat.json`（`.tmp + os.replace + os.sync()`）并刷新 FUSE 挂载活跃度，配合第 2 层 30s `rsync` 守护进程自愈拉起，以及本机 `~/.ssh/config` 配置 `ServerAliveInterval 30`、`ServerAliveCountMax 6`（或终端低频轻量流输出）。
+4. **第 4 层：三态流水线状态机、23.5h 预同步与留机成本治理（防完工误拉起）**：
+   - 通过 `logs/auto_pipeline.enabled` 与 `logs/pipeline_all_done.flag` 驱动看门狗在 **`disabled` / `running` / `completed`** 三态间安全切换：
+     - 非 `--restore-only` 启动流水线时清理 `done` 并写入 `auto_pipeline.enabled`；训练中途若编排器意外退出，看门狗 45s 内 `setsid -f` 自动拉起接续；
+     - 所有 Stage 正常完成后在最终云盘同步前写入 `pipeline_all_done.flag` 并删除 `auto_pipeline.enabled`，看门狗切入 `completed(None)`——**停止重拉训练，同时继续保留第 1~3 层保活让开发者次日直接检查结果或热复用环境**。
+   - **23.5h 预同步保险**：当 `uptime_sec >= 84600s` 时，利用**纯本地容器生命周期标记 `/tmp/<project>_pre_24h_synced.flag`**（绝不放在会被跨实例同步的 `logs/` 下，避免污染新实例），触发一次全量 `colab_sync.sh --sync`，赶在 Colab 24h 硬断连前落盘所有产物与 `.git`。
+   - **同账号多实例错峰选卡与成本治理双模式**：
+     - 同一账号并发第 2 台实例时，若显存允许优先错开最稀缺的同卡池（例如 1 号机占 `RTX PRO 6000 96GB`，2 号机可选 `A100/H100 80GB` 或独立账号），避开同池配额硬抢占；
+     - **模式切换建议**：① **迭代调参期（默认保留）**：训完后保留“空载脉冲留机”，次日早晨无需重解 70GB 数据集即可直接做下一轮实验；② **纯交付省卡期（可选自动释放）**：确认无人值守跑完即下线时，可在 `Final GDrive sync` 成功校验之后，再按需在 Jupyter 内核触发 `google.colab.runtime.unassign()` 主动释放计费实例。
+   - **附：`pgrep` 防误匹配铁律**：所有看门狗/启动脚本严禁 `pgrep -f "${name}.log"`（会误匹配 `tail -f` / `wc -l` 等读日志命令导致跳过启动并误判 Stage 完成）；统一使用 `^python3 .*script\.py`、环境变量标签 `[C]HAOFEN_JOB_TAG=${name}` 或首字符括号转义 `[r]esearch_core/...`。
+
+#### 3. 可复用双模板（直接复制到新项目）
+
+- **模板 A：`colab_keepalive.ipynb` 核心自检 + 清屏保活单元**：
   ```python
-  import json, time, urllib.request
+  import glob, json, time, urllib.request
   from datetime import datetime, timezone
+  from pathlib import Path
+
+  try:
+      from IPython.display import clear_output
+  except ImportError:
+      clear_output = lambda wait=False: None
 
   def read_jupyter_status():
       for host in ("172.28.0.12:9000", "127.0.0.1:9000", "127.0.0.1:8888"):
@@ -723,13 +756,61 @@ esac
 
   time.sleep(1)
   k, c, host = read_jupyter_status()
-  assert k and k >= 1, f"检测到 kernels={k}！请选 Existing Jupyter Server (http://172.28.0.12:9000) 而非 /usr/bin/python3"
+  assert k and k >= 1, f"检测到 kernels={k}！请选 Existing Jupyter Server (http://172.28.0.12:9000) 而非本地 /usr/bin/python3"
   print(f"[OK] Colab Jupyter ({host}) kernels={k}, connections={c}")
 
+  step = 0
   while True:
+      if step > 0 and step % 20 == 0:
+          clear_output(wait=True)
       k, c, _ = read_jupyter_status()
       print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S UTC')}] alive | k={k}, c={c}", flush=True)
+      step += 1
       time.sleep(60)
+  ```
+
+- **模板 B：`src/keepalive.py` 自适应短命子进程 GPU 脉冲 + 只读探测 + 三态看门狗核心片段**：
+  ```python
+  import json, os, subprocess, sys, urllib.request
+  from pathlib import Path
+
+  def run_ephemeral_gpu_pulse() -> str:
+      """仅在 GPU 空载时于短命子进程中跑一次极轻 CUDA 计算，退出即释放全部显存（0 MB 驻留）"""
+      code = (
+          "import torch; assert torch.cuda.is_available(); "
+          "x = torch.randn(256, 256, device='cuda'); "
+          "y = (x @ x).sum().item(); torch.cuda.synchronize(); print(f'{y:.2f}')"
+      )
+      out = subprocess.check_output([sys.executable, "-c", code], stderr=subprocess.DEVNULL, text=True, timeout=20).strip()
+      return f"ok({out})"
+
+  def maybe_pulse_gpu(util_pct: int, mem_used_mb: int) -> str:
+      if util_pct == 0 and mem_used_mb < 256:
+          return run_ephemeral_gpu_pulse()
+      return "active_workload_skip"
+
+  def query_local_jupyter() -> tuple[int | None, int | None]:
+      for host in ("172.28.0.12:9000", "127.0.0.1:9000", "127.0.0.1:8888"):
+          try:
+              with urllib.request.urlopen(f"http://{host}/api/status", timeout=2) as r:
+                  if r.status == 200:
+                      d = json.loads(r.read().decode("utf-8"))
+                      return d.get("kernels"), d.get("connections")
+          except Exception:
+              pass
+      return None, None
+
+  def pipeline_state(local_root: Path) -> str:
+      """三态看门狗：running / completed / disabled / restart_needed"""
+      rc = subprocess.run(["pgrep", "-f", "^python3 .*scripts/auto_full_pipeline\\.py"], stdout=subprocess.DEVNULL).returncode
+      if rc == 0:
+          return "running"
+      logs_dir = local_root / "logs"
+      if (logs_dir / "pipeline_all_done.flag").exists():
+          return "completed"
+      if not (logs_dir / "auto_pipeline.enabled").exists():
+          return "disabled"
+      return "restart_needed"
   ```
 
 ---
