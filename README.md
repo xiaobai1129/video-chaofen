@@ -1,180 +1,174 @@
-# CodecSR-Client (`video-chaofen`)：低码率视频编码与端侧实时超分辨率联合优化系统
+# video-chaofen（CodecSR-Client）
 
-> **核心定位**：**服务端共享低分档位编码 + 客户端播放器 GPU 着色器实时超分（540p→1080p / 720p→1080p）+ SR 感知 ABR 码率决策**  
-> **离线研发算力底座**：NVIDIA RTX PRO 6000 Blackwell (96GB GDDR7) / A100 + 多核 CPU 编码池  
-> **文档分工导航**：  
-> - **项目全景规划（v2.0 工业级详细设计）**：[`低码率视频编码与超分辨率联合优化系统_项目规划书.md`](./低码率视频编码与超分辨率联合优化系统_项目规划书.md)  
-> - **本项目 Colab 同步、分片恢复与续训运维**：[`COLAB_OPS.md`](./COLAB_OPS.md)  
-> - **跨项目通用 Colab 工程规范**：[`agent-colab.md`](./agent-colab.md)
+> **低码率视频编码与客户端实时超分辨率联合优化系统（V2 全量升级版 · `arch_version="v2"`）**  
+> 面向点播（VOD）与低延迟直播（Live VBV）场景，通过**共享 CDN 编码档位 + 2 秒分片级无碰撞先验 + 端侧单帧无状态轻量 GPU 着色器（`< 500 KB` FP16 权重）**，在客户端实时恢复 1080p 画质，实现同感知画质下的下行 CDN 流量节省与弱网 QoE 提升。
 
 ---
 
-## 一、 项目背景与解决的核心痛点
+## 一、 核心研发红线（Architectural Red Lines）
 
-### 1.1 业务与行业背景
-在点播（VOD）与互动/游戏直播场景下，公网 CDN 下行带宽与峰值流量是核心刚性支出。单纯升级新一代视频编码器（如 H.266/VVC、AV1）虽能降低同画质码率，但服务端转码 CPU/算力成本成倍上升，且存量移动终端硬件解码覆盖有限。
-
-本项目采用 **端云协同“低分辨率下发 + 端侧实时超分”** 路线：
-- **服务端零改动兼容存量用户**：保持一套标准共享编码档位（如 `360p / 540p / 720p / 1080p`，保住 100% CDN 边缘缓存命中率），仅随分片封装极轻量的编码先验元数据；
-- **客户端带宽置换与弱网 QoE 双收益**：高带宽白名单终端通过 **SR 感知 ABR** 主动下切拉取 `540p` 或 `720p` 低码率流，硬解后调用轻量化 GPU 着色器实时重建 `1080p` 画面，在跨越公网最后一跳实质性削减 CDN 下行字节；原本受限弱网只能拉 `540p` 的用户则获得显著清晰度提升与更低卡顿率。
-
-### 1.2 真实压缩视频端侧超分的四大技术难点
-1. **混合编码伪影与锐化放大冲突**：真实码流同时包含分块效应（Blocking）、振铃、量化抹除与帧间预测残差，直接套用干净 Bicubic 退化训练的超分网络会把压缩伪影一同放大。
-2. **严苛的端侧带宽与功耗红线**：手机及轻薄本 GPU 显存带宽与散热比数据中心低 2～3 个数量级，单帧耗时必须控制在 `3~5 ms`（30fps）以内，且不能因过多特征通道读写引起热降频。
-3. **编码周期性量化误差导致的时域闪烁**：I/P/B 帧与分片级 QP 波动会导致相邻帧恢复细节呼吸跳变；而客户端硬解（`MediaCodec` / `VideoToolbox` / `D3D11VA`）并不向应用层暴露运动矢量（MV）或宏块 QP 表。
-4. **传统插值与零成本锐化的画质瓶颈**：`Lanczos3` 与移动端强空间基线 **AMD FSR 1.0 (`EASU+RCAS`)** 缺乏针对 H.264/HEVC 压缩块效应与高频丢失的重构能力。
+1. **端侧部署硬红线**：推理期保持**纯单帧无状态直筒 GPU 着色器架构**，FP16 打包权重严格 `< 500 KB`；不在客户端引入光流计算、多帧特征缓冲、Attention 大矩阵乘，也不依赖硬解器不暴露的运动矢量（MV）或逐宏块 QP 表。
+2. **CDN 与存量兼容性红线**：坚持**共享 CDN 编码档位（`0%` 边缘缓存分裂）**与**双群体不退化刚性约束**——任何发送端下采样或编码配方优化不得让未开启超分的存量终端画质退化。
+3. **指标诚实红线**：以 **`BD-rate (VMAF v0.6.1 NEG)`**、**`PSNR-Y`** 与遮挡感知时域一致性 **`$E_{\text{temporal}}$`** 同向净赢为准，严禁靠制造边缘过冲白边（Halo）刷高普通 VMAF。
 
 ---
 
-## 二、 核心研究目标与双轨研发原则
+## 二、 版本演进与 V2 核心技术架构
 
-1. **客观压缩效率与真机交付指标**：
-   - 以 **`BD-rate (VMAF v0.6.1 NEG)`** 为主评价指标，配合 `PSNR-Y`、标准/手机版 `VMAF v0.6.1` 与 **遮挡感知时域稳定性误差 $E_{\text{temporal}}$** 综合衡量；
-   - 端侧 `Client-L / S / P` 模型需在真实压缩编码流上稳定超越 `Lanczos3` 与 **AMD FSR 1.0**，并在真机 GPU 预算与真实网络带宽 Trace 的 ABR 仿真中实现下行字节降幅与卡顿率不劣化。
-2. **严格的“双轨研发”红线**：
-   - **离线质量探索轨（仅运行于 RTX PRO 6000 96GB 等工作站）**：跑高参数量双向多帧上限模型（`UpperBoundMultiFrameNet`）、离线高精度 **RAFT 光流与前后向遮挡掩码预计算**、单帧大容量助教网络（`TA-Net`）以及 **CUDA MPS 单卡多路并发矩阵搜索**；
-   - **端侧迁移部署轨（交付至客户端播放器）**：严禁引入光流计算、多帧特征缓冲或数据中心专属重型算子；端侧始终为**极轻单帧直筒卷积网络 + 整数网格像素重排 + 轻量 FiLM 先验调制**。
+### 2.1 第一轮（V1）归档基线（64 条 540p 验证流）
 
----
+第一轮 150 Epoch 全量产物已归档至 [`archive/round1_150ep/`](./archive/round1_150ep/)，完整审计报告见 [`reports/round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json)。  
+验证基线：`A1_lanczos3`（`28.368 dB` / `VMAF-NEG 57.04` / `E_temporal 0.013255`）；`A1plus_fsr1`（`26.610 dB` / `VMAF-NEG 57.07` / `E_temporal 0.018041`）。
 
-## 三、 系统总体架构与核心算法设计
-
-### 3.1 端云闭环运行架构
-
-```mermaid
-flowchart LR
-    subgraph Cloud["服务端转码与分片侧信息"]
-        RAW["高清片源 / 直播源"] --> LADDER["共享多档编码 (x264 / x265)<br/>VOD CRF & Live VBV"]
-        RAW --> META["分片级先验统计<br/>segment_qp_mean / codec_id"]
-        LADDER --> CDN(("公网 CDN 缓存分发<br/>(共享档位，0 缓存分裂)"))
-        META --> CDN
-    end
-
-    subgraph Client["客户端播放器 SDK (GPU Shader)"]
-        CDN --> ABR{"SR 感知 ABR 决策器<br/>按等效 VMAF 主动封顶拉低档"}
-        ABR --> DEC["终端硬解 YUV 零拷贝输出<br/>读取 Y 平面 + 分片先验"]
-        DEC --> SR["Client-L / S / P 超分着色器<br/>×2 (540p→1080p) / ×1.5 (720p→1080p)"]
-        SR --> OUT["UV 双三次插值合成 RGB 上屏"]
-    end
-```
-
-### 3.2 分档端侧网络（`ClientSRNet`）与整数网格双倍率
-统一实现于 [`research_core/client_archs/models.py`](./research_core/client_archs/models.py) 与 [`research_core/upper_bound/models.py`](./research_core/upper_bound/models.py)：
-
-| 模型档位 | 运行域与定位 | 特征空间与核心结构 | 参数量（折叠后） | 单帧计算量 (@540p) |
-| :--- | :--- | :--- | :---: | :---: |
-| **`TA-Net`** | **离线 Stage 3 单帧助教** | `540p` 全分辨率 `10×SPABBlock(C=64)`（3 卷积+通道注意力）+ `FiLM` | `~1.11 M` | `~575 GMACs` |
-| **`Client-L`** | **中端手机轻量档** | `PixelUnshuffle(÷2)` 进 `270p` 空间 `4×Conv(16)` + `PixelShuffle(×4)` | **`11.5 K`** | **`1.49 GMACs`** |
-| **`Client-S`** | **旗舰手机主力档** | `PixelUnshuffle(÷2)` 进 `270p` 空间 `5×RepConv3x3(28)` + `FiLM` + `PixelShuffle(×4)` | **`40.2 K`** | **`5.21 GMACs`** |
-| **`Client-P`** | **桌面 / 平板高端档** | `540p` 全分辨率 `6×RepConv3x3(32)` + `FiLM` + `PixelShuffle(×2)` | **`56.6 K`** | **`29.36 GMACs`** |
-
-- **空域折叠加速感受野翻倍**：`Client-L/S` 在输入端用 `PixelUnshuffle(÷2)` 将 `960×540` 折叠为 `480×270×4`，等效感受野翻倍直接覆盖 H.264/HEVC `16×16`/`32×32` 宏块边界，同时特征图内存读写量降至 `1/4`。
-- **原生整数网格 `×1.5` 倍率（`720p → 1080p`）**：采用 **`PixelUnshuffle(÷2)`（`1280×720 → 640×360`）→ 主干卷积 → `PixelShuffle(×3)`（`→ 1920×1080`）**，避免分数倍重采样导致的模糊与网格锯齿。
-
-### 3.3 关键算法创新点
-1. **结构重参数化（`RepConv3x3`）**：
-   - 训练期并联四条线性分支：**`Conv3x3 + Conv1x1 + Identity + 可学习通道缩放 3×3 拉普拉斯高频核`**，强化网络对高频细节与边缘振铃修复的梯度表达；
-   - 导出阶段通过 `switch_to_deploy()` 在代数上**无损合并为单个 `Conv2d(C, C, 3, 1, 1)`**，推理期额外开销严格为 **0**。
-2. **训推一致的分片级编码先验调制（`FiLMConditioner`）**：
-   - 仅依赖从服务端 Manifest/SEI 下发的二维分片级先验 `[segment_qp_norm, codec_id]`（规避端侧硬解无法读取 MV / 逐帧 QP 表的问题），通过轻量两层 MLP 映射为通道仿射调制 `(1 + γ) ⊙ feat + β` 插入骨干网络中段，零初始化近恒等起步，自适应不同码率压缩强度与编码标准。
-3. **两阶段复合损失与“训练期光流遮挡约束 + 端侧零状态推理”**（[`research_core/losses_distill/losses.py`](./research_core/losses_distill/losses.py)）：
-   - **Phase A（前 `1/3` Epoch）**：`CharbonnierLoss + 0.05 × FFTFreqLoss`，在空域与二维傅里叶频谱振幅域同步建立高保真基础；
-   - **Phase B（后 `2/3` Epoch）**：叠加 `0.1 × EdgeGradientLoss + 0.25 × OcclusionTemporalLoss`——利用离线预计算的相邻帧 **RAFT 光流**与前后向一致性遮挡掩码 $M_{\text{valid}}$，对连续短片段（$T=3$）施加**相对真值时域残差约束**，仅抑制模型额外制造的呼吸闪烁；端侧推理仍保持**纯单帧无状态**，零跨帧显存读写与切镜拖影风险。
-4. **输出像素空间置信度加权蒸馏（`ConfidenceWeightedDistillLoss`）**：
-   - 离线训练期将 `TA-Net` 推理切分为微批（`chunk=64`）输出软标签 $Y_T$，计算教师相对真值的像素误差置信度 $w = \exp(-15 |Y_T - Y_{\text{GT}}|)$ 引导小模型忽略教师偶发失误区域；
-   - 由于蒸馏损失仅作用在最终超分输出空间（不强绑中间特征维度），**日常修改学生模型结构或损失设计时无需重新训练教师网络**。
-5. **着色器权重导出与 SR 感知 ABR 仿真（Stage 5–7）**：
-   - [`research_core/fold_and_verify.py`](./research_core/fold_and_verify.py) 折叠验证训练/部署一致性误差 → [`client_sdk/pack_shader_weights.py`](./client_sdk/pack_shader_weights.py) 打包紧凑 FP16 着色器权重二进制包（`client_sdk/shaders/*.bin`） → [`abr_simulator/simulate.py`](./abr_simulator/simulate.py) 基于真实/合成带宽波动 Trace 仿真**共享档位 SR 感知封顶选档策略**（当低分辨率+SR 等效 `VMAF-NEG` 已达满意阈值 `vmaf_cap` 时主动封顶节省流量）。
+| V1 模型 (`ep 150`) | `PSNR-Y` (vs Lanc) | `VMAF-NEG` (vs Lanc) | `$E_{\text{temporal}}$` | `BD-rate (VMAF-NEG vs Lanc)` | `BD-rate (vs 1080p)` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **`client_L_540p_noprior`** | `28.523 dB` (`+0.155`) | `58.75` (`+1.71`) | `0.013078` | `-8.717%` | `-11.040%` |
+| **`client_S_540p_noprior`** | `28.731 dB` (`+0.363`) | `59.81` (`+2.77`) | `0.012948` | `-13.917%` | `-6.517%` |
+| **`client_S_540p_prior`** | `28.746 dB` (`+0.378`) | `59.85` (`+2.81`) | `0.012842` | `-13.972%` | `-8.171%` |
+| **`client_P_540p_prior`** | `29.170 dB` (`+0.802`) | `61.64` (`+4.60`) | `0.012486` | `-21.056%` | `-20.155%` |
 
 ---
 
-## 四、 无泄漏数据治理与仓库目录结构
+### 2.2 当前版本（V2，`arch_version="v2"`）核心升级
 
-### 4.1 内容级防泄漏数据集与紧凑本地存储
-- 所有样本通过 [`scripts/data_governance/build_manifest_and_dedup.py`](./scripts/data_governance/build_manifest_and_dedup.py) 按 **`source_content_id`** 先划分 `train / val / test` 并执行关键帧 pHash/SSIM 跨库去重审计，杜绝同源片源与编码变体跨越集合泄漏；
-- 已构建覆盖 `Xiph`、`Inter4K`、`MCL-JCV`、`UVG` 及合成屏幕弹幕序列的 **`1,062` 个独立视频片段、共计 `8,368` 条多档位多模式编码流**（`manifests/dataset_manifest.json` + `manifests/streams.jsonl`），同时覆盖 **VOD CRF** 与 **Live VBV 无 B 帧低延迟** 两类真实分发模式；
-- 原始高清真值与离线 RAFT 光流经 [`research_core/compact_storage.py`](./research_core/compact_storage.py) 转存为全范围短 GOP（`crf=10, keyint=8`）H.264 与 `compact_int8_v1`（`int8` 光流 + `packbits` 位图掩码），并支持 NVMe + `/dev/shm` 分级水位缓存与 `mmap=True` 零拷贝多进程加载。
+V2 已将 [`idea2.md`](./idea2.md) 中的 Batch-1 与核心算法升级全部工程落地，并通过端到端 3-Epoch 试跑验收（[`reports/pilot_v2_fold_summary.json`](./reports/pilot_v2_fold_summary.json)、[`reports/pilot_v2_shader_summary.json`](./reports/pilot_v2_shader_summary.json)）：
 
-### 4.2 代码与目录结构
+#### 1. 五档端侧模型矩阵（`540p → 1080p, ×2`；架构同时支持 `720p → 1080p, ×1.5`）
+
+| 模型档位 | 空间配置 (`unshuffle / ch / body / shuffle`) | 部署参数量 (`deploy`) | 单帧计算量 (`540p→1080p`) | FP16 着色器包体 (`.bin`) |
+| :--- | :--- | :---: | :---: | :---: |
+| **`client_L_540p_noprior`** | `2× / 16ch / 4 blocks / 4×` | `12.53K` | `1.568 GMACs` | `26.22 KB` |
+| **`client_L_540p_prior`** | `2× / 16ch / 4 blocks / 4×` + 5D 先验 | `16.67K`（烘焙后等效静态核） | `1.568 GMACs` | `34.68 KB` |
+| **`client_S_540p_noprior`** | `2× / 28ch / 5 blocks / 4×` | `41.12K` | `5.225 GMACs` | `82.35 KB` |
+| **`client_S_540p_prior`** | `2× / 28ch / 5 blocks / 4×` + 5D 先验 | `49.66K`（烘焙后等效静态核） | `5.225 GMACs` | `99.41 KB` |
+| **`client_P_540p_prior`** | `1× / 32ch / 6 blocks / 2×` + 5D 先验 | `70.58K`（烘焙后等效静态核） | `29.412 GMACs` | `140.55 KB` |
+
+#### 2. 零推理开销微架构升级（[`research_core/client_archs/models.py`](./research_core/client_archs/models.py)）
+- **五分支串并联重参数化 `SeqECBRepConv2d` 全层覆盖**：同时覆盖 `head`、所有 `body` 块（解锁 `Client-L` 全层重参数化）与 `tail`（`zero_init_out=True` 且禁用恒等跳跃）；包含标准 `3×3`、`1×1 → 3×3` 串联扩维收缩（`expand_ratio=2`）、`1×1`、`1×1 → 固定 Sobel-X/Y` 宏块边界方向支路及 `Identity + Laplacian` 支路。训练期在卷积核空间融合前向降低 ~6× 激活显存，部署时精确代数折叠为单层 `Conv2d(3×3)`（试点折叠最大绝对误差 `0.0`）。
+- **Catmull-Rom `bicubic` 残差底座 + 逐通道 `PReLU`**：全局跳跃插值由 `bilinear` 升级为 `bicubic`，全层激活由固定 `LeakyReLU(0.1)` 升级为逐通道可学习 `nn.PReLU(channels, init=0.1)`。
+- **模 8 宏块物理网格相位偏置（`phase_bias`）**：首层注入周期 `phase_period = 8 // unshuffle_factor`（270p 空间为 `4×4×C`，540p 空间为 `8×8×C`）的可学习周期偏置，配合训练裁剪 `step = 8` 坐标对齐，精准区分宏块接缝伪影与块内真实边缘。
+- **无碰撞 5D 分片先验 + CPU 预折叠（`bake_segment_prior`）**：
+  - 5D 先验向量定义于 [`research_core/dataset.py`](./research_core/dataset.py) `encode_stream_prior_5d()`：
+    `[qp_norm, codec_id, is_live_vbv, log_bpp_norm, has_prior]`（Dropout 时置 `[0.0, 0.0, 0.0, log_bpp_norm, 0.0]`，避免与真实样本碰撞）。
+  - `PreFoldablePriorModulator` 预测 `head` 与所有 `body` 层的仿射参数 `(\gamma_l, \beta_l)`；在 2 秒分片切换时于 CPU 调用 `bake_segment_prior()` 预先折叠进各层 `Conv3x3` 权重、偏置与 `phase_bias`（验证误差 `5.96e-8 < 1e-5`），端侧着色器实现 **`0.00` FiLM MACs/frame**。
+
+#### 3. 损失函数、三阶段数据课程与半精度鲁棒性
+- **损失组合（[`research_core/losses_distill/losses.py`](./research_core/losses_distill/losses.py)）**：
+  - **Phase A（前 ~30% Epoch，默认 `Ep 1–44`）**：`CharbonnierLoss + 0.05 * FFTFreqLoss + 0.35 * WaveletHFDistillLoss`（`2×2` Haar 小波高频子带 `LH/HL/HH` 置信蒸馏，`ll_weight=0.15, hf_weight=1.0`）。
+  - **Phase B（~30%–88% Epoch，默认 `Ep 45–131`）**：叠加 `0.10 * AsymmetricAntiHaloEdgeLoss`（对超越真值梯度的过冲施加 `2.0×` 惩罚，对齐 VMAF-NEG ADM2）、`0.06 * MultiScaleStructureLoss`（Strict-FP32 3 尺度 `1 - MS-SSIM_Y`）、`0.25 * MultiHopTemporalLoss`（`T=5` 窗口 `dt=1` 与链式 `dt=2` 光流 Warp + 遮挡交集掩码 + 二阶运动加速度平滑）以及 `1e-5 * equivalent_kernel_l2_reg`。
+  - **Phase C（最后 ~12% Epoch，默认 `Ep 132–150`）**：`lr_patch` 由 `192` 放大至 `256`（Batch 减半、步数翻倍）进行大视野微调；最后 ~5% 轮次（`Ep 143–150`）开启 `STE-FP16 QAT`（试点导出 `fp16_vs_fp32_psnr` 达 `62.82–62.89 dB`）；第 150 轮结束自动执行 **Dual-EMA Model Soup**（`decay=0.999` 与 `0.9997` 权重凸组合寻优）。
+- **极速 GPU/RAM 常驻引擎（[`research_core/train_multi_client_gpu.py`](./research_core/train_multi_client_gpu.py)）**：
+  - 全量训练 MP4 比特流常驻 Host RAM（`~20.6 GiB`）、全量紧凑 RAFT 光流常驻 GPU VRAM（`~37.7 GiB`）、全量 64 条 `T=5` 验证流常驻 GPU VRAM（`~9.0 GiB`），单次共享 `TA-Net`（`checkpoints/ta_540p_best.pt`）教师前向同时蒸馏全 5 档学生，`Client-P` 采用 `micro_bs=96`（Phase C `48`）高频步进；
+  - 集成 70% 两候选梯度能量竞标裁剪、Phase B/C 难例流（`CRF >= 30` 或 `live`）`1.35×` 重要性采样与 `10%` BT.709 8-bit 往返微扰。
+
+> 注：[`idea2.md`](./idea2.md) 中的 `Idea #006`（`UpperBoundMultiFrameNet` 已在 [`research_core/upper_bound/models.py`](./research_core/upper_bound/models.py) 就绪待离线重训）、`Idea #011/#017`（720p 全量开训与测试集重切/网格补点）以及 `Idea #012/#013/#016/#020`（4 域专家库、3D-LUT 查表支路、感知辅助教师、NVENC/SVT-AV1 退化扩充）列为下一波进阶扩展任务。
+
+---
+
+## 三、 目录结构
 
 ```text
 video-chaofen/
-├── README.md                              # 项目背景、算法架构、代码结构与实验工作流（本文件）
-├── COLAB_OPS.md                           # 本项目 Colab 实时同步、分片恢复与续训运维手册
-├── agent-colab.md                         # 跨项目通用 Colab 工程规范（沉淀自多项目实践）
-├── 低码率视频编码与超分辨率联合优化系统_项目规划书.md
-│
-├── research_core/                         # 核心算法研发与训练/导出模块
-│   ├── client_archs/models.py             # Client-L/S/P 网络拓扑、RepConv3x3 重参数化、FiLM 与精确 MAC 统计
-│   ├── upper_bound/models.py              # 离线 TA-Net 助教与双向多帧 UpperBoundMultiFrameNet
-│   ├── losses_distill/losses.py           # Charbonnier、FFTFreq、EdgeGradient、遮挡时域损失与置信度蒸馏损失
-│   ├── compact_storage.py                 # 短 GOP MP4 紧凑编码、int8+packbits RAFT 与 /dev/shm 安全水位池
-│   ├── dataset.py                         # CodecSRClipDataset 多进程高性能采样与零拷贝加载器
-│   ├── train_ta.py                        # Stage 3：TA-Net 教师网络训练（支持步级原子断点续训）
-│   ├── train_client.py                    # Stage 4：Client-L/S/P 蒸馏训练 + VMAF-NEG/PSNR/E_temp 验证
-│   ├── fold_and_verify.py                 # Stage 5：RepConv3x3 结构折叠与 FP16 对齐验证
-│   └── export/                            # 重参数化导出与着色器二进制打包底层实现
-│
-├── client_sdk/                            # 端侧基线与着色器部署资产
-│   ├── baselines/fsr1.py                  # AMD FSR 1.0 (EASU + RCAS) 与 Lanczos3 对照基线
-│   ├── pack_shader_weights.py             # Stage 6：将折叠权重打包为 client_sdk/shaders/*.bin
-│   └── shaders/                           # 导出的端侧着色器权重与打包清单
-│
-├── abr_simulator/                         # Stage 7：SR 感知 ABR 离散事件带宽仿真器
-│   └── simulate.py
-│
-├── scripts/                               # 数据治理、评测协议、MPS 并发矩阵与总控编排脚本
-│   ├── auto_full_pipeline.py              # 无人值守多阶段总控（数据入库 → Stage 3 → Stage 4 MPS → Stage 5–7）
-│   ├── launch_formal_stage4_mps.sh        # Stage 4 四路学生模型 CUDA MPS 并发蒸馏启动脚本（含显存自适应）
-│   ├── launch_mps_matrix.sh               # 早期轻量 Matrix 验证脚本
-│   ├── data_governance/                   # 下载、pHash 去重、多模式编码、紧凑入库、分片守护与恢复对账脚本
-│   ├── offline_raft/precompute_raft.py    # 训练期光流与前后向遮挡掩码离线预计算
-│   └── eval_protocol/                     # libvmaf (v0.6.1/NEG) 与时域误差黄金评测协议
-│
-├── configs/encoding_grid.yaml             # VOD/Live 多分辨率多档位编码网格配置
-├── manifests/                             # 内容级数据集清单与 8,368 条编码流索引
-├── tools/vmaf_models/                     # 锁定的 VMAF v0.6.1 / v0.6.1neg 模型配置
-└── src/                                   # 云盘原子同步 (gdrive_sync.py) 与防断连看门狗 (keepalive.py)
+├── abr_simulator/
+│   └── simulate.py                  # Stage 7: 网络带宽 Trace 下 SR-Aware ABR 省流/卡顿仿真
+├── archive/round1_150ep/            # V1 150 轮历史权重、日志与报告归档
+├── checkpoints/                     # 教师权重 ta_540p_{best,latest}.pt 与 V2 学生双频原子断点
+├── client_sdk/
+│   ├── baselines/fsr1.py            # Lanczos3 与 FSR1 端侧对照基线
+│   ├── pack_shader_weights.py       # Stage 6: 批量打包 <500KB FP16 .bin 着色器权重包
+│   └── shaders/                     # 打包输出的 .bin 权重与 shader_pack_manifest.json
+├── configs/encoding_grid.yaml       # VOD / Live VBV 多码率编码与 BT.709 色彩契约配置
+├── dataset/                         # 本地紧凑数据集 (gt_compact/, encoded/, raft_flow/, y_cache/)
+├── logs/                            # 无缓冲训练日志、*_metrics.csv、keepalive 心跳与流水线状态标记
+├── manifests/                       # dataset_manifest.json / encoded_streams.jsonl / streams.jsonl / dedup_audit.json
+├── outputs/exported/                # Stage 5 折叠并校验后的 *_deploy.pt
+├── reports/                         # 评测、BD-rate、Badcase、ABR 仿真与 SenderOpt Pareto 报告
+├── research_core/
+│   ├── client_archs/models.py       # V1/V2 ClientSRNet, SeqECBRepConv2d, PreFoldablePriorModulator, YGuidedChromaHead
+│   ├── compact_storage.py           # 短 GOP MP4 解码、compact_int8_v1 RAFT 编解码与 /dev/shm 池管理
+│   ├── dataset.py                   # CodecSRClipDataset & 5D 无碰撞先验 encode_stream_prior_5d
+│   ├── export/                      # fold_and_verify.py & pack_shader_weights.py 核心逻辑
+│   ├── fold_and_verify.py           # Stage 5: Rep 参数折叠、CPU 先验烘焙校验 (<1e-5) 与 FP16 对齐校验
+│   ├── losses_distill/losses.py     # Charbonnier, FFT, WaveletHFDistill, AsymmetricAntiHaloEdge, FP32 MS-SSIM, MultiHopTemporal
+│   ├── sender_opt/search_shared_recipe.py  # Idea #010: 双群体零劣化共享 CDN 编码配方寻优
+│   ├── train_multi_client_gpu.py    # Stage 4 V2 主引擎：共享 TA-Net + RAM/VRAM 常驻 5 学生联合蒸馏
+│   ├── train_ta.py                  # Stage 3: TA-Net 540p/720p 教师训练
+│   └── upper_bound/models.py        # TANet & UpperBoundMultiFrameNet (RAFT 双向多帧上限网)
+├── scripts/
+│   ├── auto_full_pipeline.py        # 全自动编排器 (Gate 检查 -> Stage 1-3 幂等跳过 -> Stage 4 -> Stage 5-7 -> Git/云盘收官)
+│   ├── launch_formal_stage4_mps.sh  # Stage 4 V2 联合蒸馏启动脚本（支持 --legacy-mps 回退）
+│   ├── data_governance/             # 数据集下载、入库、去重、分片打包守护进程与恢复对账 reconcile_restored_dataset.py
+│   ├── eval_protocol/               # 64 流全指标 PCHIP BD-rate、VMAF-NEG 与 Badcase 审计脚本
+│   └── offline_raft/precompute_raft.py  # 离线 RAFT 光流与遮挡掩码预计算
+├── src/
+│   ├── gdrive_sync.py               # 第 1 层原子文件写入与 Google Drive 同步库（默认指向 video-chaofen）
+│   └── keepalive.py                 # 45s 后台看门狗、空载子进程 GPU 短脉冲与 23.5h 预同步
+├── tools/                           # vmaf 二进制与 vmaf_v0.6.1 / vmaf_v0.6.1neg 模型文件
+├── colab_sync.sh                    # 云盘恢复、同步、30s 守护进程、状态/校验命令入口
+├── colab_keepalive.ipynb            # VS Code / Jupyter k=0 -> k=1 保活笔记本
+├── resume_on_new_instance.sh        # 新 Colab 实例单命令恢复与自动开跑入口
+├── jiaojie.md / idea2.md / COLAB_OPS.md / agent-colab.md
+└── README.md
 ```
 
 ---
 
-## 五、 快速开始与日常算法迭代工作流
+## 四、 快速开始与全流程命令（Stage 1–7）
 
-### 5.1 全流程自动运行（总控编排）
-在数据集入库并完成前置准备后，总控编排脚本会依次幂等推进全阶段：
-1. 数据湖紧凑入库与分片备份（`scripts/data_governance/ingest_full_lake.py`）
-2. **Stage 3**：训练离线教师网络 [`research_core/train_ta.py`](./research_core/train_ta.py)（`ta_540p_best.pt`）
-3. **Stage 4**：通过 [`scripts/launch_formal_stage4_mps.sh`](./scripts/launch_formal_stage4_mps.sh) 在 CUDA MPS 下并发蒸馏 4 组学生模型（`S_prior` / `S_noprior` / `L_noprior` / `P_prior`）
-4. **Stage 5–7**：自动依次运行结构重参数折叠验证、FP16 着色器权重打包与 ABR 带宽 Trace 仿真
+### 4.1 新实例一键恢复并启动 V2 全自动流水线
+
+在 Colab 挂载 Google Drive（`/content/drive` 或 `/content/gdrive`）后执行：
+
+```bash
+# 全自动恢复工作区、4 并发解压 46 个数据集分片、对账清单并拉起 Stage 4 -> Stage 5-7 全流程
+bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh
+
+# 若仅恢复环境与数据、暂不自动启动流水线：
+bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh --restore-only
+```
+
+### 4.2 分阶段手动运行命令
 
 ```bash
 cd /root/workspace/video-chaofen
-PYTHONPATH=. python3 -u scripts/auto_full_pipeline.py
+export PYTHONPATH=/root/workspace/video-chaofen
+
+# Stage 4: 启动 V2 一师五生共享教师联合蒸馏（150 Epochs，默认 L:prior,L:noprior,S:noprior,S:prior,P:prior）
+bash scripts/launch_formal_stage4_mps.sh
+
+# Stage 5: 参数重参数化折叠、CPU 5D 先验烘焙等价性校验 (<1e-5) 与 FP16 对齐检查
+python3 -u research_core/fold_and_verify.py
+
+# Stage 5 (可选扩展): 发射端双群体零劣化共享编码配方 Pareto 搜索
+python3 -u research_core/sender_opt/search_shared_recipe.py --out reports/sender_opt_pareto.json
+
+# Stage 6: 打包端侧 <500KB FP16 着色器权重二进制文件 (.bin)
+python3 -u client_sdk/pack_shader_weights.py
+
+# Stage 7: 64 条 540p 验证流全指标 PCHIP BD-rate、Badcase 审计与标定 ABR 阶梯导出
+python3 -u scripts/eval_protocol/eval_models_bdrate_and_badcases.py \
+    --report-out reports/round2_v2_badcase_and_bdrate.json \
+    --ladder-out reports/empirical_sr_ladder.json
+
+# Stage 7: 基于实测标定阶梯运行 SR-Aware ABR 网络 Trace 仿真
+python3 -u abr_simulator/simulate.py
 ```
 
-### 5.2 日常只改学生算法：直接跳过 Stage 1–3！
-由于数据集分片与教师网络 `checkpoints/ta_540p_best.pt` 均已就绪，且蒸馏损失完全作用在最终输出像素空间（不依赖中间层通道结构）：
-- **只修改端侧学生模型结构、FiLM 调制方式或蒸馏/时域损失函数时**，**无需重跑数据入库/光流计算（Stage 1–2）与教师训练（Stage 3）**，只需从 **Stage 4** 开始实验并在结束后重跑几分钟的 **Stage 5–7** 即可。
+---
 
-1. **单卡快速验证对比（约 30～45 分钟观察收敛与 PSNR/VMAF 趋势）**：
-   ```bash
-   cd /root/workspace/video-chaofen
-   PYTHONPATH=. python3 -u research_core/train_client.py \
-       --tier S --res 540p --epochs 30 --batch-size 224 --lr-patch 192 \
-       --samples-per-epoch 4096 --num-workers 6 --vmaf-every 10 \
-       --ta-ckpt checkpoints/ta_540p_best.pt
-   ```
-2. **正式 4 路 CUDA MPS 蒸馏矩阵**：
-   ```bash
-   bash scripts/launch_formal_stage4_mps.sh
-   ```
-3. **重参数折叠导出、着色器打包与 ABR 仿真（Stage 5–7）**：
-   ```bash
-   cd /root/workspace/video-chaofen
-   PYTHONPATH=. python3 -u research_core/fold_and_verify.py
-   PYTHONPATH=. python3 -u client_sdk/pack_shader_weights.py
-   PYTHONPATH=. python3 -u abr_simulator/simulate.py
-   ```
+## 五、 监控、保活与云盘 / Git 运维规范
 
-> **提示**：仅当你需要升级教师模型本身、扩展 `720p (×1.5)` 教师权重时，才需重跑 [`research_core/train_ta.py`](./research_core/train_ta.py) 生成对应 `ta_720p_best.pt`。若是在全新 Colab 实例恢复环境准备运行实验，请参阅 [`COLAB_OPS.md`](./COLAB_OPS.md)。
+### 5.1 实时状态与日志监控
+
+```bash
+cd /root/workspace/video-chaofen
+bash colab_sync.sh --status                                # 查看同步/保活守护进程、Pipeline、Git HEAD 与心跳
+tail -f logs/formal_client_shared_gpu_540p.log             # 查看 Stage 4 V2 实时训练与验证指标
+tail -f logs/auto_pipeline.log                             # 查看总控流水线阶段推进状态
+nvidia-smi                                                 # 查看 GPU 显存与算力利用率
+```
+
+### 5.2 四层防断连保活与 Git 协同
+- **Jupyter 控制面保活（无头 SSH 必看）**：若通过纯 SSH / VS Code 接入且 `colab_sync.sh --status` 显示 `jupyter=k=0,c=0`，请打开 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 并选择 **Existing Jupyter Server → `http://172.28.0.12:9000` → Python 3** 运行以保持 `kernels=1`，避免 ~2 小时闲置回收（详见 [`COLAB_OPS.md`](./COLAB_OPS.md) 与 [`agent-colab.md`](./agent-colab.md) 经验 10）。
+- **三层云盘持久化**：`src/gdrive_sync.py`（步内每 `25` 步 / `120s` 与每轮结束原子同步）、`colab_sync.sh` 30s 增量 `rsync` 守护进程（同时每 5 分钟刷新 `git_repo_backup.tar.gz`），以及 `compact_shard_sync_daemon.py` 分片归档。
+- **Git 提交规范**：代码、配置与报告变更均应在本地 `git commit` 后运行 `bash colab_sync.sh --sync` 将 `.git` 与 `git_repo_backup.tar.gz` 原子同步至 Google Drive；Stage 5–7 收官时 `scripts/auto_full_pipeline.py` 也会自动提交导出产物与评测报告。
