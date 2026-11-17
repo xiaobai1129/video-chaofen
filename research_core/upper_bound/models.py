@@ -42,15 +42,83 @@ class SPABBlock(nn.Module):
         return x + h
 
 
+def invert_flow_soft_splat(
+    flow_next_to_curr: torch.Tensor,
+    mask_next_to_curr: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Invert backward flow F_{i+1 -> i} (defined on frame i+1 grid) into forward flow F_{i -> i+1}
+    defined on frame i grid via confidence-weighted bilinear forward splatting (Idea #308.1).
+    """
+    with torch.amp.autocast("cuda", enabled=False):
+        fl = flow_next_to_curr.float()
+        b, _, h, w = fl.shape
+        yy, xx = torch.meshgrid(
+            torch.arange(h, device=fl.device, dtype=torch.float32),
+            torch.arange(w, device=fl.device, dtype=torch.float32),
+            indexing="ij",
+        )
+        tx = xx[None] + fl[:, 0]
+        ty = yy[None] + fl[:, 1]
+        in_bounds = (tx >= 0.0) & (tx <= float(w - 1)) & (ty >= 0.0) & (ty <= float(h - 1))
+        w_src = in_bounds.float()
+        if mask_next_to_curr is not None:
+            w_src = w_src * mask_next_to_curr[:, 0].float().clamp(0.0, 1.0)
+
+        disp_x = -fl[:, 0]
+        disp_y = -fl[:, 1]
+
+        x0 = torch.floor(tx).long().clamp(0, max(0, w - 1))
+        y0 = torch.floor(ty).long().clamp(0, max(0, h - 1))
+        x1 = (x0 + 1).clamp(0, max(0, w - 1))
+        y1 = (y0 + 1).clamp(0, max(0, h - 1))
+
+        fx = (tx - x0.float()).clamp(0.0, 1.0)
+        fy = (ty - y0.float()).clamp(0.0, 1.0)
+        w00 = (1.0 - fx) * (1.0 - fy) * w_src
+        w10 = fx * (1.0 - fy) * w_src
+        w01 = (1.0 - fx) * fy * w_src
+        w11 = fx * fy * w_src
+
+        hw = h * w
+        acc_x = fl.new_zeros((b, hw))
+        acc_y = fl.new_zeros((b, hw))
+        acc_w = fl.new_zeros((b, hw))
+
+        for ix, iy, wk in ((x0, y0, w00), (x1, y0, w10), (x0, y1, w01), (x1, y1, w11)):
+            flat_idx = (iy * w + ix).reshape(b, hw)
+            wk_f = wk.reshape(b, hw)
+            acc_w.scatter_add_(1, flat_idx, wk_f)
+            acc_x.scatter_add_(1, flat_idx, wk_f * disp_x.reshape(b, hw))
+            acc_y.scatter_add_(1, flat_idx, wk_f * disp_y.reshape(b, hw))
+
+        acc_w_grid = acc_w.view(b, 1, h, w)
+        flow_inv = torch.stack(
+            [acc_x.view(b, h, w), acc_y.view(b, h, w)],
+            dim=1,
+        ) / acc_w_grid.clamp(min=1e-4)
+        mask_inv = (acc_w_grid > 0.25).float()
+        return flow_inv.to(dtype=flow_next_to_curr.dtype), mask_inv.to(dtype=flow_next_to_curr.dtype)
+
+
 class TANet(nn.Module):
     """540p/720p Full-Resolution Single-Frame Teacher Assistant (~1.11M params)."""
 
-    def __init__(self, scale: float = 2.0, channels: int = 64, num_blocks: int = 10, use_prior: bool = True):
+    def __init__(
+        self,
+        scale: float = 2.0,
+        channels: int = 64,
+        num_blocks: int = 10,
+        use_prior: bool = True,
+        prior_dim: int = 2,
+        arch_version: str = "v1",
+    ):
         super().__init__()
         self.scale = float(scale)
+        self.arch_version = str(arch_version).lower()
+        self.prior_dim = int(prior_dim) if self.arch_version == "v1" else max(7, int(prior_dim))
         self.head = nn.Conv2d(1, channels, 3, padding=1)
         self.blocks = nn.ModuleList([SPABBlock(channels) for _ in range(num_blocks)])
-        self.film = FiLMConditioner(channels, prior_dim=2) if use_prior else None
+        self.film = FiLMConditioner(channels, prior_dim=self.prior_dim) if use_prior else None
         self.fusion = nn.Conv2d(channels, channels, 3, padding=1)
 
         if abs(self.scale - 2.0) < 1e-4:
@@ -59,20 +127,41 @@ class TANet(nn.Module):
                 nn.PixelShuffle(2),
             )
         elif abs(self.scale - 1.5) < 1e-4:
-            self.up_conv = nn.Sequential(
-                nn.Conv2d(channels, channels, 3, padding=1),
-                nn.SiLU(inplace=True),
-            )
-            self.up_out = nn.Conv2d(channels, 1, 3, padding=1)
+            if self.arch_version == "v3":
+                # Sub-pixel aligned 1.5x head matching ClientSRNet(scale=1.5) (Idea #317.1)
+                self.up = nn.Sequential(
+                    nn.PixelUnshuffle(2),
+                    nn.Conv2d(channels * 4, channels, 3, padding=1),
+                    nn.SiLU(inplace=True),
+                    nn.Conv2d(channels, 9, 3, padding=1),
+                    nn.PixelShuffle(3),
+                )
+            else:
+                self.up_conv = nn.Sequential(
+                    nn.Conv2d(channels, channels, 3, padding=1),
+                    nn.SiLU(inplace=True),
+                )
+                self.up_out = nn.Conv2d(channels, 1, 3, padding=1)
         else:
             raise ValueError(f"Unsupported scale {scale}")
 
-    def forward(self, x: torch.Tensor, prior: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        prior: torch.Tensor | None = None,
+        return_feat: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         out_h = int(round(x.shape[-2] * self.scale))
         out_w = int(round(x.shape[-1] * self.scale))
         base = F.interpolate(x, size=(out_h, out_w), mode="bicubic", align_corners=False)
 
-        prior_in = prior[:, :2] if (prior is not None and prior.shape[-1] > 2) else prior
+        if prior is not None and prior.shape[-1] > self.prior_dim:
+            prior_in = prior[:, : self.prior_dim]
+        elif prior is not None and prior.shape[-1] < self.prior_dim:
+            prior_in = F.pad(prior, (0, self.prior_dim - prior.shape[-1]))
+        else:
+            prior_in = prior
+
         f0 = self.head(x)
         f = f0
         for i, blk in enumerate(self.blocks):
@@ -84,22 +173,32 @@ class TANet(nn.Module):
             res = self.up(f)
         else:
             res = self.up_out(F.interpolate(self.up_conv(f), size=(out_h, out_w), mode="bicubic", align_corners=False))
-        return (base + res).clamp(0.0, 1.0)
+        out = (base + res).clamp(0.0, 1.0)
+        return (out, f) if return_feat else out
 
 
 class UpperBoundMultiFrameNet(nn.Module):
-    """Bidirectional Multi-Frame Teacher with RAFT optical-flow warping & occlusion gating (Idea #006)."""
+    """Bidirectional Multi-Frame Teacher with Soft-Splat Inverted RAFT & Packet-Size Prior (Idea #308, #317)."""
 
-    def __init__(self, scale: float = 2.0, channels: int = 96, num_blocks: int = 8, prior_dim: int = 5):
+    def __init__(
+        self,
+        scale: float = 2.0,
+        channels: int = 96,
+        num_blocks: int = 8,
+        prior_dim: int = 7,
+        arch_version: str = "v3",
+    ):
         super().__init__()
         self.scale = float(scale)
-        self.channels = channels
+        self.channels = int(channels)
+        self.prior_dim = int(prior_dim)
+        self.arch_version = str(arch_version).lower()
         self.feat_extract = nn.Sequential(
-            nn.Conv2d(1, channels, 3, padding=1),
+            nn.Conv2d(2, channels, 3, padding=1),
             nn.SiLU(inplace=True),
             SPABBlock(channels),
         )
-        self.prior_cond = FiLMConditioner(channels, prior_dim=prior_dim)
+        self.prior_cond = FiLMConditioner(channels, prior_dim=self.prior_dim)
         self.backward_prop = nn.Sequential(
             nn.Conv2d(channels * 2, channels, 3, padding=1),
             nn.SiLU(inplace=True),
@@ -112,11 +211,22 @@ class UpperBoundMultiFrameNet(nn.Module):
         )
         if abs(self.scale - 2.0) < 1e-4:
             self.up = nn.Sequential(nn.Conv2d(channels, 4, 3, padding=1), nn.PixelShuffle(2))
+        elif abs(self.scale - 1.5) < 1e-4:
+            if self.arch_version == "v3":
+                self.up = nn.Sequential(
+                    nn.PixelUnshuffle(2),
+                    nn.Conv2d(channels * 4, channels, 3, padding=1),
+                    nn.SiLU(inplace=True),
+                    nn.Conv2d(channels, 9, 3, padding=1),
+                    nn.PixelShuffle(3),
+                )
+            else:
+                self.up = nn.Sequential(
+                    nn.Upsample(scale_factor=self.scale, mode="bicubic", align_corners=False),
+                    nn.Conv2d(channels, 1, 3, padding=1),
+                )
         else:
-            self.up = nn.Sequential(
-                nn.Upsample(scale_factor=self.scale, mode="bicubic", align_corners=False),
-                nn.Conv2d(channels, 1, 3, padding=1),
-            )
+            raise ValueError(f"Unsupported scale {scale}")
 
     @staticmethod
     def _align_hidden(
@@ -148,16 +258,29 @@ class UpperBoundMultiFrameNet(nn.Module):
         flows_to_prev: torch.Tensor | None = None,
         valid_masks: torch.Tensor | None = None,
         prior: torch.Tensor | None = None,
-    ) -> torch.Tensor:
-        """x_seq: (B, T, 1, H, W) -> returns (B, T, 1, H*scale, W*scale).
+        frame_rel_bits: torch.Tensor | None = None,
+        return_feat: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+        """x_seq: (B, T, 1, H, W) -> returns (B, T, 1, H*scale, W*scale) [and optional feat_seq].
 
         flows_to_prev: optional (B, T-1, 2, H_f, W_f) optical flow from frame t to t-1.
         valid_masks: optional (B, T-1, 1, H_f, W_f) forward-backward occlusion validity mask.
+        frame_rel_bits: optional (B, T) or (B, T, 1) per-frame relative log packet-size ratio.
         """
-        _, t, _, h, w = x_seq.shape
+        b, t, _, h, w = x_seq.shape
         out_h, out_w = int(round(h * self.scale)), int(round(w * self.scale))
 
-        feats = [self.feat_extract(x_seq[:, i]) for i in range(t)]
+        if prior is not None and prior.shape[-1] < self.prior_dim:
+            prior = F.pad(prior, (0, self.prior_dim - prior.shape[-1]))
+        elif prior is not None and prior.shape[-1] > self.prior_dim:
+            prior = prior[:, : self.prior_dim]
+
+        if frame_rel_bits is None:
+            r_map = x_seq.new_zeros((b, t, 1, h, w))
+        else:
+            r_map = frame_rel_bits.to(dtype=x_seq.dtype, device=x_seq.device).view(b, t, 1, 1, 1).expand(b, t, 1, h, w)
+
+        feats = [self.feat_extract(torch.cat([x_seq[:, i], r_map[:, i]], dim=1)) for i in range(t)]
         if prior is not None:
             feats = [self.prior_cond(f, prior) for f in feats]
 
@@ -165,15 +288,16 @@ class UpperBoundMultiFrameNet(nn.Module):
         h_bwd = torch.zeros_like(feats[0])
         for i in range(t - 1, -1, -1):
             if i < t - 1 and flows_to_prev is not None:
-                # Reverse flow proxy: negate (i+1 -> i) displacement; gate via mask
-                mk = valid_masks[:, i] if valid_masks is not None else None
-                h_aligned = self._align_hidden(h_bwd, feats[i], -flows_to_prev[:, i], mk)
+                mk_next = valid_masks[:, i] if valid_masks is not None else None
+                flow_inv, mk_inv = invert_flow_soft_splat(flows_to_prev[:, i], mk_next)
+                h_aligned = self._align_hidden(h_bwd, feats[i], flow_inv, mk_inv)
             else:
                 h_aligned = h_bwd
             h_bwd = self.backward_prop(torch.cat([feats[i], h_aligned], dim=1))
             bwd_feats[i] = h_bwd
 
         outs = []
+        out_feats = []
         h_fwd = torch.zeros_like(feats[0])
         for i in range(t):
             if i > 0 and flows_to_prev is not None:
@@ -184,4 +308,10 @@ class UpperBoundMultiFrameNet(nn.Module):
             h_fwd = self.forward_prop(torch.cat([feats[i], bwd_feats[i], h_aligned], dim=1))
             base = F.interpolate(x_seq[:, i], size=(out_h, out_w), mode="bicubic", align_corners=False)
             outs.append((base + self.up(h_fwd)).clamp(0.0, 1.0))
-        return torch.stack(outs, dim=1)
+            if return_feat:
+                out_feats.append(h_fwd)
+
+        out_seq = torch.stack(outs, dim=1)
+        if return_feat:
+            return out_seq, torch.stack(out_feats, dim=1)
+        return out_seq
