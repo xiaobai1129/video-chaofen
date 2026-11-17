@@ -2,23 +2,28 @@
   "blobs": [
     {
       "out_bin": "/root/workspace/video-chaofen/client_sdk/shaders/client_L_540p_noprior.bin",
-      "size_kb": 24.87,
-      "num_tensors": 12
+      "size_kb": 26.22,
+      "num_tensors": 18
+    },
+    {
+      "out_bin": "/root/workspace/video-chaofen/client_sdk/shaders/client_L_540p_prior.bin",
+      "size_kb": 34.68,
+      "num_tensors": 22
     },
     {
       "out_bin": "/root/workspace/video-chaofen/client_sdk/shaders/client_P_540p_prior.bin",
-      "size_kb": 115.38,
-      "num_tensors": 20
+      "size_kb": 140.55,
+      "num_tensors": 28
     },
     {
       "out_bin": "/root/workspace/video-chaofen/client_sdk/shaders/client_S_540p_noprior.bin",
-      "size_kb": 80.47,
-      "num_tensors": 14
+      "size_kb": 82.35,
+      "num_tensors": 21
     },
     {
       "out_bin": "/root/workspace/video-chaofen/client_sdk/shaders/client_S_540p_prior.bin",
-      "size_kb": 82.77,
-      "num_tensors": 18
+      "size_kb": 99.41,
+      "num_tensors": 25
     }
   ],
   "errors": []

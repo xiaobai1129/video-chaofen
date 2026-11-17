@@ -9,7 +9,7 @@
   },
   "sr_aware_abr": {
     "mb_per_min": 14.634,
-    "avg_vmaf_neg": 79.95,
+    "avg_vmaf_neg": 80.22,
     "rebuf_ratio_pct": 1.024
   },
   "cdn_bytes_saving_pct": 0.0
