@@ -1,5 +1,7 @@
 # video-chaofen（CodecSR-Client）灵感与待落地优化库（Idea Backlog）
 
+> **历史归档说明（V1 底座已合入主干）**：本文档中的 `Idea #001 – #002`（共享教师联合蒸馏 + 内存 MP4 / GPU 常驻光流引擎）已完整合入并演进为 [`research_core/train_multi_client_gpu.py`](./research_core/train_multi_client_gpu.py)，目前项目已全面进入 **V3 全栈阶段**，最新文档请看 [`README.md`](./README.md) 与 [`idea3.md`](./idea3.md)。
+>
 > 本文件用于沉淀研发过程中产生的**高价值奇思妙想、性能突破方案与算法演进思路**，避免灵光一现被遗忘，方便在下一轮实验或新 Colab 实例中直接按清单逐条落地。  
 > 位于项目根目录的 `*.md` 文件会自动被 `colab_sync.sh` 与后台同步守护进程实时备份至 Google Drive。
 

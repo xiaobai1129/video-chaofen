@@ -2,7 +2,7 @@
 
 > **本文件是唯一的实验执行清单**：每一项都写明「为什么做 → 改哪些代码 → 怎么跑 → 产出放哪 → 怎样算完成 → GPU 时长」，按顺序逐项完成并勾选即可。
 > 综述、论文框架与现有结果盘点见 [`paper_survey_outline.md`](./paper_survey_outline.md)。
-> 基线代码版本：`main @ 0f67dc4`（V2 150 Epoch 收官）。本清单只描述要做什么，**代码由作者按清单自行修改**。
+> 当前代码基准：`main @ c7616ca`（**V3 `#301–#320` 已全量合入代码并通过试点与 GLES 3.2 验证，目前正式 7 阶段全量流水线 `scripts/run_v3_graduation_pipeline.py --mode formal` 正在运行中**）。
 >
 > 状态图例：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成 · `[-]` 放弃（注明原因）
 
@@ -12,13 +12,13 @@
 
 | 项目 | 决策 |
 | :--- | :--- |
-| **V3 改进** | **全部实现**（`idea3.md` `#301–#314`）；通过 Stage C 快筛决定哪些写成论文贡献点、哪些作为实现细节 |
+| **V3 改进** | **已全量实现并启动正式全量训练**（`idea3.md` `#301–#320`）；现阶段主要补齐外部冻结 Test、同算力 SOTA 对比与核心消融实验 |
 | **实验形式** | **只做数据集训练 + 离线仿真**；不做真机测试、不做主观实验、不采集任何自有视频 |
-| **数据** | 只使用公开数据集（现有 Train/Val/Test + 公开外部测试序列） |
-| **算力** | **单台 RTX PRO 6000 96GB**，所有 GPU 任务串行排队；编码、ABR 仿真、统计分析等 CPU 任务在 GPU 训练期间并行做 |
-| **目标期刊** | **首投 IEEE TCSVT**（方法 + 编码系统 + 离线评测的均衡型工作最匹配；不依赖真机与主观实验）。若 V3 带来很强的方法增益可考虑 IEEE TIP；被拒后转 IEEE TMM 或 IEEE TBC |
+| **数据** | 只使用公开数据集（现有 Train + `v3_supplement` / Val / 外部公开测试序列） |
+| **算力** | **单台 RTX PRO 6000 96GB**（可按 [`pro6000-2.md`](../pro6000-2.md) 视情况开第 2 台实例并行分担 Stage B/E/F）；CPU 编码与统计分析可并行 |
+| **目标期刊** | **冲刺一区：IEEE TCSVT**（方法 + 编码系统 + 离线评测均衡）；**黄金二区备选：IEEE TBC / IEEE TCE / ACM TOMM** |
 | **BD-rate 网格端点** | **补**：Val 与 Test 统一增加 540p/720p/1080p 的 `CRF 18`，1080p 额外增加 `CRF 42`（扩大与原生 1080p 的共同质量区间，消除 x265 组合"有效区间过窄 / 无效"的问题，审稿更稳） |
-| **替代真机的证据** | 端侧可部署性用**解析与仿真**证明：参数量 / GMACs / 包体 / 每帧特征读写量 / 算子兼容性 / 逐层 FP16 着色器算术仿真 / 基于公开 GPU 规格的 Roofline 延迟估算（论文中明确写"估算"） |
+| **替代真机的证据** | 端侧可部署性用**真实着色器执行 + 解析与仿真**证明：参数量 / GMACs / FP16+INT8 包体 / 每帧特征读写量 / 算子兼容性 / **真实无头 OpenGL ES 3.2 `.comp` 着色器编译执行对齐（`> 73 dB`）** / 基于公开 GPU 规格的 Roofline 延迟估算（论文中明确写"估算"） |
 | **替代主观实验的证据** | 增补客观感知与时域指标：`LPIPS`、`DISTS`、`VMAF-Phone`、`MS-SSIM`、`tOF / tLP`，与现有 `VMAF-NEG / PSNR-Y / E_temporal / halo` 一起报告 |
 
 > ⚠️ **论文措辞约束**：没有真机数据，就不能写"在手机上实测 X ms"。统一写成"满足移动端着色器部署约束（纯 3×3 卷积链、FP16、< 500 KB），按公开 GPU 规格估算单帧延迟约 X ms"，并在 Limitations 中说明真机验证留作工作。
@@ -30,8 +30,8 @@
 | 项目 | 约定 |
 | :--- | :--- |
 | 数据划分 | 按 `source_content_id` 隔离；**Test 只在 H2 跑一次**，之前所有选模、调参只看 Val |
-| 训练协议 | **Full**：150 Epoch（Phase B 起 Ep 45、Phase C 起 Ep 132、QAT 最后 8 轮）；**Short**：60 Epoch（Phase B 起 Ep 18、Phase C 起 Ep 53、QAT 最后 3 轮），用于快筛与消融 |
-| 随机种子 | 主结果（D1）3 seeds；快筛与消融 2 seeds，写成贡献点的消融行补第 3 个 seed；SOTA 基线 1 seed（Full 协议，与我们 seed 0 同协议对比） |
+| 训练协议 | **Full**：150 Epoch（V3：Phase B 起 Ep 45、Phase C 起 Ep 128、QAT 最后 12 轮）；**Short**：60 Epoch（Phase B 起 Ep 18、Phase C 起 Ep 51、QAT 最后 5 轮），用于论文消融 |
+| 随机种子 | **务实精简方案（与 TCSVT / CAVSR / ECBSR 惯例一致）**：主结果与核心 SOTA / 消融统一采用 **确定性单种子（`seed=0`）**；统计显著性通过在 **≥ 24 段冻结 Test × 16+ 编码流（~380+ 流）上执行逐流配对 Wilcoxon 符号秩检验（Holm 校正）与 10,000 次内容块 Bootstrap 95% CI** 给出（若审稿需要可对主表补第 2/3 seed） |
 | 评测帧数 | 快筛可用 `--max-frames 30`；论文出分（Val 终版 + Test）用全部帧（每段 120 帧） |
 | 主指标 | BD-rate(VMAF-NEG) 与 BD-rate(PSNR-Y)（vs Lanczos / vs FSR1 / vs 原生 1080p），PCHIP + 共同质量区间、不外推；辅以 VMAF、PSNR-Y、`E_temporal`、halo、LPIPS、DISTS、VMAF-Phone、tOF/tLP |
 | 结果目录 | `reports/paper/<条目编号>/`：`summary.json` + 逐流 `records.csv` + `cmd.txt`（运行命令）+ git commit hash |
@@ -61,23 +61,17 @@ flowchart LR
     I --> J
 ```
 
-**GPU 串行队列（建议顺序）**：
+**当前 V3 全量完成后，待补 GPU 串行队列（精简版，约 `80 ~ 95` GPU 小时 ≈ 3.5–4 个 GPU 日）**：
 
-| 顺序 | 条目 | GPU 小时（估） | 同期可并行的 CPU 工作 |
+| 顺序 | 条目 | GPU 小时（估） | 说明与同期可并行的 CPU 工作 |
 | :---: | :--- | :---: | :--- |
-| 1 | A 系列冒烟 + Val 复现 | ~2 | B1 下载整理测试序列 |
-| 2 | C-Q1 ~ C-Q4 快筛 | ~30 | B2 全网格编码、C2 补编码与合成数据 |
-| 3 | C7 多帧上限教师（P1，可跳过） | ~25 | B3 Test 缓存 / RAFT（需短暂 GPU）、E1 基线代码 |
-| 4 | D1 540p Full × 3 seeds | ~36 | F 消融变体代码、A5 作图脚本 |
-| 5 | F 消融（2 seeds + 关键行第 3 seed + 效率对比） | ~60 | I 仿真器重构 |
-| 6 | E SOTA 基线（L/S/P，R0+R1） | ~50 | G1/G3 解析计算 |
-| 7 | D2 TA-720p + 720p 学生 | ~24 | — |
-| 8 | H Test 出分 + 泛化 | ~16 | H4 统计、I 仿真 |
-| 9 | E3 BasicVSR++ 上限（P1，可跳过） | ~30 | J 写作 |
-| | **必做合计** | **~220** | 约 10 个 GPU 日；考虑 Colab 实例切换，日历约 3 周 |
-| | **含可选（C7 + E3）** | **~275** | 约 12 个 GPU 日 |
-
-> 如果时间吃紧，按以下顺序砍：E3 → C7 → D2 降为 1 seed（已是）→ 消融第 3 seed 只补 2–3 行 → SOTA 基线只保留 R1 recipe。
+| 0 | **当前 V3 正式 7 阶段全量（`C1–C9`, `D1/D2` 1 seed, `X1–X3`）** | `~42–48` *(运行中 🔄)* | 已涵括 `T=7` 双向多帧上限教师（兼作多帧上限对照）、`540p`/`720p` V3 全模型、双倍率色度、`sender_opt`、`hot_vod` 与三桶 ABR |
+| 1 | A 系列变体/指标基础设施 + Val 复现 | `~2` | B1 下载整理公开 Test 序列（≥ 24 段） |
+| 2 | B2/B3 Test 网格编码、光流与基线 RD | `~3` | 48 vCPU 编码 Test 与 Val 新增 `CRF 18 / 42` 端点 |
+| 3 | E 核心同算力 SOTA 基线（`ESPCN / FSRCNN / ECBSR / RLFN / SPAN`, R1 主对比 + S 档 R0） | `~28–36` | `UpperBoundMultiFrameNet (T=7)` 直接担任多帧离线上限对照，无需重训 `BasicVSR++` |
+| 4 | F 核心消融矩阵（Short 60-Ep 一师多生单种子 + 推理先验扰动 F10） | `~28–32` | 骨干 / 先验粒度 / 损失 / QAT 一次同批对比；I 仿真器按 Test 实测分桶 |
+| 5 | G 部署分析（G1 读写量 + G3 Roofline 延迟估算）+ H 冻结 Test 出分与 H5 泛化 | `~18` | H4 Wilcoxon/Bootstrap 统计检验、J 图表与 LaTeX 写作 |
+| | **V3 跑完后剩余必做合计** | **~80–95 h** | 较原 220–275h 路线省下 >60% 重复训练（若双机并行 Stage B/E/F 可进一步缩短至 2 天内） |
 
 ---
 
@@ -173,90 +167,61 @@ flowchart LR
 
 ---
 
-## Stage C：V3 方法实现与快筛（P0，决定论文最终方法）
+## Stage C：V3 方法实现（已合入主干 ✅）
 
-> V3 全部实现；快筛的作用是**决定哪些写成贡献点**（显著有效）以及**确定最终超参**。快筛只看 Val。
+> **进度说明**：`C1–C9` 已全部合入 `arch_version="v3"` 主干并通过全流程试点与无头 GLES 3.2 验证（`reports/pilot_v3/`）；原 `C.2` 快筛由当前运行中的 V3 全量一次到位替代，对应消融验证并入 **Stage F**。
 
 ### C.1 实现清单（按 `idea3.md` 编号）
 
-- [ ] **C1 训练稳定性与真 FP16 QAT（`#301`、`#312.1`、`#313`、`#314`）** —— 作为实现细节，不单独作为贡献
-  - `models.py`（约 L121–L198）：`expand_1x1` 权重 Frobenius 归一化；`_compute_equivalent_weight_bias()` 外包 `autocast(enabled=False)` 强制 FP32；
-  - `train_multi_client_gpu.py`：等效核 L2 正则全阶段开启；loss / grad-norm Z-score 跳步（过去 50 步，`μ + 4.5σ` 或 `grad_norm > 5`）；全层 STE-FP16 QAT（每层等效核、偏置、phase bias、PReLU 斜率与层间激活）；`AdamW(fused=True)` + `torch.compile`；Phase C 学习率微重启 `8e-5 → 2e-6`、主保真项 `Charbonnier → L2`、独立 `ema_qat (0.992)`；多指标效用分选模 `U = PSNR + 0.12·VMAF-NEG − 60·E_temp`；
-  - `losses.py`：非对称边缘损失只在振铃区（拉普拉斯符号反转或越过局部极值包络）启用 2× 惩罚（约 L50–L76）；时域损失乘光度置信门控 `exp(-20·|Y_t − Warp(Y_{t-1})|)`（约 L197–L267）。
+- [x] **C1 训练稳定性与真 FP16 QAT（`#301`、`#312.1`、`#313`、`#314`）** —— 已实现于 `models.py` / `train_multi_client_gpu.py` / `losses.py`
+  - `models.py`：`expand_1x1` 权重 Frobenius 归一化；`_compute_equivalent_weight_bias()` 外包 `autocast(enabled=False)` 强制 FP32；
+  - `train_multi_client_gpu.py`：等效核 L2 正则全阶段开启；`AdaptiveSpikeGuard` 50 步 Z-score 跳步；全层 STE-FP16 QAT；`AdamW(fused=True)` + `torch.compile`；Phase C 学习率微重启 `8e-5 → 2e-6`、主保真项 `Charbonnier → L2`、独立 `ema_qat (0.992)`；`baked-FP16` 多指标效用分选模与 Top-5 Pareto Soup；
+  - `losses.py`：`LaplacianGatedAntiHaloEdgeLoss`（仅振铃区 2× 惩罚）与光度门控 `MultiHopTemporalLoss`。
 
-- [ ] **C2 训练数据重平衡（`#302`）** —— 只动 train
-  - 修正 Live 流 1.35× 重要性采样误加权（`train_multi_client_gpu.py` 约 L239–L242），改为按 `(codec, mode, crf_bucket)` 逆频次温度平衡采样（目标：`CRF ≤ 22` 占 ≥ 18%、`CRF ≥ 34` 占 ≥ 22%）；
-  - 从 train 源片选 200 段补编码 `CRF {18, 22, 35, 38, 40}`（x264/x265 × 540p/720p/1080p）；
-  - 新增 `scripts/data_governance/synth_screen_overlay.py`：在 80 段 train 视频上用**开源字体 + 随机语料 + 程序化布局**叠加字幕 / 弹幕 / UI，走标准编码流程，使屏幕类训练占比达 12–15%；**禁止**模仿 `synth_screen_val` 与 Test 中 SCC 序列的内容和版式；
-  - 对新增训练数据跑去重审计（对 val/test），`flagged_count = 0`。
+- [x] **C2 训练数据重平衡（`#302`）** —— **Stage 1 已跑完 ✅（`c7616ca`）**
+  - `research_core/dataset.py` 与 `train_multi_client_gpu.py`：按 `(codec, mode, crf_bucket)` 逆频次温度平衡采样 `compute_stratified_stream_weights()`；
+  - `scripts/data_governance/build_v3_supplement.py`：已仅针对 `split="train"` 生成 `4,180` 条增补流（200 段 `CRF 18–40` + `720p HEVC Live`/`x264 CRF 32` + 80 段独立矢量弹幕/UI 合成 `dedup=PASS` + 60 段 `NVENC`/二压 UGC/ISP 噪点），已归档云盘 `v3_supplement.tar`（`6,205.5 MB`）。
 
-- [ ] **C3 7D 先验 + K=4 HyperBasis 核基底（`#303`）** —— 候选贡献点（强化"可预折叠先验"）
-  - `research_core/dataset.py`：`encode_stream_prior_7d()`，新增 `rd_complexity = clamp(log_bpp_norm + 1.8·qp_norm − 1.1, −1, 1)` 与 `is_screen_content`；Dropout 规则保持无碰撞；
-  - `models.py`：每层（含 `tail`）维护 `W_0` + K 组 `ΔW_k`，系数网络 `α(p)`；正交惩罚 `L_ortho`；系数网络小方差非零初始化、独立参数组（`lr ×2`、`wd = 0`）；`bake_segment_prior()` 合成单套静态核；
-  - `fold_and_verify.py` / `pack_shader_weights.py`：基底折叠校验与包体统计（全档 < 500 KB，目标 < 350 KB）。
+- [x] **C3 7D 先验 + K=4 HyperBasis 核基底（`#303`）** —— 已实现并校验通过 ✅
+  - `research_core/dataset.py`：`encode_stream_prior_7d()`（含 `rd_complexity` 与 `is_screen_content`）；
+  - `models.py`：`HyperBasisConv3x3` + `V3HyperPriorModulator` + 正交惩罚 + 独立参数组 + `bake_segment_prior()`；
+  - `fold_and_verify.py` / `pack_shader_weights.py`：10 模型全校验 `fold=0.0`、`bake<1e-6`、`.bin 36–407 KB < 420 KB`。
 
-- [ ] **C4 QP 自适应软信任域防振铃钳位（`#304`）** —— 候选贡献点（0 MACs 抗 halo）
-  - `models.py`：输出 `y_raw = base + res` 后，以 LR 局部 3×3 极值 `[y_min, y_max]` 加先验驱动的 `δ(p)` 做软钳位（训练期平滑可导，部署期每分片 CPU 算一个标量 `delta_seg`）。
+- [x] **C4 QP 自适应软信任域防振铃钳位（`#304`）** —— 已实现于 `QPAdaptiveTrustClamp` ✅
+  - `models.py`：以 LR 局部 3×3 极值加先验驱动 `δ(p)` 做软信任域钳位，部署期 CPU 预计算 `baked_delta`。
 
-- [ ] **C5 零开销微架构（`#305`）**
-  - `models.py`：L/S 档无参长跳跃 `feat_last + α·feat_head + β·feat_mid`；相位偏置周期升级为 `16 // unshuffle_factor`（训练裁剪步长同步改为 16）；`Client-P` 双尺度沙漏拓扑（540p 浅层 → 270p 主干 → 回 540p → tail），作为可选 P 档拓扑。
+- [x] **C5 零开销微架构（`#305`）** —— 已实现于 `ClientSRNet(arch_version="v3")` ✅
+  - `models.py`：L/S 档无参长跳跃 `feat + skip_alpha·f_head + skip_beta·f_mid`；Mod-16 周期相位偏置 + D4 对称群；`Client-P` 双尺度沙漏拓扑（`540p: 23.91 GMACs`, `720p: 23.86 GMACs`）。
 
-- [ ] **C6 对齐 VMAF-NEG 的损失（`#307`）** —— 候选贡献点
-  - `losses.py`：Strict-FP32 四尺度可微 `VIF-NEG`（增益截断 `g ≤ 1.0`）替代 MS-SSIM；FFT 损失改为 `0.7·L1(log(1+|F|)) + 0.3·L1(归一化复数谱)`；QP 门控感知权重 `w_perc(QP) = clamp((QP−18)/14, 0.2, 1.25)`；逐块"不劣于双三次"铰链保底损失。
+- [x] **C6 对齐 VMAF-NEG 的损失（`#307`）** —— 已实现于 `losses.py` ✅
+  - `DifferentiableVIFNegLoss`（Strict-FP32 4 尺度 `g ≤ 1.0`）、`PhaseAwareFFTLoss`、QP 门控 `w_perc(QP)`、`BicubicNonRegressionMarginLoss`。
 
-- [ ] **C7 多帧上限教师与特征蒸馏（`#308`，P1，可跳过）**
-  - `research_core/upper_bound/models.py`：修复反向光流坐标错位（约 L168–L170；离线补算反向 RAFT 或前向软溅射反演）；`TANet` 去掉 `prior[:, :2]` 截断（约 L75）；`UpperBoundMultiFrameNet` 加逐帧包大小先验，T=7；
-  - 学生 `body[-1]` 训练期挂 `1×1` 投影头做特征蒸馏（导出时丢弃）；
-  - 同时作为 Stage E 的"多帧离线上限"对照（若跳过 E3 BasicVSR++，以此替代）。
+- [~] **C7 多帧上限教师与特征蒸馏（`#308`）** —— **代码已落地，`UB-540p` 正在 Stage 2 正式训练中 🔄**
+  - `research_core/upper_bound/models.py`：`invert_flow_soft_splat()` 修复反向光流坐标错位；`UpperBoundMultiFrameNet` 接入 `frame_rel_bits` 与 7D 先验，`T=7`；`FeatureProjectorDistillLoss` `1×1` 特征投影蒸馏；
+  - 兼作论文 Stage E 的同数据"多帧离线上限"对照（替代 `E3 BasicVSR++`）。
 
-- [ ] **C8 时域 Δt=4 约束（`#309`）**
-  - `losses.py`（约 L245）：由 `f2(4→2)`、`f2(2→0)` 合成 `f4(4→0)`，掩码取交集；高 QP 区时域目标向 `0.5·GT + 0.5·Teacher` 平滑（需 C7 教师，可选）。
+- [x] **C8 时域 Δt=4 约束（`#309`）** —— 已实现于 `MultiHopTemporalLoss(hop4_weight=0.20)` ✅
 
-- [ ] **C9 720p 产线准备（`#310` 前半）** —— 训练在 D2 执行
-  - 确认 `models.py` ×1.5 分支（约 L346）与 C3–C5 新组件兼容；`train_ta.py --res 720p` 可用。
+- [x] **C9 720p 产线准备（`#310` 前半）** —— `models.py` ×1.5、`UpperBoundMultiFrameNet(1.5×)` 亚像素头与 `train_multi_client_gpu.py --res 720p` 均已就绪并纳入 V3 总控流水线 ✅
 
-### C.2 快筛批次（Short 协议，S:prior + L:prior，2 seeds）
+### C.2 快筛批次（[-] 已由 V3 全量直跑 + Stage F 消融吸收，节省 ~30 GPU h）
 
-| 状态 | 批次 | 学生（同一次运行内同批对比） | 回答的问题 | GPU（估） |
-| :---: | :--- | :--- | :--- | :---: |
-| [ ] | **Q1-a** | V2 原样 / V2 + C1 | 稳定性修复收益（原训练分布） | ~5 h |
-| [ ] | **Q1-b** | V2 + C1 + C2 | 数据重平衡收益（重平衡分布，需单独运行） | ~5 h |
-| [ ] | **Q2** | 基于 Q1 最佳：+C3(7D) / +C3(7D+basis4) / +C4 / +C3+C4 | 先验增强与钳位收益（重点看 L 档先验是否转正） | ~7 h |
-| [ ] | **Q3** | 基于 Q2 最佳：+C6 VIF-NEG / +C6 保底损失 / +C5 长跳跃+模16 / +C8 Δt=4 | 损失与零开销骨干收益 | ~7 h |
-| [ ] | **Q4** | `Client-P` 原拓扑 vs 双尺度沙漏（仅 P 档） | P 档是否换拓扑 | ~6 h |
-
-- **纳入判据（写成贡献点）**：Val 上 2 seeds 均值 **≥ +0.05 dB PSNR-Y 或 ≥ +0.3 VMAF-NEG**，且 `E_temporal`、halo、任一 CRF 分组无显著退化，端侧约束（GMACs 不超档、包体 < 500 KB）不破。达不到判据但无害的改动，保留在方法中作为实现细节；有害的去掉。
-- **产出**：`reports/paper/C/screening_summary.json`、**`paper/configs/final_method.yaml`**（最终方法全部开关与超参）。
-
-- [ ] **C10 Short / Full 协议一致性检查**
-  - 用 Q1-a 的 V2 原样与最终方法各跑 1 次 Full（最终方法这次可直接作为 D1 seed 0），比较排序；若 Short 与 Full 排序不一致，Stage F 改用 Full 协议（GPU 预算 +60%，需相应砍其他项）。
-
-**Stage C GPU**：快筛 ~30 h；C7 ~25 h（可选）。
+- [-] 原 `Q1–Q4` 短程快筛已合并进当前 V3 全量主训；各组件的贡献验证统一在 **Stage F（Short 60-Epoch 一师多生消融矩阵）** 一次完成。
 
 ---
 
-## Stage D：最终方法全量训练（P0）
+## Stage D：最终方法全量训练（正在后台运行中 🔄）
 
-- [ ] **D1 540p → 1080p（×2）五档 Full 150 Epoch × 3 seeds**
-  - 学生：`L:noprior, L:prior, S:noprior, S:prior, P:prior`（与 V1/V2 对齐，可同表比较）；
-  - 运行草案：
-    ```bash
-    python3 -u research_core/train_multi_client_gpu.py --res 540p \
-        --students "L:noprior,L:prior,S:noprior,S:prior,P:prior" \
-        --config paper/configs/final_method.yaml --epochs 150 --seed {0,1,2} \
-        --ckpt-dir checkpoints/paper/D1 --log-dir logs/paper/D1
-    ```
-  - 教师：沿用 `ta_540p_best.pt`；若 C7 证明多帧教师显著更强，则换教师（必须在 D1 开训前决定）。
-  - **GPU**：~12 h × 3 ≈ 36 h（C1 提速后可能降到 ~8 h × 3）。
+- [~] **D1 540p → 1080p（×2）五档 V3 Full 150 Epoch**（`run_v3_graduation_pipeline.py --mode formal` Stage 3a 自动执行）
+  - 学生：`L:prior, L:noprior, S:noprior, S:prior, P:prior`；教师：`checkpoints/v3/ub_540p_best.pt`（当前 Stage 2 `UB-540p` 已跑至 Ep 10/45，Ep 9 已达 `29.654 dB`）；
+  - 输出：`checkpoints/v3/client_*_540p_*_{best,latest}.pt`、`logs/v3/`。
 
-- [ ] **D2 720p → 1080p（×1.5）**
-  - `TA-720p`：`python3 -u research_core/train_ta.py --res 720p --epochs 120`；验收：Val 显著高于 Lanczos 与 FSR1；
-  - 学生 `L/S/P × prior/noprior`，Full × 1 seed（时间允许补 seed）；数据已有 3,280 条 720p 训练流；
-  - **GPU**：~24 h。
+- [~] **D2 720p → 1080p（×1.5）**（`run_v3_graduation_pipeline.py --mode formal` Stage 2b + 3b 自动执行）
+  - 教师：`checkpoints/v3/ub_720p_best.pt`（`T=7` 多帧上限教师）；
+  - 学生：`L:prior, L:noprior, S:noprior, S:prior, P:prior`，Full 150 Epoch，直接读取基础湖 + `v3_supplement` 补齐后的 `720p` 全谱流。
 
-- [ ] **D3 折叠、打包与 Val 终版评测**
-  - `fold_and_verify.py`（折叠 / 先验烘焙误差 < 1e-5）→ `pack_shader_weights.py`（< 500 KB）→ Val 全帧评测（`--split val --max-frames 0`，新网格）。
-  - **验收**：全档 Val 指标不低于新网格下的 V2；540p 与 720p 均呈现 `P > S > L > FSR1 / Lanczos` 阶梯。
+- [~] **D3 折叠、打包与 Val 终版评测**（`run_v3_graduation_pipeline.py --mode formal` Stage 5–7 自动执行）
+  - `fold_and_verify.py` → `pack_shader_weights.py`（FP16 + INT8）→ `verify_compute_shader.py`（GLES 3.2）→ `eval_models_bdrate_and_badcases.py --baked-fp16`（540p & 720p），产出 `reports/v3/`。
 
 ---
 
@@ -326,10 +291,9 @@ flowchart LR
   - FSR1（EASU+RCAS）按其公开着色器的每像素 ALU 与纹理采样次数折算，作为工业基线参照。
   - **产出**：`reports/paper/G/complexity.json` → 论文 Table I / 复杂度列。
 
-- [ ] **G2 逐层 FP16 着色器算术仿真**
-  - 新建 `paper/scripts/fp16_shader_emulation.py`：在 PyTorch 中按着色器行为逐层模拟——权重与激活存储为 FP16、两种累加模式（FP16 累加 / FP32 累加）、边界 padding（clamp-to-edge）、PixelShuffle 索引；对最终部署模型在 Test 上计算与 FP32 输出的 PSNR，以及仿真输出的全部质量指标；
-  - 对比有 / 无 QAT（F6 的 `qat=0`）的仿真掉点。
-  - **验收**：FP16 累加模式下与 FP32 输出 PSNR > 50 dB，质量指标变化 < 0.05 dB / 0.1 VMAF-NEG。
+- [x] **G2 真实 OpenGL ES 3.2 Compute Shader 无头校验 & 逐层 FP16 对齐**
+  - **已落地超越原计划的真实执行校验**：`client_sdk/shaders/client_sr_v3.comp` + `client_sdk/verify_compute_shader.py` 通过 `libEGL.so.1 + libGLESv2.so.2` 编译真实 GLSL ES 3.2 Compute Shader 并在 SSBO 上执行，V3 10 模型均已实测与 PyTorch FP16 对齐 **`73.71–75.29 dB` PSNR**（`reports/pilot_v3/shader_verify.json`；正式 V3 权重将在 Stage 6a 自动复验至 `reports/v3/shader_verify.json`）；
+  - 若需对比有无 QAT 的半精度漂移（F6 的 `qat=0`），可补充 `paper/scripts/fp16_shader_emulation.py` 在 Test 全帧上报告与 FP32 的质量差（验收：< 0.05 dB / 0.1 VMAF-NEG）。
 
 - [ ] **G3 Roofline 延迟估算**
   - 用 G1 的 MACs 与读写字节，结合**公开 GPU 规格**（代表性移动 GPU 的 FP16 峰值吞吐与内存带宽，引用厂商或权威评测公开数据）计算 `t ≈ max(MACs×2 / (FLOPS_peak × η_c), Bytes / (BW × η_m))`，效率因子 `η` 取 30% / 50% / 70% 三档给出区间；
@@ -439,10 +403,10 @@ flowchart LR
 
 ---
 
-## P2 可选扩展（时间充裕再做）
+## P2 可选扩展（已纳入 V3 正式流水线或按需补充）
 
-- [ ] **X1 发送端双群体零劣化配方搜索（`#311`）**：修复 `sender_opt/search_shared_recipe.py` 的色域（`-color_range tv`）与假先验 Bug，在 ≥ 6 段 × x264/x265 上搜索 `aq-mode / deblock / psy-rd / SAO / 下采样核`，硬约束非 SR 用户 BD-rate ≤ 0；可写成附录。
-- [ ] **X2 色度 UV 恢复（`#312.3`）**：冻结 Y 主干训练 `YGuidedChromaHead` 15 轮，报 PSNR-U/V。
-- [ ] **X3 内容自适应 Sidecar 赛道（`#312.4`）**：336 B / 2s 参数**计入码率**后计算 BD-rate，单独分榜。
-- [ ] **X4 Seam-3DLUT（`#306`）**：L 档专项，若 ≥ +0.1 dB 可并入方法。
-- [ ] **X5 多指标 Pareto Model Soup 网格搜索（`#312.2` 的扩展）**。
+- [~] **X1 发送端双群体零劣化配方搜索（`#311`）**：`research_core/sender_opt/search_shared_recipe.py` 已修复 `-color_range tv` 与真实先验，将在 Stage 6b 自动运行。
+- [~] **X2 色度 UV 恢复（`#312.3`）**：`research_core/train_chroma_head.py` 已支持 `540p×2` & `720p×1.5`，将在 Stage 4 自动训练并导出 `.bin`。
+- [~] **X3 内容自适应 Sidecar 赛道（`#312.4`）**：`research_core/sender_opt/optimize_hot_vod_sidecar.py` 已落地（`336 B / 2s` 计入总码率），将在 Stage 6c 自动评测。
+- [x] **X4 Seam-3DLUT（`#306`）**：已集成至 V3 `Client-L`（`models.py`），如需验证其消融增益可并入 Stage F。
+- [x] **X5 多指标 Pareto Model Soup（`#312.2`）**：已集成至 `train_multi_client_gpu.py` (`apply_v3_qat_model_soup`)，以 `baked-FP16` 多指标效用分挑选最优融合权重。

@@ -2,6 +2,8 @@
 
 整理日期：2026-11-16
 
+> **补充提示（云端保活协同）**：本机 `ControlMaster` 仅负责 Mac 多终端与 `colab-dsh` 共用同一 SSH 隧道；Colab 容器侧防止 ~2h `kernels=0` 闲置回收仍需在连接实例后运行 [`keep_alive.ipynb`](./keep_alive.ipynb)（选择 `http://172.28.0.12:9000`），详见 [`COLAB_OPS.md`](./COLAB_OPS.md)。
+
 ## 1. 目标与原理
 
 目标是在这台 Mac 的多个终端中，同时连接同一个 `colab-pro6000` 实例，并让 DSH 网页转发复用这条连接。

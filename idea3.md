@@ -1,10 +1,9 @@
 # video-chaofen（CodecSR-Client）V3 终局诊断与「一轮毕业」全量攻坚总纲（`idea3.md`）
 
 > **文档定位与演进坐标**：
-> - [`idea.md`](./idea.md)（`Idea #001 – #002`）：已解决 Stage 4 **单师多生共享前向 + 全内存 MP4 / 全显存 RAFT 常驻引擎**，将多模型 150 轮联合蒸馏压缩至单实例周期内完成；
-> - [`idea2.md`](./idea2.md)（`Idea #003 – #021`）：核心微架构与损失升级（`SeqECBRepConv2d`、5D 先验 CPU 预折叠、`bicubic+PReLU`、模 8 相位偏置、小波高频蒸馏、防过冲边缘 + FP32 MS-SSIM、`T=5` 时域损失、Phase C + QAT + Dual-EMA Soup）已在 `arch_version="v2"` 全面落地，并已于 **`2026-11-17 04:54:09 UTC` 零报错完成 150 轮联合蒸馏及 Stage 5–7 重参数化折叠、`<500 KB` 着色器打包、64 流率失真审计与 ABR 仿真**（Git 提交 [`da4a7e4`](file:///root/workspace/video-chaofen/logs/auto_pipeline.log) / `8349d2e`）；
-> - **本文档 `idea3.md`（`Idea #301 – #320`）**：在 V1/V2 源码逐行审计、[`reports/round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json) 与 V2 终局报告 [`reports/round2_v2_badcase_and_bdrate.json`](./reports/round2_v2_badcase_and_bdrate.json) 全量对账、以及二次全仓与底层流清单 [`manifests/streams.jsonl`](./manifests/streams.jsonl) 深挖基础上，完整收敛出 **十大深层病根会诊 + 二十大攻坚方案（`#301 – #320`）+ 两条互斥化合铁律 + V3 五层「一轮毕业·不再补训」终极满配总纲**。
-> - 位于项目根目录的 `*.md` 文件会被 `colab_sync.sh` 自动实时同步备份至 Google Drive。
+> > - [`idea.md`](./idea.md)（`Idea #001 – #002`）：已解决 Stage 4 **单师多生共享前向 + 全内存 MP4 / 全显存 RAFT 常驻引擎**；
+> > - [`idea2.md`](./idea2.md)（`Idea #003 – #021`）：V2 150 Epoch 联合蒸馏与 Stage 5–7 已于 `2026-11-17 04:54:09 UTC` 零报错收官（`da4a7e4` / `8349d2e`）；
+> > - **本文档 `idea3.md`（`Idea #301 – #320`）**：V3 全部核心架构、损失、增广、着⾊器、编码寻优与多帧上限教师代码已合入主干（`arch_version="v3"`），通过全套试点与无头 OpenGL ES 3.2 验证（`reports/pilot_v3/`）；**目前（`2026-11-17`）已完成 Stage 1 增补流生成与云盘归档（`c7616ca`），正式 V3 7 阶段全量流水线（[`scripts/run_v3_graduation_pipeline.py`](./scripts/run_v3_graduation_pipeline.py) `--mode formal`）正在运行 Stage 2 多帧上限教师训练中**。
 
 ---
 
@@ -453,21 +452,20 @@
 | **4. 损失、QAT 与选模层**<br>*(消除掉点/阴跌/漏选)* | ① `SeqECB` 串联支路谱归一化 + 全程 Strict-FP32 核融合 + 全阶段核正则 + Z-Score 熔断 + `torch.compile + fused AdamW`（**#301, #312**）；<br>② **Strict-FP32 四尺度可微 `VIF-NEG (g≤1)`** + 复数相位 FFT + 拉普拉斯二阶门控无偏边缘损失 + QP 自适应感知退火 + **逐块双三次不退化铰链损失** + **光度置信门控 `Δt∈{1,2,4}` 时域损失**（**#307, #309, #313**）；<br>③ Phase C 保持 `p=192` 做学习率微重启切 `Pure L2 + VIF-NEG` + 独立 `ema_qat`，**直接以「折叠+烘焙+真 IEEE-754 FP16」部署态跑验证与 Top-5 单纯形 `Model Soup` 选模**（**#314, #319**）。 |
 | **5. 端云协同与大满贯交付**<br>*(打穿 25%+ 省流闭环)* | ① 修复 `sender_opt` 色域与先验 Bug，产出 `x264 / x265 (no-sao/低 rdoq)` 双群体零劣化共享配方（**#311**）；<br>② 落地可执行 `.comp` 着色器源码逐像素对齐校验 + 移动端 NPU `INT8` 包导出 + Top-10% 热片 **`336B/2s` 实例外挂独立赛道**（计入码率）（**#312, #320**）；<br>③ 补齐零泄漏外部 `Test` 盲测集与 `CRF 18 / 42` 端点，完整输出 `VMAF-NEG`、`VMAF-Phone`、`PSNR-Y/U/V`、`$E_{\text{temporal}}$`、PCHIP/Akima 双核验与 **「三桶复杂度 × 设备档位」真实 Trace ABR 省流报告**（**#310, #320**）。 |
 
-### 11.2 分步实施作战路线图
+### 11.2 分步实施作战路线图与当前状态
 
-1. **Step 0：V2（150 轮）收官归档与全量对账（已完成 ✅）**
-   - V2 150 轮 Stage 4–7 已于 `2026-11-17 04:54:09 UTC` 零报错收官并同步 Git / Google Drive，产出 [`round2_v2_badcase_and_bdrate.json`](./reports/round2_v2_badcase_and_bdrate.json)、[`export_fold_summary.json`](./reports/export_fold_summary.json)、[`shader_pack_summary.json`](./reports/shader_pack_summary.json) 与 [`abr_sim_summary.json`](./reports/abr_sim_summary.json)，完成本文第二节全部 V1 vs V2 对账与病根锁定。
-2. **Wave 1：全仓代码除虫 + 合规双倍率补库 + 双倍率多帧上限导师开炉**
-   - **代码一次性改造**：合并落地 **`Idea #301, #303, #304, #305, #306, #307, #308, #309, #311, #312.1, #313, #314, #316, #317, #318, #319`** 全套稳态、损失、D4 增广、7D `HyperBasis`、沙漏、`Q_step` 防振铃、Phase C 微重启与真机 FP16 选模闭环；通过 `test_infra_and_models.py` 数值与算力/包体红线单元测试；
-   - **合规双倍率补流（严守仅操作 `train` 源片！）**：落地 **`Idea #302 + #315`**，补全 `540p & 720p` 的 `HEVC Live`、`CRF 18–40` 端点、15% 编码感知矢量弹幕/UI 流与 10% `NVENC`/UGC 流，同步完成光流预计算与 `dedup_audit` 零重合核验；
-   - **双倍率多帧上限导师训练**：训出 **`540p (×2)` 与 `720p (×1.5)` 双倍率 `30.3+ dB` 双向多帧上限教师**（同步升级 720p 亚像素单帧/多帧头）。
-3. **Wave 2：30 轮快速校验 + V3 双倍率十模型联合满配决战 + 全彩 `UV` 微调**
-   - 先跑短程校验确认 7D 先验在 `CRF 22 HEVC` 彻底消除反噬、屏幕序列 `halo < 0.04`、`Model Soup / ema_qat` 正确在 QAT 末期选出 `best.pt`；
-   - 一炉拉满 **`540p (×2)` 五档学生** + 一炉拉满 **`720p (×1.5)` 五档学生**，每炉收官后自动冻结主干 15 轮训完 **`YGuidedChromaHead` 全彩 `UV` 头**。
-4. **Wave 3：端云编码配方、可执行着色器导出与冻结 `Test` 盲测终考大满贯**
-   - 运行修复后的 `sender_opt` 帕累托寻优产出 `x264 / x265` 双群体零劣化共享配方；
-   - 完成全系 10 模型 `SeqECB` 折叠、`.comp` 计算着色器逐像素对齐校验、NPU `INT8` 导出、`VMAF-NEG + VMAF-Phone + PSNR-Y/U/V` 与 **三桶内容复杂度 × 设备档位真实 ABR 省流仿真**（激活 `24%~35%` 流码率节省）；
-   - 在**完全冻结的零泄漏外部 `Test` 盲测集（扩展至 `≥ 24–30` 段）** 上一次性出分，并单独分列评估 Top-10% 热片 `336B/2s` 实例外挂独立赛道，完成项目彻底毕业！
+1. **`[x]` Step 0：V2（150 轮）收官归档与全量对账（已完成 ✅）**
+   - V2 150 轮 Stage 4–7 已于 `2026-11-17 04:54:09 UTC` 零报错收官并同步 Git / Google Drive。
+2. **`[x]` Wave 1 代码改造与全流程试点验收（已完成 ✅）**
+   - **`Idea #301–#320` 全仓代码改造与单元测试**：已完成（`models.py`、`losses.py`、`dataset.py`、`upper_bound/models.py`、`train_upper_bound.py`、`train_multi_client_gpu.py`、`train_chroma_head.py`、`client_sr_v3.comp`、`verify_compute_shader.py`、`search_shared_recipe.py`、`optimize_hot_vod_sidecar.py`、`simulate.py` 等），并通过全流程试点验证（`reports/pilot_v3/`，10 模型 `fold=0.0`、`bake<1e-6`、GLES 3.2 `73.7–75.3 dB`）。
+3. **`[x]` Wave 1.5 合规双倍率补库 Stage 1（已完成 ✅，`c7616ca`）**
+   - 仅操作 `split="train"` 源片生成 `4,180` 条 V3 增补训练流（`manifests/v3_supplement_streams.jsonl`），逐段 `dedup=PASS`，并已原子归档云盘 `dataset/compact_shards/v3_supplement.tar`（`6,205.5 MB`）。
+4. **`[~]` Wave 2 V3 正式全量流水线执行中（`run_v3_graduation_pipeline.py --mode formal`，🔄 进行中）**
+   - **Stage 2（进行中 🔄）**：训练 `540p (×2)` 与 `720p (×1.5)` 双倍率 `T=7` 双向多帧上限教师（`UB-540p` Ep 9 已达 `29.654 dB`）；
+   - **Stage 3–4（排队 🔄）**：一炉拉满 `540p` 五档学生（150 轮 + `--compile` + QAT + Soup）+ 一炉拉满 `720p` 五档学生 + 双倍率 `YGuidedChromaHead` 全彩微调。
+5. **`[ ]` Wave 3：端云编码配方、可执行着色器导出与论文补实验（[`paper/list.md`](./paper/list.md)）**
+   - 自动收官 Stage 5–7（FP16+INT8 导出、GLES 3.2 校验、修复后 `sender_opt`、`336B/2s` 热片赛道、双倍率评测与三桶 ABR 省流仿真）；
+   - 随后按 [`paper/list.md`](./paper/list.md) 扩充零泄漏外部 `Test` 盲测集（`≥ 24` 段）+ 补 `CRF 18 / 42` 端点、补齐同算力 SOTA 轻量基线与消融表，在冻结 `Test` 上一次性出分。
 
 ---
 

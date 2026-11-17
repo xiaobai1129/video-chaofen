@@ -1,13 +1,13 @@
 # CodecSR-Client 论文筹备文档：顶刊顶会综述 · 论文框架 · 待补实验清单
 
-> **文档定位**：基于本仓库截至 `8349d2e`（V2 全量 150 Epoch 收官 + `idea3.md` V3 诊断）的全部实测产物，为投稿 **SCI 一区期刊**（已确定首投 IEEE TCSVT）准备的调研与论文框架文档。
-> - **第一部分**：相关顶刊顶会文献综述（按研究脉络分 8 组，标注与本工作的关系与差异）；
-> - **第二部分**：论文定位、目标期刊与大致框架（含标题候选、摘要草稿、贡献点、章节-数据映射、图表规划）；
-> - **第三部分**：现有实测结果盘点（可直接进论文的数据）；
-> - **第四部分**：待补实验索引（完整清单见 [`list.md`](./list.md)）；
+> **文档定位**：基于本仓库演进至 **`main @ c7616ca`（V2 150 Epoch 收官 + V3 全栈代码实现、无头 GLES 3.2 着色器验证与正式 7 阶段训练运行中）** 的全部实测产物，为冲刺 **SCI 一区 Top（首投 IEEE TCSVT）** 与稳保 **高对口中科院二区（IEEE TBC / TCE / ACM TOMM）** 准备的调研与论文框架文档。
+> - **第一部分**：相关顶刊顶会文献综述（按研究脉络分 10 组，标注与本工作 V3 的关系与差异）；
+> - **第二部分**：论文定位、目标期刊与 V3 论文框架（含标题候选、摘要草稿、贡献点、章节-数据映射、图表规划）；
+> - **第三部分**：现有实测结果盘点（V1/V2 全量结果 + V3 全矩阵折叠/打包/GLES 3.2 着色器对齐数据）；
+> - **第四部分**：待补实验索引（精简版单卡路线见 [`list.md`](./list.md)）；
 > - **第五部分**：学术诚信与风险提示。
 >
-> ⚠️ **引用说明**：下列文献的作者/年份/会议信息依据公开资料整理，正式写作前请逐条在 Google Scholar / DBLP 核对 BibTeX，并补充 **2025–2026 年最新**的同方向论文（尤其 CVPR/ICCV/ECCV 2025、TCSVT/TMM 2025–2026 的压缩视频超分与端侧超分工作），以免审稿人质疑文献陈旧。
+> ⚠️ **引用说明**：下列文献的作者/年份/会议信息依据公开资料整理，正式写作前请逐条在 Google Scholar / DBLP 核对 BibTeX，并补充 **2025–2026 年最新**的同方向论文（尤其 CVPR/ICCV/ECCV 2025、TCSVT/TMM/TBC 2025–2026 的压缩视频超分、JVET NNPF 与端侧超分工作），以免审稿人质疑文献陈旧。
 
 ---
 
@@ -69,7 +69,7 @@ flowchart LR
 | Zhang et al., *ECBSR: Edge-oriented Convolution Block for Real-time SR on Mobile* | ACM MM 2021 | 多分支（含 Sobel/Laplacian）训练期重参数化 → 单 3×3 卷积 | **我们 `SeqECBRepConv2d` 的直接前身**；差异：我们增加 1×1→3×3 串联扩维分支、Identity+Laplacian 分支、全层覆盖 head/body/tail、核空间融合前向（省 ~6× 激活显存）、并与先验预折叠联合 |
 | Ding et al., *RepVGG* / *DBB (Diverse Branch Block)* | CVPR 2021 / CVPR 2021 | 结构重参数化通用范式 | 理论基础 |
 | Ayazoglu, *XLSR* | CVPRW 2021 (MAI) | 量化鲁棒的极轻 SR | 端侧量化鲁棒性参照（我们用 STE-FP16 QAT） |
-| Ignatov et al., *Real-Time Video Super-Resolution on Smartphones, Mobile AI 2021 Challenge* | CVPRW 2021 | 真机 NPU/GPU 实时视频 SR 挑战 | 审稿人关注端侧延迟；我们不做真机，改用算子兼容性 + FP16 仿真 + Roofline 估算论证（`list.md` Stage G） |
+| Ignatov et al., *Real-Time Video Super-Resolution on Smartphones, Mobile AI 2021 Challenge* | CVPRW 2021 | 真机 NPU/GPU 实时视频 SR 挑战 | 审稿人关注端侧延迟；我们虽不做真机压测，但已实现真实 **OpenGL ES 3.2 Compute Shader (`client_sr_v3.comp`)** 并通过无头 `EGL` 逐像素对齐（`> 73 dB`）+ FP16/INT8 打包 + Roofline 延迟区间估算（`list.md` Stage G） |
 | Wan et al., *SPAN: Swift Parameter-free Attention Network* | CVPRW 2024 (NTIRE 2024 ESR 冠军) | 无参注意力 + 重参数化 | **必须对比的最新高效 SR 基线**；`idea3 #305` 的长跳跃设计参考 |
 | Jo & Kim, *SR-LUT* / Li et al., *MuLUT* / Ma et al., *SPLUT* | CVPR 2021 / ECCV 2022 / ECCV 2022 | 查找表实现超分 | 极低算力路线参照；`idea2 #013 / idea3 #306 Seam-3DLUT` 的出发点 |
 | Bilecen & Ayazoglu, *Bicubic++* | CVPRW 2023 | 面向极致速度的 SR | 极轻档对比 |
@@ -151,104 +151,83 @@ flowchart LR
 
 ### 2.1 目标期刊建议（以投稿当年中科院分区 / JCR 分区为准）
 
-| 梯队 | 期刊 | 匹配理由 | 难度与要求 |
-| :--- | :--- | :--- | :--- |
-| **✅ 首投（已确定）** | **IEEE Transactions on Circuits and Systems for Video Technology (TCSVT)** | 视频编码 + 超分 + 系统的主阵地；ViSTRA 等同类工作发表于此；离线 RD / 消融 / 复杂度分析即可支撑，不强制真机与主观实验 | 需完整 RD 对比、消融、复杂度分析 |
-| 转投 | **IEEE Transactions on Multimedia (TMM)** | 多媒体系统 + 流媒体 + 端侧，强调系统完整性与 QoE | 通常期待主观实验，本工作不做，作为被拒后转投选项 |
-| 冲刺 | **IEEE Transactions on Image Processing (TIP)** | 方法创新要求高 | 需更强的方法学创新（如 V3 的 HyperBasis 预折叠 + VIF-NEG 损失）与大规模 SOTA 对比 |
-| 备选 | **IEEE Transactions on Broadcasting (TBC)** | 广播/流媒体分发、码率阶梯、CDN 节省高度契合 | 偏工程，需 ABR 与比特节省数据 |
-| 保底 | Pattern Recognition / Expert Systems with Applications / Engineering Applications of AI / Knowledge-Based Systems | JCR Q1，接收面广 | 需在方法叙述上更"算法化" |
+| 梯队 | 期刊 | 中科院参考分区 | 匹配理由与投稿策略 |
+| :--- | :--- | :---: | :--- |
+| **✅ 冲刺一区（首投）** | **IEEE Transactions on Circuits and Systems for Video Technology (TCSVT)** | **一区 Top** | 视频编码 + 超分 + 流媒体系统的主阵地；ViSTRA 等同类工作发表于此；完整 BD-rate、消融、GLES 3.2 验证与 Roofline 估算即可支撑，不强制真机压测与主观实验 |
+| **高配冲刺** | **IEEE Transactions on Image Processing (TIP)** | **一区 Top** | 若 V3 的 7D `HyperBasis` 预折叠 + 可微 `VIF-NEG` 损失 + `T=7` 蒸馏在同算力 SOTA 上拉开显著代差，可考虑冲刺 |
+| **✅ 黄金二区（高契合主力备选）** | **IEEE Transactions on Broadcasting (TBC)** | **二区** *(JCR Q1)* | 视频编码、码率阶梯、VMAF-NEG、ABR 流媒体分发**绝对对口期刊**；对共享 CDN 档位 + 双群体约束 + 离线仿真高度认可，不强制主观实验 |
+| **黄金二区（端侧/消费电子）** | **IEEE Transactions on Consumer Electronics (TCE)** | **二区** | 极契合“系统硬解兼容性 + `< 420 KB` OpenGL ES 3.2 着色器 + NPU INT8 + Roofline 可部署分析”，审稿周期较快 |
+| **二区多媒体/视频专刊** | **ACM TOMM** / **Signal Processing: Image Communication** / **JVCIR** | **二区 / 三区** | 多媒体系统与视频编码老牌期刊，可作为 TBC 之后的稳妥备选 |
+| **谨慎考量** | **IEEE TMM** *(一区 Top)* | **一区 Top** | 同样偏多媒体系统但通常期待用户主观实验，且对无主观实验稿件门槛高于 TCSVT/TBC |
 
-> **决定**：首投 **IEEE TCSVT**。理由：本工作只做数据集训练与离线仿真（无真机、无主观实验），TCSVT 对"编码感知方法 + 完整 RD 评测 + 复杂度分析"类工作接受度最高；TMM 通常期待主观实验，TMC 需要真机数据，均不作首投。若 V3 方法增益非常显著可改投 TIP；被拒后转 TMM / TBC。
+> **投稿策略**：先以 **IEEE TCSVT（冲刺一区）** 为首选；若更求稳或根据 V3 终局同算力 SOTA 差距选择二区路线，**IEEE TBC / IEEE TCE** 是最契合本课题的黄金二区期刊。
 
 ### 2.2 标题候选
 
-1. **CodecSR: Prior-Baked Re-parameterizable Super-Resolution for Bandwidth-Efficient Client-Side Video Streaming on Mobile GPUs**
-2. *Zero-Overhead Codec-Aware Super-Resolution for Shared-Ladder Adaptive Video Streaming*
-3. *Segment-Prior Folding: Real-Time Compression-Aware Video Super-Resolution under Shared CDN Ladders*
-4. 中文工作名：**面向共享码率阶梯的端侧零开销编码感知实时视频超分辨率**
+1. **CodecSR: Segment-Prior Basis Folding and Codec-Aware Super-Resolution for Shared-Ladder Video Streaming**
+2. *Zero-Overhead 7D Codec-Prior Kernel Folding for Real-Time Client Video Super-Resolution on Mobile GPUs*
+3. *Baked-Basis Super-Resolution: Bridging Hardware-Decoder Streaming and Stateless Shader Execution*
+4. 中文工作名：**面向共享码率阶梯的端侧零开销分片先验核折叠实时视频超分辨率**
 
-### 2.3 摘要草稿（英文，待补实验后更新数字）
+### 2.3 摘要草稿（V3 全栈版，待补终局 Test 数字）
 
-> Client-side super-resolution (SR) promises to trade abundant terminal GPU cycles for scarce CDN bandwidth by streaming low-resolution renditions and restoring 1080p on the device. However, practical deployment faces three coupled constraints that existing compressed-video SR methods ignore: (i) mobile hardware decoders expose neither motion vectors nor block-level QP maps, (ii) the per-frame budget on mobile GPUs only admits stateless, single-frame plain convolutions of a few GMACs, and (iii) CDN renditions must be shared with legacy non-SR viewers. We present **CodecSR**, a codec-aware client SR framework built around three ideas. First, a **collision-free segment-level codec prior** (QP, codec, rate-control mode, bits-per-pixel) delivered via the streaming manifest modulates every layer, and is **algebraically pre-folded into static convolution weights on the CPU once per 2-s segment**, yielding codec awareness with zero per-frame modulation cost. Second, a **codec-structure-aware re-parameterizable backbone** combines five-branch sequential edge-oriented blocks with a learnable macroblock-phase bias and collapses exactly into a plain 3×3 convolutional chain. Third, a **one-teacher multi-student distillation** scheme with Haar-wavelet high-frequency confidence distillation, an asymmetric anti-halo edge loss and a multi-hop occlusion-aware temporal loss computed from offline optical flow trains a family of L/S/P models (1.6–29.4 GMACs, 26–141 KB FP16) in a single run. On H.264/HEVC VOD and live-VBV streams, CodecSR reduces the bitrate required to match native-1080p VMAF-NEG by up to **21.4%** and outperforms Lanczos and AMD FSR 1.0 by **up to 22.6% / 4.9 VMAF-NEG**, while simultaneously improving PSNR-Y and temporal stability and reducing overshoot halos. [Estimated on-device latency (roofline) and trace-driven ABR bandwidth saving TBD.]
+> Client-side super-resolution (SR) trades abundant terminal GPU cycles for scarce CDN bandwidth by streaming lower-resolution renditions and restoring 1080p on-device. However, practical deployment is bounded by three coupled constraints ignored by conventional compressed-video SR: (i) mobile hardware decoders conceal motion vectors and block-level QP maps, (ii) per-frame shader budgets prohibit multi-frame recurrence, optical flow, or large attention matrices, and (iii) CDN renditions must remain shared with legacy non-SR viewers. We present **CodecSR (V3)**, a stateless, single-frame client SR framework spanning `540p→1080p (×2)` and `720p→1080p (×1.5)` across L/S/P device tiers (`1.6–23.9 GMACs`, `36–407 KB` FP16). First, a **collision-free 7D segment-level codec prior** (`QP`, codec, rate-control mode, bits-per-pixel, RD complexity, screen flag) modulates full-stack **$K=4$ orthogonal spatial kernel bases (`HyperBasis-Conv3x3`)** and is **algebraically pre-folded into a single static 3×3 convolution per layer on the CPU once per 2-s segment**, achieving content- and rate-adaptive filtering with zero runtime modulation MACs. Second, a **codec-structure-aware re-parameterizable backbone** integrates norm-decoupled five-branch `SeqECB` blocks, a **Mod-16 macroblock/CTU phase bias**, a 2-scale stateless hourglass for the P-tier, an optional `Seam3DLUT` hardware-texture branch for the L-tier, and a **QP-adaptive soft trust-region clamp** that eliminates text ringing halos at `0` convolution MACs. Third, we distill students from a **packet-size-aware T=7 bidirectional multi-frame teacher** via feature-projection and Haar-wavelet KD, paired with a **strict-FP32 differentiable 4-scale VIF-NEG loss**, `D4` block-grid-preserving augmentation, and **baked-FP16 QAT + Pareto Model Soup**. Executed natively in compiled **OpenGL ES 3.2 compute shaders** (`> 73 dB` pixel alignment vs. PyTorch FP16), CodecSR jointly improves `BD-rate (VMAF-NEG)`, `PSNR-Y`, temporal stability, and ringing halos while unlocking bucketed SR-aware ABR traffic savings under zero cache splitting. [Final frozen Test BD-rate, SOTA comparison, and trace-driven ABR savings TBD.]
 
-### 2.4 核心贡献点（Contributions，写作时控制为 3–4 条）
+### 2.4 核心贡献点（V3 Contributions，控制为 4 条）
 
 | # | 贡献 | 已有证据 | 需补证据 |
 | :---: | :--- | :--- | :--- |
-| **C1** | **问题建模与诚实评测协议**：形式化"系统硬解 + 单帧着色器 + 共享档位 + 双群体不退化"约束下的端侧压缩视频超分问题；建立按 `source_content_id` 隔离、pHash+SSIM 去重的无泄漏数据协议与"VMAF-NEG BD-rate + PSNR-Y + $E_{\text{temporal}}$ + halo"联合评测 | `dataset_manifest.json`、`dedup_audit.json`（0 flagged）、`eval_models_bdrate_and_badcases.py` | 冻结 Test 集全量评测、LPIPS / DISTS / tOF 等多指标 |
-| **C2** | **可预折叠分片级编码先验（Pre-Foldable Segment Prior, PFSP）**：5D 无碰撞先验 + 全层仿射调制，在 CPU 每分片一次精确折叠进卷积核，0 FiLM MACs/frame | 折叠误差 `≤1.01e-6`；V2 `S:prior` 对比 `S:noprior`：`+0.069 dB / +0.27 VMAF-NEG / BD-rate(vs 1080p) -13.56% vs -11.22%` | 先验粒度消融（无/分片/逐帧）、先验错配鲁棒性、与 per-frame FiLM / CAVSR 式盲估计对比 |
-| **C3** | **编码结构感知重参数化骨干**：5 分支 `SeqECBRepConv2d`（3×3、1×1→3×3、1×1、1×1→Sobel、Identity+Laplacian）+ 模 8 宏块相位偏置 + bicubic 残差底座 + PixelUnshuffle 空间折叠，L/S/P 三档 | 折叠误差 `0.0`；全档 `.bin 26–141 KB`；V1→V2 全档提升 | **逐组件消融**、与 ECBSR / RepVGG / SPAN / RLFN 同算力对比 |
-| **C4** | **一师多生频域-时域蒸馏训练框架**：共享 TA-Net 单次前向同时蒸馏 5 个学生；Haar 小波高频置信蒸馏 + 非对称防过冲边缘损失 + 多跳遮挡感知时域损失 + 三阶段课程 + STE-FP16 QAT + Dual-EMA Soup | V2 150 Epoch 全档收敛；halo 下降、$E_{\text{temporal}}$ 下降 | 逐损失消融；一师多生 vs 独立训练（精度与耗时）|
-| （C5，可选） | **SR 感知 ABR 与部署可行性仿真**：设备分档 × 内容复杂度动态等效质量阶梯；算子兼容 + FP16 仿真 + Roofline 估算 | 当前 ABR 仿真 `0.0%` 节省（静态单均值阶梯） | **必须补**：内容分桶 ABR 仿真 + 部署可行性仿真（不做真机） |
+| **C1** | **问题建模与防泄漏诚实评测体系**：形式化“系统硬解 + 单帧着色器 + 共享档位 + 双群体不退化”工业约束；建立按 `source_content_id` 隔离、pHash+SSIM 零重合数据协议与 `VMAF-NEG / VMAF-Phone / PSNR-Y / E_temporal / halo` 多维诚实评测 | `dataset_manifest.json`、`dedup_audit.json`、`v3_supplement_streams.jsonl`（`dedup=PASS`）、`eval_models_bdrate_and_badcases.py` | 扩充冻结 Test（`≥ 24` 段）、补 `CRF 18/42` 端点、LPIPS / DISTS / tOF |
+| **C2** | **7D 分片先验正交核基底预折叠（`HyperBasis-Conv3x3`）与零开销防振铃钳位**：从 V2 标量通道仿射跃升为全栈（含 `tail`）$K=4$ 正交空间核基底每 2s CPU 预折叠（0 运行时调制 MACs）+ 基于 $Q_{\text{step}}$ 的局部邻域软包络钳位 | 全 10 模型 `fold=0.0`, `bake<1e-6`, `.bin 36–407 KB < 420 KB` | 先验维度/基底数消融（7D+Basis4 vs 5D+ScalarFiLM vs none）、先验扰动曲线 |
+| **C3** | **编码结构感知可折叠骨干与双端执行校验**：范数解耦 5 分支 `SeqECB` + 模 16 宏块/CTU 相位 + `SPAN-Lite` 长跳跃 + `P` 档双尺度沙漏 + 真实编译 **OpenGL ES 3.2** `.comp` 计算着色器与 NPU `INT8` 包 | V1→V2 全档净胜；V3 `client_sr_v3.comp` 无头 `EGL` 校验 `73.7–75.3 dB` | **逐组件消融**、同算力 SOTA 基线（ESPCN/ECBSR/RLFN/SPAN）对比、Roofline 延迟估算 |
+| **C4** | **`T=7` 多帧包长先验蒸馏、`VIF-NEG` 对齐损失与三桶 SR 感知 ABR 闭环**：软溅射反向光流修复的多帧教师 + 特征/小波蒸馏 + 可微 `VIF-NEG (g≤1)` + 光度门控 `Δt∈{1,2,4}` 时域损失 + `baked-FP16` QAT/Soup + 双倍率三桶 ABR | `UB-540p` 教师 Ep 9 已达 `29.654 dB`（超上代 TA-Net）；V3 正式全量 Stage 2–7 运行中 | V3 正式 540p/720p 终局分数、三桶 ABR 真实 Test 省流闭环、蒸馏/损失消融 |
 
-### 2.5 论文章节框架与数据映射
+### 2.5 论文章节框架与数据映射（V3 版）
 
-> 图例：✅ 已有可用数据 · ⚠️ 部分已有需扩充 · ❌ 尚缺需补实验
+> 图例：✅ 已有可用数据 · 🔄 V3 正式全量训练运行中 · ⚠️ 部分已有需扩充 · ❌ 尚缺需补实验
 
 #### I. Introduction（约 1.5 页）
-- 背景：CDN 下行成本、低分下发 + 端侧超分的工业实践；
-- 三大约束（硬解无 MV/QP、端侧单帧着色器预算、共享档位与存量终端）；
-- 现有方法不足（1.11 节四点 Gap）；
-- 本文方法概述 + Fig.1（系统总览：服务端编码→Manifest 先验→CDN→客户端硬解→CPU 分片折叠→GPU 着色器→上屏）；
-- 贡献列表 C1–C4。
+- 背景：CDN 下行成本、低分下发 + 端侧超分；三大硬约束与 1.11 节四点 Research Gap；V3 方法与 Fig.1 系统总览；贡献 C1–C4。
 
 #### II. Related Work（约 1.5 页）
-- A. Compressed video enhancement & compressed VSR（1.1–1.3）；
-- B. Efficient and on-device SR（1.4）；
-- C. Conditional modulation and distillation（1.5–1.6）；
-- D. Neural-enhanced video streaming（1.8–1.9）。
+- A. Compressed video enhancement & compressed VSR（1.1–1.3）；B. Efficient SR & re-parameterization（1.4）；C. Conditional modulation, dynamic kernels & distillation（1.5–1.6）；D. Neural-enhanced streaming & standardization（1.8–1.9）。
 
 #### III. Problem Formulation and System Overview（约 1 页）
-- A. 部署约束形式化：单帧无状态、每帧 MACs 预算 $B_{\text{tier}}$、FP16 包体 < 500 KB、先验仅可来自分片元数据；
-- B. 共享档位与双群体不退化约束（$\text{BD-rate}_{\text{legacy}} \le 0$）；
-- C. 评测目标：VMAF-NEG BD-rate vs 原生 1080p 编码、vs Lanczos/FSR1；
-- D. 覆盖率漏斗 ROI 模型（$\Delta_{\text{CDN}} \approx r_{\text{eligible}} r_{\text{active}} r_{\text{shift}} s - c_{\text{cache}}$）。✅（规划书 1.3）
+- A. 部署约束形式化（单帧无状态、MACs 预算、`FP16 < 500 KB`、仅分片元数据先验）；B. 共享档位与双群体不退化约束；C. 评测指标与防刷分协议；D. 覆盖率漏斗 ROI 模型。✅
 
-#### IV. Proposed Method（约 4 页）
-- **A. Codec-Structure-Aware Re-parameterizable Backbone** ✅
-  - PixelUnshuffle 空间折叠（270p 特征空间，感受野翻倍、访存减半）；
-  - `SeqECBRepConv2d` 5 分支定义与代数折叠推导（公式 + Fig.2 训练态/部署态对比）；
-  - 模 8 宏块相位偏置（phase period = 8 / unshuffle）；
-  - Catmull-Rom bicubic 全局残差 + 逐通道 PReLU；
-  - Table I：L/S/P 三档配置、参数量、GMACs、`.bin` 体积。
-- **B. Pre-Foldable Segment Prior (PFSP)** ✅
-  - 5D 先验 $p=[q, c, v, b, h]$ 定义与"无碰撞 Dropout"设计；
-  - 调制器预测每层 $(\gamma_l,\beta_l)$，折叠公式 $\tilde W_l = (1+\gamma_l)\odot W_l,\ \tilde b_l = (1+\gamma_l)\odot b_l + \beta_l$（含 phase bias 处理）；
-  - 复杂度分析：每 2s CPU 一次（< 0.05 ms），每帧 0 FiLM MACs；
-  - 与 SEI/NNPFC、HLS `EXT-X-DATERANGE`、DASH 事件流的映射。
-- **C. One-Teacher Multi-Student Distillation** ✅
-  - TA-Net（~1.11 M 参数，540p 全分辨率单帧助教）；
-  - 损失：Charbonnier + FFT + Wavelet-HF Confidence Distill（Phase A）→ + Anti-Halo Edge + FP32 MS-SSIM + Multi-Hop Occlusion-aware Temporal（Phase B）→ 大 Patch + STE-FP16 QAT + Dual-EMA Soup（Phase C）；
-  - 数据课程：宏块对齐裁剪、纹理能量竞标采样、难例重要性采样、BT.709 往返扰动；
-  - GPU/RAM 常驻训练引擎（作为实现细节/附录）。
-- **D. Deployment Pipeline** ⚠️
-  - 折叠 → FP16 打包 → 着色器部署约束（算子兼容性分析）；CPU 分片折叠开销；逐层 FP16 着色器算术仿真与 Roofline 延迟估算（不做真机）。
+#### IV. Proposed Method（V3，约 4 页）
+- **A. Codec-Structure-Aware Re-parameterizable Backbone & Trust Clamp** ✅
+  - `PixelUnshuffle` 空间折叠 + `SPAN-Lite` 无参长跳跃 + `Client-P` 2-Scale Hourglass（覆盖 `64×64` CTU）；
+  - 范数解耦 `SeqECBRepConv2d` 与 Strict-FP32 代数折叠（Fig.2）；
+  - **Mod-16 宏块/CTU 相位偏置** + `Seam3DLUT`（L 档可选 TMU 支路）+ **`QPAdaptiveTrustClamp`** 软包络防振铃；
+  - Table I：V3 `540p (×2)` & `720p (×1.5)` 全档参数量、GMACs、`.bin` / `.int8.bin` 体积。
+- **B. Pre-Foldable 7D HyperBasis Prior (`HyperBasis-Conv3x3`)** ✅
+  - 7D 率失真复杂度解耦先验定义与无碰撞 Dropout；
+  - 全栈（含 `tail`）$K=4$ 正交空间核基底混合与 2s CPU 预折叠推导（每帧 0 调制 MACs）+ 与 VSEI / HLS / DASH 信令映射。
+- **C. Packet-Aware Multi-Frame Distillation & VMAF-NEG Aligned Training** 🔄
+  - `T=7` 双向多帧上限教师（软溅射反向光流修复 + 逐帧包大小比 $r_t$ + 7D 先验）；
+  - 双空间蒸馏（`1×1` 特征投影 KD + Haar 小波高频置信蒸馏）；
+  - 损失函数：Charbonnier → Phase-C `Pure L2`、Strict-FP32 4-Scale `DifferentiableVIFNegLoss (g≤1)`、`PhaseAwareFFTLoss`、`LaplacianGatedAntiHaloEdgeLoss`、`BicubicNonRegressionMarginLoss`、光度门控 `MultiHopTemporalLoss (Δt∈{1,2,4})`；
+  - `D4` 宏块保相增广（含 `9:16` 竖屏）+ 分层温度采样 + Z-Score 熔断 + 真全层 `STE-FP16 QAT` + `baked-FP16` Pareto Model Soup。
+- **D. Deployment Verification & Edge Feasibility** ✅/⚠️
+  - 折叠 → FP16/INT8 打包 → 真实编译 **OpenGL ES 3.2 Compute Shader**（`client_sr_v3.comp`）逐像素对齐校验（`> 73 dB`）+ CPU 折叠耗时 + 特征读写量与 Roofline 延迟区间估算（不做真机实测）。
 
 #### V. Experimental Setup（约 1.5 页）
-- **A. Datasets** ⚠️：Train 1,050 段（Inter4K 1,000 + MCL-JCV 30 + Xiph 19 + 合成屏幕 1）；Val 4 段；Test 8 段（UVG 6 + Xiph 2）→ **需扩充 Test**；
-- **B. Encoding configurations** ✅：x264/x265 × VOD(CRF 22–38, GOP 2s, bframes=3) / Live-VBV(veryfast, 无 B 帧)；540p/720p/1080p；BT.709 TV range；
-- **C. Metrics** ✅：PSNR-Y、VMAF v0.6.1、VMAF-NEG、BD-rate(PCHIP, 共同区间)、$E_{\text{temporal}}$（RAFT 遮挡感知）、halo_overshoot、flat_mse；
-- **D. Baselines** ❌：Bicubic / Lanczos3 / FSR1 + 同数据重训的 ESPCN / FSRCNN / ECBSR / RLFN / SPAN / （LUT 方案）+ 离线上限 BasicVSR++ / CAVSR；
-- **E. Implementation details** ✅：RTX PRO 6000 96 GB，150 Epoch，三阶段，EMA，batch 等。
+- **A. Datasets** ⚠️：Train 基础 1,050 段 + V3 合规增补 `4,180` 流；Val 4 段（64+64 流）；Test 8 段 → **需扩充 Test 至 ≥ 24 段**；
+- **B. Encoding configurations & Metrics** ✅：`x264/x265 × VOD/Live × 540p/720p/1080p`（补 `CRF 18/42`），`VMAF-NEG / VMAF-Phone / PSNR-Y/U/V / E_temp / halo / LPIPS / DISTS / tOF / tLP`；
+- **C. Baselines & Implementation details** ❌/🔄：Bicubic / Lanczos3 / FSR1 + 同数据重训的 `ESPCN / FSRCNN / ECBSR / RLFN / SPAN` + 多帧上限 `UpperBoundMultiFrameNet`。
 
 #### VI. Results（约 5 页）
-- **A. Main RD results**（Table II + Fig.3 RD 曲线）⚠️ Val 已有，Test 缺；
-- **B. Comparison with SOTA at iso-complexity**（Table III + Fig.4 质量-GMACs Pareto 图）❌；
-- **C. Ablation studies**（Table IV–VI）⚠️ 仅有 prior/noprior 与 V1→V2 整包对比；
-- **D. Breakdown analysis**：按 codec / mode / CRF / 内容类型（Fig.5 柱状图）✅；
-- **E. Temporal stability & halo analysis**（x-t 切片图 Fig.6、halo 统计）⚠️；
-- **F. Deployability analysis**（Table VII：特征读写量、FP16 着色器仿真误差、基于公开 GPU 规格的 Roofline 估算延迟）❌；
-- **G. Streaming simulation**（Fig.7：节省字节 vs QoE vs 卡顿）⚠️ 需重做；
-- **H. Visual comparison & robustness**（Fig.8 局部放大对比、Fig.9 先验扰动鲁棒性曲线）❌（需出图）。
+- **A. Main RD results**（`540p×2` & `720p×1.5`，Table II + Fig.3 RD 曲线）🔄/⚠️；
+- **B. Comparison with SOTA at iso-complexity**（Table III + Fig.4 Pareto 图）❌；
+- **C. Ablation studies**（Table IV–VI：骨干 / 先验 / 损失 / 训练策略）❌；
+- **D. Breakdown analysis & Chromaticity**（按 codec/mode/CRF/内容 + `PSNR-U/V`）🔄；
+- **E. Temporal stability & anti-halo analysis**（Fig.6 x-t 切片 + halo 统计）⚠️；
+- **F. Deployability analysis**（Table VII：GLES 3.2 对齐 + FP16/INT8 + 读写字节 + Roofline 估算延迟）⚠️；
+- **G. Bucketed SR-Aware Streaming simulation**（Fig.7 三桶 ABR 省流/QoE/卡顿）🔄；
+- **H. Visual comparison & prior-perturbation robustness**（Fig.8/Fig.9）❌。
 
-#### VII. Discussion & Limitations
-- x265 低分档 + 屏幕内容 vs 原生 1080p 仍有正 BD-rate（诚实报告）；
-- 极高 CRF + 高复杂度运动（park_joy CRF 38）收益有限；
-- Y-only 与色度；HDR、AV1/VVC 未覆盖；DRM 内容旁路。
-- 端侧延迟为解析 / Roofline 估算，未做真机测量；未做主观实验（以多客观指标替代），二者列为后续工作。
-
-#### VIII. Conclusion
+#### VII. Discussion & Limitations & VIII. Conclusion
 
 ### 2.6 图表规划清单
 
@@ -318,10 +297,20 @@ flowchart LR
 - 着色器权重包：`26.22 / 34.68 / 82.35 / 99.41 / 140.55 KB`（全部 `≪ 500 KB`）；
 - TA-Net 教师 Val PSNR：`29.618 dB`（120 Epoch）；训练峰值显存 `82.8 GB`。
 
-### 3.4 系统层现状（需要在补实验中解决）
+### 3.4 系统层现状（V2 基准，V3 正式版正在训练待出分）
 
-- ABR 仿真（`abr_sim_summary.json`）：SR 感知 ABR 平均 VMAF-NEG `78.26 → 80.22`（+1.96），但 **`cdn_bytes_saving_pct = 0.0%`**（静态单均值阶梯中 540p+SR=77.56、720p+SR=86.72，均未跨 88 阈值；720p 模型尚未训练，为估算值）；
-- 发送端配方搜索（`sender_opt_pareto.json`）：仅 2 个候选、1 个片段，激进配方使存量 Lanczos 用户 BD-rate `+5.52%` 被双群体门限拒绝——可作为"双群体约束必要性"的示例，但规模不足。
+- V2 ABR 仿真（`abr_sim_summary.json`）：SR 感知 ABR 平均 VMAF-NEG `78.26 → 80.22`（+1.96），但 **`cdn_bytes_saving_pct = 0.0%`**（静态单均值阶梯中 540p+SR=77.56、720p+SR=86.72，均未跨 88 阈值；720p 模型当时尚未实训）；
+- V2 发送端配方搜索（`sender_opt_pareto.json`）：激进配方使存量 Lanczos 用户 BD-rate `+5.52%` 被双群体门限拒绝——验证了双群体约束必要性。
+
+### 3.5 V3 全栈工程实测数据与训练进度（`reports/pilot_v3/` & `logs/v3/`）
+
+- **10 档端侧部署模型全校验通过**（`540p×2` & `720p×1.5` × `L:noprior, L:prior, S:noprior, S:prior, P:prior`）：
+  - `fold_max_abs_err = 0.0`，CPU 分片先验烘焙误差 `1.19e-7 ~ 6.56e-7`（远低于 `1e-5`）；
+  - `baked_fp16_vs_fp32_psnr = 62.40 – 63.05 dB`；
+  - FP16 `.bin` 包体 `36.03 – 406.63 KB`（全部 `< 420 KB`），NPU INT8 `.int8.bin` `26.00 – 219.60 KB`；
+  - **真实无头 OpenGL ES 3.2 Compute Shader 执行校验**（`client_sr_v3.comp` on Mesa llvmpipe）：10 个模型端侧着色器输出与 PyTorch FP16 对齐 PSNR 达 **`73.71 – 75.29 dB`**（`max_abs_err ≤ 0.000789`）；
+  - 双倍率色度头 `chroma_S_540p.bin` (`4.9 KB`) 与 `chroma_S_720p.bin` (`22.8 KB`) 打包打通。
+- **V3 正式全量训练进度（`2026-11-17`）**：Stage 1（`4,180` 条 train-only 增补流，`dedup=PASS`）已完成并归档云盘；Stage 2 多帧上限教师 `UB-540p` 在第 9 轮已达 **`29.654 dB`**（已超越上代 120 轮单帧教师 `29.625 dB`），后续 Stage 3–7 全量结果将在跑完后写入 `reports/v3/`。
 
 ---
 
