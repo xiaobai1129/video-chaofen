@@ -22,7 +22,13 @@ import torch
 from torch.utils.data import DataLoader
 
 from client_sdk.baselines.fsr1 import FSR1Baseline, lanczos3_upscale
-from research_core.dataset import CodecSRClipDataset, worker_init_fn
+from research_core.dataset import (
+    CodecSRClipDataset,
+    V1_PRIOR_DIM,
+    V3_PRIOR_DIM,
+    default_stream_manifests,
+    worker_init_fn,
+)
 from research_core.losses_distill.losses import (
     CharbonnierLoss,
     EdgeGradientLoss,
@@ -108,6 +114,11 @@ def main() -> None:
     parser.add_argument("--save-every-steps", type=int, default=50, help="Save & sync checkpoint every N steps")
     parser.add_argument("--save-every-sec", type=int, default=120, help="Save & sync checkpoint every T seconds")
     parser.add_argument("--num-workers", type=int, default=8, help="DataLoader worker processes")
+    parser.add_argument("--arch-version", default="v1", choices=["v1", "v3"])
+    parser.add_argument("--pilot-max-streams", type=int, default=0)
+    parser.add_argument("--ckpt-dir", type=Path, default=PROJECT_ROOT / "checkpoints")
+    parser.add_argument("--log-dir", type=Path, default=PROJECT_ROOT / "logs")
+    parser.add_argument("--no-gdrive-sync", action="store_true")
     parser.add_argument("--include-gdrive-cache", action="store_true", help="Include GDrive-symlinked caches in training")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
@@ -115,11 +126,9 @@ def main() -> None:
     scale = 2.0 if args.res == "540p" else 1.5
     tag = f"ta_{args.res}"
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    prior_dim = V1_PRIOR_DIM if args.arch_version == "v1" else V3_PRIOR_DIM
 
-    stream_sources = [
-        PROJECT_ROOT / "manifests" / "encoded_streams.jsonl",
-        PROJECT_ROOT / "manifests" / "streams.jsonl",
-    ]
+    stream_sources = default_stream_manifests(PROJECT_ROOT)
     train_ds = CodecSRClipDataset(
         streams_jsonl=stream_sources,
         manifest_json=PROJECT_ROOT / "manifests" / "dataset_manifest.json",
@@ -131,6 +140,8 @@ def main() -> None:
         samples_per_epoch=args.samples_per_epoch,
         cache_dir=PROJECT_ROOT / "dataset" / "y_cache",
         prefer_local_cache=not args.include_gdrive_cache,
+        prior_dim=prior_dim,
+        pilot_max_streams=args.pilot_max_streams,
     )
     val_ds = CodecSRClipDataset(
         streams_jsonl=stream_sources,
@@ -141,6 +152,7 @@ def main() -> None:
         clip_len=3,
         cache_dir=PROJECT_ROOT / "dataset" / "y_cache",
         prefer_local_cache=True,
+        prior_dim=prior_dim,
     )
 
     train_loader = DataLoader(
@@ -157,7 +169,14 @@ def main() -> None:
     )
     val_loader = DataLoader(val_ds, batch_size=1, shuffle=False, num_workers=0)
 
-    model = TANet(scale=scale, channels=64, num_blocks=10, use_prior=True).to(device)
+    model = TANet(
+        scale=scale,
+        channels=64,
+        num_blocks=10,
+        use_prior=True,
+        prior_dim=prior_dim,
+        arch_version=args.arch_version,
+    ).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
 
@@ -167,8 +186,8 @@ def main() -> None:
     l_temp = OcclusionTemporalLoss()
     fsr1 = FSR1Baseline(scale=scale).to(device)
 
-    ckpt_dir = PROJECT_ROOT / "checkpoints"
-    logs_dir = PROJECT_ROOT / "logs"
+    ckpt_dir = args.ckpt_dir
+    logs_dir = args.log_dir
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
     latest_ckpt = ckpt_dir / f"{tag}_latest.pt"
@@ -265,10 +284,14 @@ def main() -> None:
                     "optimizer": optimizer.state_dict(),
                     "scheduler": scheduler.state_dict(),
                     "best_psnr": best_psnr,
+                    "arch_version": args.arch_version,
+                    "prior_dim": prior_dim,
+                    "scale": scale,
                     "rng_state": capture_rng_state(),
                 }
                 atomic_torch_save(mid_payload, latest_ckpt)
-                _safe_sync_gdrive([f"checkpoints/{tag}_latest.pt"])
+                if not args.no_gdrive_sync:
+                    _safe_sync_gdrive([f"checkpoints/{tag}_latest.pt"])
                 last_save_time = now
 
         resume_step_in_epoch = 0
@@ -308,6 +331,9 @@ def main() -> None:
             "scheduler": scheduler.state_dict(),
             "best_psnr": max(best_psnr, val_metrics["val_psnr_ta"]),
             "val_metrics": val_metrics,
+            "arch_version": args.arch_version,
+            "prior_dim": prior_dim,
+            "scale": scale,
             "rng_state": capture_rng_state(),
         }
         atomic_torch_save(ckpt_payload, latest_ckpt)
@@ -317,7 +343,8 @@ def main() -> None:
             atomic_torch_save(ckpt_payload, best_ckpt)
             extra_sync.append(f"checkpoints/{tag}_best.pt")
 
-        _safe_sync_gdrive(extra_sync)
+        if not args.no_gdrive_sync:
+            _safe_sync_gdrive(extra_sync)
         last_save_time = time.time()
 
 
