@@ -1,11 +1,11 @@
 # CodecSR-Client 论文筹备文档：顶刊顶会综述 · 论文框架 · 待补实验清单
 
-> **文档定位**：基于本仓库截至 `8349d2e`（V2 全量 150 Epoch 收官 + `idea3.md` V3 诊断）的全部实测产物，为投稿 **SCI 一区期刊**（首选 IEEE TCSVT / IEEE TMM / IEEE TIP / IEEE TBC）准备的论文筹备总纲。
+> **文档定位**：基于本仓库截至 `8349d2e`（V2 全量 150 Epoch 收官 + `idea3.md` V3 诊断）的全部实测产物，为投稿 **SCI 一区期刊**（已确定首投 IEEE TCSVT）准备的调研与论文框架文档。
 > - **第一部分**：相关顶刊顶会文献综述（按研究脉络分 8 组，标注与本工作的关系与差异）；
 > - **第二部分**：论文定位、目标期刊与大致框架（含标题候选、摘要草稿、贡献点、章节-数据映射、图表规划）；
 > - **第三部分**：现有实测结果盘点（可直接进论文的数据）；
-> - **第四部分**：投稿前还需补齐的实验清单（按 P0/P1/P2 优先级，含目的、做法、指标、算力估计与代码就绪度）；
-> - **第五部分**：执行路线、学术诚信与风险提示。
+> - **第四部分**：待补实验索引（完整清单见 [`list.md`](./list.md)）；
+> - **第五部分**：学术诚信与风险提示。
 >
 > ⚠️ **引用说明**：下列文献的作者/年份/会议信息依据公开资料整理，正式写作前请逐条在 Google Scholar / DBLP 核对 BibTeX，并补充 **2025–2026 年最新**的同方向论文（尤其 CVPR/ICCV/ECCV 2025、TCSVT/TMM 2025–2026 的压缩视频超分与端侧超分工作），以免审稿人质疑文献陈旧。
 
@@ -69,7 +69,7 @@ flowchart LR
 | Zhang et al., *ECBSR: Edge-oriented Convolution Block for Real-time SR on Mobile* | ACM MM 2021 | 多分支（含 Sobel/Laplacian）训练期重参数化 → 单 3×3 卷积 | **我们 `SeqECBRepConv2d` 的直接前身**；差异：我们增加 1×1→3×3 串联扩维分支、Identity+Laplacian 分支、全层覆盖 head/body/tail、核空间融合前向（省 ~6× 激活显存）、并与先验预折叠联合 |
 | Ding et al., *RepVGG* / *DBB (Diverse Branch Block)* | CVPR 2021 / CVPR 2021 | 结构重参数化通用范式 | 理论基础 |
 | Ayazoglu, *XLSR* | CVPRW 2021 (MAI) | 量化鲁棒的极轻 SR | 端侧量化鲁棒性参照（我们用 STE-FP16 QAT） |
-| Ignatov et al., *Real-Time Video Super-Resolution on Smartphones, Mobile AI 2021 Challenge* | CVPRW 2021 | 真机 NPU/GPU 实时视频 SR 挑战 | **审稿人会要求类似的真机延迟测量** |
+| Ignatov et al., *Real-Time Video Super-Resolution on Smartphones, Mobile AI 2021 Challenge* | CVPRW 2021 | 真机 NPU/GPU 实时视频 SR 挑战 | 审稿人关注端侧延迟；我们不做真机，改用算子兼容性 + FP16 仿真 + Roofline 估算论证（`list.md` Stage G） |
 | Wan et al., *SPAN: Swift Parameter-free Attention Network* | CVPRW 2024 (NTIRE 2024 ESR 冠军) | 无参注意力 + 重参数化 | **必须对比的最新高效 SR 基线**；`idea3 #305` 的长跳跃设计参考 |
 | Jo & Kim, *SR-LUT* / Li et al., *MuLUT* / Ma et al., *SPLUT* | CVPR 2021 / ECCV 2022 / ECCV 2022 | 查找表实现超分 | 极低算力路线参照；`idea2 #013 / idea3 #306 Seam-3DLUT` 的出发点 |
 | Bilecen & Ayazoglu, *Bicubic++* | CVPRW 2023 | 面向极致速度的 SR | 极轻档对比 |
@@ -131,10 +131,10 @@ flowchart LR
 | 文献 | 发表 | 要点 | 与本工作关系 |
 | :--- | :--- | :--- | :--- |
 | Li et al., *VMAF* / Netflix *VMAF NEG (No Enhancement Gain)* | Netflix Tech Blog 2016 / 2020 | 融合感知指标 / 抑制增强刷分版本 | 主指标；NEG 版限制锐化刷分 |
-| Siniukov et al., *Hacking VMAF and VMAF NEG: Vulnerability to Different Preprocessing Methods* | AICCC 2021 | 预处理可刷高 VMAF，NEG 也有漏洞 | **支撑我们"指标诚实红线"**：同时报 PSNR-Y、halo_overshoot、$E_{\text{temporal}}$，并需补主观实验 |
+| Siniukov et al., *Hacking VMAF and VMAF NEG: Vulnerability to Different Preprocessing Methods* | AICCC 2021 | 预处理可刷高 VMAF，NEG 也有漏洞 | **支撑我们"指标诚实红线"**：同时报 PSNR-Y、halo_overshoot、$E_{\text{temporal}}$、LPIPS / DISTS（本文不做主观实验，以多指标交叉验证替代） |
 | Bjøntegaard, *Calculation of Average PSNR Differences between RD-Curves* (VCEG-M33) | ITU-T VCEG 2001 | BD-rate | 主报告采用 PCHIP 变体 |
 | Herglotz et al., *Beyond Bjøntegaard: Limits of Video Compression Performance Comparisons* | ICIP 2022 | BD-rate 插值与区间问题 | 支撑我们"共同质量区间 + PCHIP + 拒绝外推"的协议 |
-| ITU-T P.910 / ITU-R BT.500 | ITU | 主观质量评测方法 | 补主观实验时遵循 |
+| ITU-T P.910 / ITU-R BT.500 | ITU | 主观质量评测方法 | 本文不做主观实验，在 Limitations 中说明 |
 
 ### 1.11 研究空白（Research Gap）总结 —— 论文 Introduction 的核心论点
 
@@ -153,14 +153,13 @@ flowchart LR
 
 | 梯队 | 期刊 | 匹配理由 | 难度与要求 |
 | :--- | :--- | :--- | :--- |
-| **首选** | **IEEE Transactions on Circuits and Systems for Video Technology (TCSVT)** | 视频编码 + 超分 + 系统的主阵地；ViSTRA 等同类工作发表于此 | 需完整 RD 对比、消融、复杂度分析；真机数据加分 |
-| **首选** | **IEEE Transactions on Multimedia (TMM)** | 多媒体系统 + 流媒体 + 端侧，强调系统完整性与 QoE | 需 ABR/QoE 与主观实验 |
+| **✅ 首投（已确定）** | **IEEE Transactions on Circuits and Systems for Video Technology (TCSVT)** | 视频编码 + 超分 + 系统的主阵地；ViSTRA 等同类工作发表于此；离线 RD / 消融 / 复杂度分析即可支撑，不强制真机与主观实验 | 需完整 RD 对比、消融、复杂度分析 |
+| 转投 | **IEEE Transactions on Multimedia (TMM)** | 多媒体系统 + 流媒体 + 端侧，强调系统完整性与 QoE | 通常期待主观实验，本工作不做，作为被拒后转投选项 |
 | 冲刺 | **IEEE Transactions on Image Processing (TIP)** | 方法创新要求高 | 需更强的方法学创新（如 V3 的 HyperBasis 预折叠 + VIF-NEG 损失）与大规模 SOTA 对比 |
 | 备选 | **IEEE Transactions on Broadcasting (TBC)** | 广播/流媒体分发、码率阶梯、CDN 节省高度契合 | 偏工程，需 ABR 与比特节省数据 |
-| 备选 | **IEEE Transactions on Mobile Computing (TMC)** | 若强化真机延迟/功耗/温控与 ABR | 需大量真机实验 |
 | 保底 | Pattern Recognition / Expert Systems with Applications / Engineering Applications of AI / Knowledge-Based Systems | JCR Q1，接收面广 | 需在方法叙述上更"算法化" |
 
-> **建议路线**：以 **TCSVT** 为主投版本（方法 + 系统 + 评测平衡），若真机与 ABR 数据非常扎实可转投 **TMM**；方法部分若 V3 带来显著额外收益，可考虑 TIP。
+> **决定**：首投 **IEEE TCSVT**。理由：本工作只做数据集训练与离线仿真（无真机、无主观实验），TCSVT 对"编码感知方法 + 完整 RD 评测 + 复杂度分析"类工作接受度最高；TMM 通常期待主观实验，TMC 需要真机数据，均不作首投。若 V3 方法增益非常显著可改投 TIP；被拒后转 TMM / TBC。
 
 ### 2.2 标题候选
 
@@ -171,17 +170,17 @@ flowchart LR
 
 ### 2.3 摘要草稿（英文，待补实验后更新数字）
 
-> Client-side super-resolution (SR) promises to trade abundant terminal GPU cycles for scarce CDN bandwidth by streaming low-resolution renditions and restoring 1080p on the device. However, practical deployment faces three coupled constraints that existing compressed-video SR methods ignore: (i) mobile hardware decoders expose neither motion vectors nor block-level QP maps, (ii) the per-frame budget on mobile GPUs only admits stateless, single-frame plain convolutions of a few GMACs, and (iii) CDN renditions must be shared with legacy non-SR viewers. We present **CodecSR**, a codec-aware client SR framework built around three ideas. First, a **collision-free segment-level codec prior** (QP, codec, rate-control mode, bits-per-pixel) delivered via the streaming manifest modulates every layer, and is **algebraically pre-folded into static convolution weights on the CPU once per 2-s segment**, yielding codec awareness with zero per-frame modulation cost. Second, a **codec-structure-aware re-parameterizable backbone** combines five-branch sequential edge-oriented blocks with a learnable macroblock-phase bias and collapses exactly into a plain 3×3 convolutional chain. Third, a **one-teacher multi-student distillation** scheme with Haar-wavelet high-frequency confidence distillation, an asymmetric anti-halo edge loss and a multi-hop occlusion-aware temporal loss computed from offline optical flow trains a family of L/S/P models (1.6–29.4 GMACs, 26–141 KB FP16) in a single run. On H.264/HEVC VOD and live-VBV streams, CodecSR reduces the bitrate required to match native-1080p VMAF-NEG by up to **21.4%** and outperforms Lanczos and AMD FSR 1.0 by **up to 22.6% / 4.9 VMAF-NEG**, while simultaneously improving PSNR-Y and temporal stability and reducing overshoot halos. [On-device latency / ABR saving / subjective results TBD.]
+> Client-side super-resolution (SR) promises to trade abundant terminal GPU cycles for scarce CDN bandwidth by streaming low-resolution renditions and restoring 1080p on the device. However, practical deployment faces three coupled constraints that existing compressed-video SR methods ignore: (i) mobile hardware decoders expose neither motion vectors nor block-level QP maps, (ii) the per-frame budget on mobile GPUs only admits stateless, single-frame plain convolutions of a few GMACs, and (iii) CDN renditions must be shared with legacy non-SR viewers. We present **CodecSR**, a codec-aware client SR framework built around three ideas. First, a **collision-free segment-level codec prior** (QP, codec, rate-control mode, bits-per-pixel) delivered via the streaming manifest modulates every layer, and is **algebraically pre-folded into static convolution weights on the CPU once per 2-s segment**, yielding codec awareness with zero per-frame modulation cost. Second, a **codec-structure-aware re-parameterizable backbone** combines five-branch sequential edge-oriented blocks with a learnable macroblock-phase bias and collapses exactly into a plain 3×3 convolutional chain. Third, a **one-teacher multi-student distillation** scheme with Haar-wavelet high-frequency confidence distillation, an asymmetric anti-halo edge loss and a multi-hop occlusion-aware temporal loss computed from offline optical flow trains a family of L/S/P models (1.6–29.4 GMACs, 26–141 KB FP16) in a single run. On H.264/HEVC VOD and live-VBV streams, CodecSR reduces the bitrate required to match native-1080p VMAF-NEG by up to **21.4%** and outperforms Lanczos and AMD FSR 1.0 by **up to 22.6% / 4.9 VMAF-NEG**, while simultaneously improving PSNR-Y and temporal stability and reducing overshoot halos. [Estimated on-device latency (roofline) and trace-driven ABR bandwidth saving TBD.]
 
 ### 2.4 核心贡献点（Contributions，写作时控制为 3–4 条）
 
 | # | 贡献 | 已有证据 | 需补证据 |
 | :---: | :--- | :--- | :--- |
-| **C1** | **问题建模与诚实评测协议**：形式化"系统硬解 + 单帧着色器 + 共享档位 + 双群体不退化"约束下的端侧压缩视频超分问题；建立按 `source_content_id` 隔离、pHash+SSIM 去重的无泄漏数据协议与"VMAF-NEG BD-rate + PSNR-Y + $E_{\text{temporal}}$ + halo"联合评测 | `dataset_manifest.json`、`dedup_audit.json`（0 flagged）、`eval_models_bdrate_and_badcases.py` | 冻结 Test 集全量评测、主观实验 |
+| **C1** | **问题建模与诚实评测协议**：形式化"系统硬解 + 单帧着色器 + 共享档位 + 双群体不退化"约束下的端侧压缩视频超分问题；建立按 `source_content_id` 隔离、pHash+SSIM 去重的无泄漏数据协议与"VMAF-NEG BD-rate + PSNR-Y + $E_{\text{temporal}}$ + halo"联合评测 | `dataset_manifest.json`、`dedup_audit.json`（0 flagged）、`eval_models_bdrate_and_badcases.py` | 冻结 Test 集全量评测、LPIPS / DISTS / tOF 等多指标 |
 | **C2** | **可预折叠分片级编码先验（Pre-Foldable Segment Prior, PFSP）**：5D 无碰撞先验 + 全层仿射调制，在 CPU 每分片一次精确折叠进卷积核，0 FiLM MACs/frame | 折叠误差 `≤1.01e-6`；V2 `S:prior` 对比 `S:noprior`：`+0.069 dB / +0.27 VMAF-NEG / BD-rate(vs 1080p) -13.56% vs -11.22%` | 先验粒度消融（无/分片/逐帧）、先验错配鲁棒性、与 per-frame FiLM / CAVSR 式盲估计对比 |
 | **C3** | **编码结构感知重参数化骨干**：5 分支 `SeqECBRepConv2d`（3×3、1×1→3×3、1×1、1×1→Sobel、Identity+Laplacian）+ 模 8 宏块相位偏置 + bicubic 残差底座 + PixelUnshuffle 空间折叠，L/S/P 三档 | 折叠误差 `0.0`；全档 `.bin 26–141 KB`；V1→V2 全档提升 | **逐组件消融**、与 ECBSR / RepVGG / SPAN / RLFN 同算力对比 |
 | **C4** | **一师多生频域-时域蒸馏训练框架**：共享 TA-Net 单次前向同时蒸馏 5 个学生；Haar 小波高频置信蒸馏 + 非对称防过冲边缘损失 + 多跳遮挡感知时域损失 + 三阶段课程 + STE-FP16 QAT + Dual-EMA Soup | V2 150 Epoch 全档收敛；halo 下降、$E_{\text{temporal}}$ 下降 | 逐损失消融；一师多生 vs 独立训练（精度与耗时）|
-| （C5，可选） | **SR 感知 ABR 与部署验证**：设备分档 × 内容复杂度动态等效质量阶梯；真机延迟/功耗 | 当前 ABR 仿真 `0.0%` 节省（静态单均值阶梯） | **必须补**：内容分桶 ABR + 真机测量 |
+| （C5，可选） | **SR 感知 ABR 与部署可行性仿真**：设备分档 × 内容复杂度动态等效质量阶梯；算子兼容 + FP16 仿真 + Roofline 估算 | 当前 ABR 仿真 `0.0%` 节省（静态单均值阶梯） | **必须补**：内容分桶 ABR 仿真 + 部署可行性仿真（不做真机） |
 
 ### 2.5 论文章节框架与数据映射
 
@@ -224,7 +223,7 @@ flowchart LR
   - 数据课程：宏块对齐裁剪、纹理能量竞标采样、难例重要性采样、BT.709 往返扰动；
   - GPU/RAM 常驻训练引擎（作为实现细节/附录）。
 - **D. Deployment Pipeline** ⚠️
-  - 折叠 → FP16 打包 → GLES/Vulkan Compute 着色器；CPU 分片折叠；温控降级。（需真机实现与数据）
+  - 折叠 → FP16 打包 → 着色器部署约束（算子兼容性分析）；CPU 分片折叠开销；逐层 FP16 着色器算术仿真与 Roofline 延迟估算（不做真机）。
 
 #### V. Experimental Setup（约 1.5 页）
 - **A. Datasets** ⚠️：Train 1,050 段（Inter4K 1,000 + MCL-JCV 30 + Xiph 19 + 合成屏幕 1）；Val 4 段；Test 8 段（UVG 6 + Xiph 2）→ **需扩充 Test**；
@@ -239,15 +238,15 @@ flowchart LR
 - **C. Ablation studies**（Table IV–VI）⚠️ 仅有 prior/noprior 与 V1→V2 整包对比；
 - **D. Breakdown analysis**：按 codec / mode / CRF / 内容类型（Fig.5 柱状图）✅；
 - **E. Temporal stability & halo analysis**（x-t 切片图 Fig.6、halo 统计）⚠️；
-- **F. On-device performance**（Table VII：多机型延迟 P50/P99、功耗、温升）❌；
+- **F. Deployability analysis**（Table VII：特征读写量、FP16 着色器仿真误差、基于公开 GPU 规格的 Roofline 估算延迟）❌；
 - **G. Streaming simulation**（Fig.7：节省字节 vs QoE vs 卡顿）⚠️ 需重做；
-- **H. Subjective evaluation**（Fig.8：MOS / 偏好率）❌；
-- **I. Visual comparison**（Fig.9：局部放大对比）❌（需出图）。
+- **H. Visual comparison & robustness**（Fig.8 局部放大对比、Fig.9 先验扰动鲁棒性曲线）❌（需出图）。
 
 #### VII. Discussion & Limitations
 - x265 低分档 + 屏幕内容 vs 原生 1080p 仍有正 BD-rate（诚实报告）；
 - 极高 CRF + 高复杂度运动（park_joy CRF 38）收益有限；
 - Y-only 与色度；HDR、AV1/VVC 未覆盖；DRM 内容旁路。
+- 端侧延迟为解析 / Roofline 估算，未做真机测量；未做主观实验（以多客观指标替代），二者列为后续工作。
 
 #### VIII. Conclusion
 
@@ -262,15 +261,16 @@ flowchart LR
 | Fig.5 | 按 CRF / codec / mode / 内容 增益分解 | 现有报告 `by_crf/by_codec/by_mode/by_clip` | ✅ |
 | Fig.6 | 时域 x-t 切片 / 帧间差分可视化 | 需出图脚本 | ❌ |
 | Fig.7 | ABR 仿真：字节节省 – QoE – 卡顿 | 需重做内容分桶 ABR | ❌ |
-| Fig.8 | 主观实验结果 | 需组织 | ❌ |
-| Fig.9 | 视觉对比（屏幕文字 halo、块效应、纹理） | 需出图 | ❌ |
+| Fig.8 | 视觉对比（屏幕文字 halo、块效应、纹理） | 需出图 | ❌ |
+| Fig.9 | 先验缺失 / 错配鲁棒性曲线 | 待补 | ❌ |
 | Table I | 模型档位配置与复杂度 | `export_fold_summary.json`、`shader_pack_summary.json` | ✅ |
 | Table II | 主结果（vs Lanczos / FSR1 / 1080p） | 现有 Val + 待补 Test | ⚠️ |
 | Table III | 同算力 SOTA 对比 | 待补 | ❌ |
 | Table IV | 骨干组件消融 | 待补 | ❌ |
 | Table V | 先验消融（粒度/形式/鲁棒性） | 部分（prior vs noprior） | ⚠️ |
 | Table VI | 损失与训练策略消融 | 待补 | ❌ |
-| Table VII | 真机延迟 / 功耗 | 待补 | ❌ |
+| Table VII | FP16 着色器仿真与 Roofline 估算延迟 | 待补 | ❌ |
+| Table VIII | 泛化（SVT-AV1 / NVENC / 级联转码） | 待补 | ❌ |
 
 ---
 
@@ -325,182 +325,54 @@ flowchart LR
 
 ---
 
-## 第四部分：投稿前需补齐的实验清单
+## 第四部分：待补实验（已移至 list.md）
 
-> 📌 **细化版工作包计划**（每项实验的步骤、代码改动、命令、产出路径、验收标准与 GPU 预算）见 [`experiment_plan_detailed.md`](./experiment_plan_detailed.md)，进度勾选见 [`experiment_tracker.md`](./experiment_tracker.md)。
+> 📌 投稿前需要补的全部实验、执行顺序、代码改动点、产出路径、验收标准与单卡 GPU 预算，统一维护在 **[`list.md`](./list.md)**。本文档只保留调研、综述与论文框架。
 
-> 优先级定义：**P0 = 不做大概率被拒**；**P1 = 显著提升录用概率/档次**；**P2 = 锦上添花或放入后续工作**。
-> 算力估计以单卡 RTX PRO 6000 96 GB 为准；"一师多生赛马"指利用 `train_multi_client_gpu.py` 在同一次运行中挂多个学生变体。
+**已确定的实验边界**（详见 `list.md` 第 0 节）：V3（`idea3.md`）全部实现；只做数据集训练与离线仿真，**不做真机测试、不做主观实验、不采集自有视频**；单台 RTX PRO 6000；首投 **IEEE TCSVT**；Val / Test 统一补 CRF 18 / 42 网格端点。
 
-### 4.1 P0：必做实验
-
-#### E1. 冻结测试集上的终局评测 + 测试集扩充（对应 C1）
-- **为什么**：当前全部数字来自 **4 段 Val（64 流）**，且 Val 参与了选模（best.pt / Model Soup）与 Badcase 驱动的迭代——审稿人会直接质疑过拟合验证集；评测仅取 **前 30 帧**，也需改为全序列。
-- **做法**：
-  1. 在现有 8 段 Test（UVG 6 + Xiph 2）上编码全部 540p/720p/1080p × x264/x265 × VOD/Live 网格（当前 `streams.jsonl` 中 Test 只有固定窄档 CRF，需按 `encoding_grid.yaml` 重编码完整 CRF 22–38）；
-  2. 引入 **从未入库**的外部序列扩充至 ≥ 24 段：HEVC CTC Class B（5 段）、UVG 其余序列、BVI-HD / BVI-DVC 中与训练集无重叠的源、YouTube-UGC 1080p、自采竖屏/UI 序列；入库前跑 `build_manifest_and_dedup.py` 去重；
-  3. **严禁**把已进 train 的 MCL-JCV 移入 Test（见 `idea3` 学术诚信 3）；
-  4. 全序列（不截 30 帧）计算 VMAF / VMAF-NEG / PSNR-Y / $E_{\text{temp}}$ / halo，输出均值、中位数、P90 最差、有效共同区间对数。
-- **指标**：Table II 全部列。
-- **算力**：编码 CPU 数小时；评测 GPU < 2 h。代码：`eval_models_bdrate_and_badcases.py` 已就绪，需加 `--split test --max-frames -1`。
-
-#### E2. 同数据、同算力的 SOTA 对比（对应 C3/C4）
-- **为什么**：目前只对比了 Lanczos / FSR1（非学习方法）。顶刊必须对比近年学习型轻量 SR 与压缩感知 VSR。
-- **做法**（所有学习型基线 **在我们的同一压缩训练集上重训**，同样 Y 通道 ×2、同样 Epoch 预算；有官方代码的直接改输入通道）：
-  - **端侧同算力组**（按 L ≈ 1.6 / S ≈ 5.2 / P ≈ 29 GMACs 三档对齐，调宽度/深度到 iso-MACs）：ESPCN、FSRCNN、ECBSR、RLFN、SPAN（或其轻量版）、（可选）IMDN、Bicubic++、SR-LUT/MuLUT；
-  - **离线上限组**（不受端侧约束，证明"单帧学生 vs 多帧上限"的差距与性价比）：BasicVSR++、CAVSR（若代码可得）或 COMISR；
-  - **工业基线**：Bicubic、Lanczos3、FSR1（已有）。
-- **指标**：BD-rate(VMAF-NEG / PSNR-Y) vs Lanczos 与 vs 1080p、$E_{\text{temp}}$、halo、GMACs、参数量、着色器可部署性（是否含不可折叠算子）。
-- **产出**：Table III + Fig.4 Pareto 图。
-- **算力**：一师多生引擎可一次挂 4–6 个基线学生，约 2–3 轮 × 每轮 ~10 h；BasicVSR++ 独立训练 ~1–2 天。
-- **代码**：需新增 `research_core/baselines_learned/`（各基线定义 + 适配 `train_multi_client_gpu.py` 的学生接口）。
-
-#### E3. 系统化消融实验（对应 C2/C3/C4）
-- **为什么**：当前只有 prior vs noprior 与 V1→V2 整包对比，无法支撑每个贡献点。
-- **做法**：以 **`Client-S`**（主力档）为主、`Client-L` 为辅，缩短为 **60 Epoch 快速协议**（保留三阶段比例），**每个变体 3 个随机种子**报告均值 ± 标准差；利用一师多生引擎一次挂 5–6 个变体同批训练（同数据顺序，低方差对比）。
-
-  | 消融组 | 变体 | 回答的问题 |
-  | :--- | :--- | :--- |
-  | **骨干 A1** | Plain 3×3 / RepVGG 分支 / ECB 原版 / **SeqECB 5 分支** | SeqECB 各分支（串联扩维、Sobel、Laplacian）的贡献 |
-  | **骨干 A2** | 无 phase bias / **mod-8** / mod-16（`idea3 #305`） | 宏块相位偏置是否有效 |
-  | **骨干 A3** | bilinear 底座 / **bicubic 底座**；LeakyReLU / **PReLU** | 零开销微改动的收益 |
-  | **骨干 A4** | 540p 直算 vs **PixelUnshuffle 270p 折叠**（同 GMACs） | 空间折叠的感受野-访存收益 |
-  | **先验 B1** | 无先验 / 仅 QP / QP+codec / **完整 5D** | 先验各维度贡献 |
-  | **先验 B2** | 逐帧 FiLM（在线计算）/ **分片级预折叠** / 逐帧精确 QP（Oracle） | 预折叠是否等价于在线调制；分片粒度相对逐帧的损失 |
-  | **先验 B3** | 训练时先验 Dropout 0% / **15%** / 30%；推理时先验缺失 / 错配（QP ±6、codec 错标） | 鲁棒性与"无碰撞 Dropout"设计的必要性 |
-  | **蒸馏 C1** | GT-only / GT + 像素蒸馏 / **GT + Wavelet-HF 置信蒸馏** | 小波高频蒸馏贡献 |
-  | **损失 C2** | 逐项去除：FFT / Anti-Halo Edge / MS-SSIM / Multi-Hop Temporal（及 dt=1 only vs dt=1,2） | 各损失对 VMAF-NEG / PSNR / $E_{\text{temp}}$ / halo 的影响 |
-  | **训练 C3** | 无 Phase C / 无 QAT / 无 Model Soup；一师多生 vs 每学生独立训练 | 训练策略与联合蒸馏的精度/耗时 |
-
-- **产出**：Table IV / V / VI。
-- **算力**：约 10 组 × 5–6 变体/批 ≈ 4–6 批 × 60 Epoch（~4 h/批）≈ 1–1.5 天；3 种子 × → 3–4 天。
-
-#### E4. 真机部署：延迟 / 功耗 / 温升 / 数值对齐（对应 C5，支撑"实时端侧"主张）
-- **为什么**：论文核心主张是"移动端 GPU 实时"，**当前仓库只有 FP16 权重包，没有着色器内核和任何真机测量**。审稿人一定会问。
-- **做法**：
-  1. 实现 GLES 3.1 / Vulkan Compute 着色器（每层 3×3 卷积 + PReLU + phase bias + PixelShuffle + bicubic 残差，FP16）；最省事路线是先用 **ncnn / MNN Vulkan** 导出跑通（折叠后为纯 Conv 链，导出简单），再手写融合着色器做优化版；
-  2. 测试机 ≥ 3 台：Adreno 7xx 旗舰、Mali-G7xx 中端、较旧中端机；可选 Apple A/M 系列（Metal）与 PC 核显/独显；
-  3. 测：540p→1080p 单帧 GPU 耗时 P50/P99、30 分钟连续播放整机功耗增量、温升与是否降频；对照 FSR1 着色器与 bilinear；
-  4. 数值对齐：着色器输出 vs PyTorch FP32 的逐像素 PSNR（目标 > 50 dB），排查 FP16 下溢与边界 padding。
-- **产出**：Table VII；与 Table I 合并成"质量-延迟-功耗"Pareto。
-- **工作量**：工程 1–2 周（不需要 GPU 训练）。
-
-#### E5. 720p→1080p（×1.5）全档训练与评测
-- **为什么**：规划书主打双倍率；ABR 省流（E6）依赖 720p+SR 的实测分数（当前为估算值）。
-- **做法**：`TA-720p` + `Client-L/S/P_720p`（`PixelUnshuffle(2)→360p→PixelShuffle(3)`）；数据已有 3,280 条 720p 训练流 + 64 条验证流；`train_multi_client_gpu.py --res 720p` 已就绪。
-- **算力**：TA ~0.5 天 + 学生 150 Epoch ~10–12 h。
-
-#### E6. 内容分桶 × 设备分档的 SR 感知 ABR 仿真（修复 0% 节省）
-- **为什么**：当前静态单均值阶梯导致 `cdn_bytes_saving_pct = 0.0%`，这是论文"省带宽"叙事的硬伤。
-- **做法**：
-  1. 用 E1/E5 的 **Test 集实测**分数，按分片复杂度（bpp/QP 推导的 `rd_complexity`）分 Easy/Medium/Hard 三桶，每桶 × 设备档（L/S/P）建立等效 VMAF-NEG 映射表；
-  2. 真实带宽 Trace：FCC 宽带、Norway HSDPA 3G、Lumos5G / 4G LTE、Puffer；
-  3. 对比策略：标准 BOLA / MPC / （可选）Pensieve vs 各自的 SR 感知版本；固定 VMAF-NEG 目标阈值做"封顶下切"；
-  4. 指标：会话平均字节、平均/最低 VMAF-NEG、卡顿率、质量切换次数、QoE 线性模型分；再代入覆盖率漏斗给出全站净节省区间。
-- **产出**：Fig.7 + 一张 ABR 表。
-- **代码**：`abr_simulator/simulate.py` 需重构支持分桶阶梯与多 Trace。
-
-#### E7. 统计可靠性与 BD-rate 协议稳健性
-- **做法**：主结果报 3 种子均值 ± std；BD-rate 同时给 PCHIP 与 Akima 交叉核验；报告每对（内容 × codec）的分布（箱线图）、有效共同区间对数；对主要结论做配对 Wilcoxon 检验。
-- **算力**：主要是重复评测，低。
-
-### 4.2 P1：强烈建议补齐
-
-#### E8. 主观质量评测（Subjective Study）
-- **为什么**：VMAF / VMAF-NEG 均可被刷分（Siniukov et al.），halo 与闪烁需人眼验证；TMM/TCSVT 审稿人常要求。
-- **做法**：遵循 ITU-T P.910，手机端播放，≥ 15–20 名非专家受试者，DSCQS 或两两比较（2AFC）；对比 Lanczos / FSR1 / 最强 SOTA 基线 / Ours(S, P) / 原生 1080p；统计 MOS / 偏好率与 95% 置信区间，可选计算 BD-MOS。
-- **工作量**：1 周组织 + 伦理/知情同意说明。
-
-#### E9. V3 方法增强（选择性纳入，作为方法学亮点）
-- 依据 `idea3.md`，挑选 **与论文叙事一致、且可消融验证**的改进纳入主方法：
-  - **`#303` HyperBasis-Conv3x3**（K=4 核基底按先验混合，CPU 预折叠）——直接强化 C2，解决 L 档先验无增益问题；
-  - **`#304` QP 自适应软信任域防振铃钳位**（0 MACs）——直接强化"诚实指标"，解决屏幕 halo；
-  - **`#307` 可微 VIF-NEG 损失 + 相位一致 FFT + 不劣于双三次保底损失**——解决高码率 PSNR 负收益（`xiph_tractor`）；
-  - **`#301 / #313 / #314`** 训练稳定性修复（作为实现细节，不作为贡献点）；
-  - **`#302`** 训练数据 CRF 重平衡与合成文字增广（只动 train，见学术诚信）。
-- 每项纳入都要在 E3 的消融表中有对应行；未带来显著收益的放入附录或删除。
-
-#### E10. 泛化与鲁棒性
-- 未见编码器：SVT-AV1、NVENC H.264/HEVC、二次转码（UGC 级联）；未见 CRF（18、40）；
-- 先验错配/缺失（与 E3-B3 合并）；
-- 内容类型：竖屏人像、动画、游戏 UI、暗场。
-- **产出**：一张泛化表 + 讨论。
-
-#### E11. 复杂度与效率全面分析
-- 参数量、GMACs、着色器包体、**内存带宽/特征图读写量**（端侧真正瓶颈）、CPU 分片折叠耗时；
-- 训练效率：一师多生 vs 独立训练的总 GPU 小时（已有 `~172 s/epoch` 等数据，见 `idea.md`）。
-
-#### E12. 单帧学生 vs 多帧上限差距分析
-- 修复并训练 `UpperBoundMultiFrameNet`（`idea3 #308` 的光流坐标 Bug），量化"单帧 + 时域训练约束"与"多帧推理"的差距，论证单帧设计的性价比（结合 E4 延迟数据）。
-
-### 4.3 P2：锦上添花 / 后续工作
-
-| 编号 | 内容 | 说明 |
+| `list.md` 阶段 | 内容 | 对应论文部分 |
 | :--- | :--- | :--- |
-| E13 | 发送端双群体零劣化编码配方搜索（修复 `sender_opt` 色域与假先验 Bug 后扩大到多内容、多参数） | 可写成一小节或附录，展示"双群体约束"的实用价值 |
-| E14 | 色度 UV 恢复（`YGuidedChromaHead`）与 PSNR-U/V | 彩色字幕 / 游戏 UI 场景 |
-| E15 | 内容自适应 Sidecar 赛道（`idea3 #312.4`，336 B/2s，**比特必须计入码率**） | 单独分榜，可作为扩展讨论或下一篇论文 |
-| E16 | Seam-3DLUT（`idea3 #306`） | L 档专项，若有效可并入 |
-| E17 | 10-bit HDR、AV1/VVC 码流 | Limitations 中说明 |
-
-### 4.4 补实验总览表
-
-| 编号 | 实验 | 优先级 | 支撑贡献 | 主要产出 | 估计耗时 | 代码就绪度 |
-| :---: | :--- | :---: | :---: | :--- | :--- | :--- |
-| E1 | 冻结 Test 全量评测 + 扩充外部 Test | **P0** | C1 | Table II、Fig.3 | 2–3 天 | 评测脚本就绪，需编码与扩库 |
-| E2 | 同数据同算力 SOTA 对比 | **P0** | C3/C4 | Table III、Fig.4 | 4–6 天 | 需新增基线模型适配 |
-| E3 | 系统化消融（3 种子） | **P0** | C2/C3/C4 | Table IV–VI | 3–4 天 | 需加开关参数 |
-| E4 | 真机延迟/功耗/温升/数值对齐 | **P0** | C5 | Table VII | 1–2 周（工程） | 仅有权重包，需写着色器 |
-| E5 | 720p×1.5 全档 | **P0** | C3/C5 | Table II 扩展 | 1–1.5 天 | 已就绪 |
-| E6 | 内容分桶 SR 感知 ABR | **P0** | C5 | Fig.7 | 2–3 天 | 需重构 simulator |
-| E7 | 统计可靠性 | **P0** | 全部 | 误差棒、检验 | 1 天 | 低 |
-| E8 | 主观实验 | P1 | C1 | Fig.8 | 1 周 | 需搭建播放评分工具 |
-| E9 | V3 方法增强（#303/#304/#307 等） | P1 | C2/C4 | 新方法 + 消融 | 3–5 天 | `idea3.md` 已设计 |
-| E10 | 泛化与鲁棒性 | P1 | C2 | 泛化表 | 2 天 | 需补编码 |
-| E11 | 复杂度/带宽分析 | P1 | C3 | 表格 | 0.5 天 | 低 |
-| E12 | 多帧上限差距 | P1 | C4 | 上限对照 | 2 天 | 需修 Bug |
-| E13–E17 | 发送端 / 色度 / Sidecar / LUT / HDR | P2 | 扩展 | 附录 | — | 部分就绪 |
+| Stage A | 基础设施：随机种子、学生变体语法、Test / 全帧评测、新增客观指标 | — |
+| Stage B | 公开外部测试序列扩充（≥ 24 段）+ 统一编码网格 | V-A/B，Table II |
+| Stage C | V3 方法实现与快筛，产出 `final_method.yaml` | IV |
+| Stage D | 最终方法 540p×2（3 seeds）+ 720p×1.5 全量训练 | VI-A，Table II |
+| Stage E | 同数据同算力 SOTA 对比（R0 / R1 两套 recipe） | VI-B，Table III，Fig.4 |
+| Stage F | 系统化消融（骨干 / 先验 / 损失 / 训练策略 / 先验扰动） | VI-C，Table IV–VI，Fig.9 |
+| Stage G | 部署可行性仿真：复杂度与读写量、FP16 着色器算术仿真、Roofline 估算延迟 | IV-D、VI-F，Table I / VII |
+| Stage H | 冻结 Test 一次性出分、BD-rate 稳健性、统计检验、泛化 | VI-A/D/E，Table VIII |
+| Stage I | 内容分桶 × 设备分档 SR 感知 ABR 仿真 | VI-G，Fig.7 |
+| Stage J | 图表与 LaTeX 写作 | 全文 |
 
 ---
 
-## 第五部分：执行路线、学术诚信与风险
+## 第五部分：学术诚信与风险
 
-### 5.1 建议执行顺序
-
-```mermaid
-flowchart TD
-    W0["Wave 0：冻结评测协议<br/>扩充外部 Test、重编码完整 CRF 网格（E1 数据准备）"] --> W1
-    W1["Wave 1：方法定型<br/>V3 选择性改进 E9 + 训练稳定性修复<br/>30–60 Epoch 快筛"] --> W2
-    W2["Wave 2：并行训练<br/>最终方法 540p/720p 全档（E5）<br/>+ SOTA 基线重训（E2）<br/>+ 消融 3 种子（E3）"] --> W3
-    W3["Wave 3：一次性 Test 出分（E1/E7）<br/>+ 内容分桶 ABR（E6）"] --> W5
-    W4["并行工程线：着色器实现与真机测量（E4）<br/>+ 主观实验准备（E8）"] --> W5
-    W5["Wave 4：写作<br/>图表生成、初稿、内审、投稿 TCSVT/TMM"]
-```
-
-> **关键原则**：方法定型（Wave 1）只看 Val；**Test 只在 Wave 3 跑一次**。若根据 Test 结果再改方法，需引入新的未见保留集复核。
-
-### 5.2 学术诚信清单（投稿前逐项核查）
+### 5.1 学术诚信清单（投稿前逐项核查）
 
 - [ ] Train / Val / Test 按 `source_content_id` 物理隔离，`dedup_audit` 对新增 Test 重跑且 `flagged_count = 0`；
 - [ ] 已进入 train 的 MCL-JCV 不出现在任何 Test 表中；
+- [ ] Test 只在冻结模型后跑一次，此前所有选模、调参只用 Val；
 - [ ] 所有基线在同一训练数据、同一评测协议下重训/评测，超参调优机会对等；
 - [ ] BD-rate 只在共同质量区间内积分，报告无效对数，不外推；
-- [ ] 同时报告 VMAF-NEG、PSNR-Y、$E_{\text{temp}}$、halo；不只挑有利指标；
+- [ ] 同时报告 VMAF-NEG、PSNR-Y、$E_{\text{temp}}$、halo、LPIPS / DISTS；不只挑有利指标；
+- [ ] 端侧延迟为解析 / Roofline **估算**，论文措辞不得写成"实测"，并在 Limitations 中说明真机验证留作后续工作；
 - [ ] x265 屏幕内容等负面结果在正文或 Limitations 中如实报告；
 - [ ] 若使用 Sidecar 内容自适应参数，其比特计入码率并单独分榜；
 - [ ] 数据集许可：Inter4K 等仅用于学术研究，论文中注明；代码与模型开源计划写入论文。
 
-### 5.3 主要风险与对策
+### 5.2 主要风险与对策
 
 | 风险 | 影响 | 对策 |
 | :--- | :--- | :--- |
-| Val 仅 4 段，Test 结果可能低于 Val | 主结果数字缩水 | 提前扩充 Test；论文以 Test 为准；Val 只用于开发 |
-| SOTA 基线（如 SPAN）在同算力下与我们接近 | 方法创新性被质疑 | 强调"先验预折叠 + 编码结构感知"在高 CRF / Live / 屏幕内容上的分项优势；配合消融证明增益来源 |
-| 真机延迟超预算（尤其 P 档 29 GMACs 在手机上） | "实时"主张不成立 | P 档定位为平板/PC；手机主推 L/S；必要时采用 `idea3 #305` 的 P 档沙漏重构（降 16% 算力） |
-| ABR 节省仍然偏低 | 系统价值叙事变弱 | 采用内容分桶阶梯 + 720p×1.5；同时强调 QoE 提升（弱网下 +2~5 VMAF-NEG） |
-| 方法过于"工程堆叠" | TIP 等期刊认为创新不足 | 贡献聚焦为 3 个可清晰表述的模块（PFSP / 编码感知 RepBlock / 频域-时域一师多生蒸馏），其余放实现细节 |
+| Val 仅 4 段，Test 结果可能低于 Val | 主结果数字缩水 | 扩充 Test；论文以 Test 为准；Val 只用于开发 |
+| SOTA 基线（如 SPAN）在同算力下与我们接近 | 方法创新性被质疑 | 强调"先验预折叠 + 编码结构感知"在高 CRF / Live / 屏幕内容上的分项优势；R0/R1 双 recipe 区分架构与训练贡献；消融证明增益来源 |
+| 没有真机与主观实验 | 审稿人质疑"实时"与感知质量 | 用算子兼容性 + 逐层 FP16 仿真 + 特征读写量 + Roofline 区间估算论证可部署性；用 VMAF-NEG + halo + LPIPS/DISTS + tOF/tLP 多指标代替主观实验；措辞保守 |
+| ABR 节省仍然偏低 | 系统价值叙事变弱 | 采用内容分桶阶梯 + 720p×1.5；同时强调弱网 QoE 提升 |
+| 方法过于"工程堆叠" | 审稿人认为创新不足 | 贡献聚焦为 3 个可清晰表述的模块（可预折叠先验 + HyperBasis / 编码感知 RepBlock + 防振铃钳位 / 频域-时域一师多生蒸馏），其余放实现细节 |
+| 单卡算力不足 | 实验做不完 | 按 `list.md` 第 2 节的砍项顺序取舍（先砍 BasicVSR++ 与多帧教师） |
 
-### 5.4 与仓库文件的对应关系（写作时引用）
+### 5.3 与仓库文件的对应关系（写作时引用）
 
 | 论文内容 | 仓库来源 |
 | :--- | :--- |
