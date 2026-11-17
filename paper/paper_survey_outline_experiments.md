@@ -327,6 +327,8 @@ flowchart LR
 
 ## 第四部分：投稿前需补齐的实验清单
 
+> 📌 **细化版工作包计划**（每项实验的步骤、代码改动、命令、产出路径、验收标准与 GPU 预算）见 [`experiment_plan_detailed.md`](./experiment_plan_detailed.md)，进度勾选见 [`experiment_tracker.md`](./experiment_tracker.md)。
+
 > 优先级定义：**P0 = 不做大概率被拒**；**P1 = 显著提升录用概率/档次**；**P2 = 锦上添花或放入后续工作**。
 > 算力估计以单卡 RTX PRO 6000 96 GB 为准；"一师多生赛马"指利用 `train_multi_client_gpu.py` 在同一次运行中挂多个学生变体。
 
