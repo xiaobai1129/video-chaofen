@@ -1,9 +1,9 @@
-# video-chaofen（CodecSR-Client）V3 深度诊断与明日攻坚脑暴库（`idea3.md`）
+# video-chaofen（CodecSR-Client）V3 终局诊断与「一轮毕业」全量攻坚总纲（`idea3.md`）
 
 > **文档定位与演进坐标**：
 > - [`idea.md`](./idea.md)（`Idea #001 – #002`）：已解决 Stage 4 **单师多生共享前向 + 全内存 MP4 / 全显存 RAFT 常驻引擎**，将多模型 150 轮联合蒸馏压缩至单实例周期内完成；
-> - [`idea2.md`](./idea2.md)（`Idea #003 – #021`）：核心微架构与损失升级（`SeqECBRepConv2d`、5D 先验 CPU 预折叠、`bicubic+PReLU`、模 8 相位偏置、小波高频蒸馏、防过冲边缘 + FP32 MS-SSIM、`T=5` 时域损失、Phase C + QAT + Dual-EMA Soup）已在 `arch_version="v2"` 落地并正在实训中；
-> - **本文档 `idea3.md`（`Idea #301 – #312`）**：基于对 **当前全部 V2 源码逐行审查**、**第一轮 64 流全量 Badcase 审计报告（[`reports/round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json)）**、**正在运行的 V2 实时训练日志（`Ep 1–32`）** 以及 **训练流清单底层分布（`manifests/streams.jsonl`）** 的联合深挖，揪出了 **6 个此前未暴露的硬核病根与代码级隐患**，并系统性头脑风暴出 **12 个明日可直接落地的性能突破方案**。
+> - [`idea2.md`](./idea2.md)（`Idea #003 – #021`）：核心微架构与损失升级（`SeqECBRepConv2d`、5D 先验 CPU 预折叠、`bicubic+PReLU`、模 8 相位偏置、小波高频蒸馏、防过冲边缘 + FP32 MS-SSIM、`T=5` 时域损失、Phase C + QAT + Dual-EMA Soup）已在 `arch_version="v2"` 全面落地，并已于 **`2026-11-17 04:54:09 UTC` 零报错完成 150 轮联合蒸馏及 Stage 5–7 重参数化折叠、`<500 KB` 着色器打包、64 流率失真审计与 ABR 仿真**（Git 提交 [`da4a7e4`](file:///root/workspace/video-chaofen/logs/auto_pipeline.log) / `8349d2e`）；
+> - **本文档 `idea3.md`（`Idea #301 – #320`）**：在 V1/V2 源码逐行审计、[`reports/round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json) 与 V2 终局报告 [`reports/round2_v2_badcase_and_bdrate.json`](./reports/round2_v2_badcase_and_bdrate.json) 全量对账、以及二次全仓与底层流清单 [`manifests/streams.jsonl`](./manifests/streams.jsonl) 深挖基础上，完整收敛出 **十大深层病根会诊 + 二十大攻坚方案（`#301 – #320`）+ 两条互斥化合铁律 + V3 五层「一轮毕业·不再补训」终极满配总纲**。
 > - 位于项目根目录的 `*.md` 文件会被 `colab_sync.sh` 自动实时同步备份至 Google Drive。
 
 ---
@@ -16,22 +16,76 @@
 
 ---
 
-## 二、 代码走查 + 最新 Badcase + V2 实训日志：六大深层病根会诊（Smoking Guns）
+## 二、 V2（150 轮终局）全量实测成果对账与客观水平定位
 
-通过对全仓代码、[`round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json)、[`sender_opt_pareto.json`](./reports/sender_opt_pareto.json)、[`abr_sim_summary.json`](./reports/abr_sim_summary.json) 及 V2 实时日志 [`logs/formal_client_shared_gpu_540p.log`](./logs/formal_client_shared_gpu_540p.log) 的交叉取证，定位出制约当前性能上限的 **6 个核心病根**：
+### 2.1 工程折叠、5D 先验烘焙与移动端着色器打包（全部满分通过）
+
+依据 [`reports/export_fold_summary.json`](./reports/export_fold_summary.json) 与 [`reports/shader_pack_summary.json`](./reports/shader_pack_summary.json)，5 档 `540p → 1080p (×2)` 部署权重均达到极高精度且远低于 `< 500 KB` 红线：
+
+| 模型档位（`arch_version="v2"`） | 部署参数量 | 单帧算力 | `.bin` 包体（含张量数） | `SeqECB` 折叠最大误差 | 5D 先验 CPU 烘焙误差 | `FP16 vs FP32 PSNR` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`client_L_540p_noprior`** | `12.53K` | `1.568 GMACs` | **`26.22 KB`**（`18`） | **`0.0`** | — | `61.34 dB` |
+| **`client_L_540p_prior`** *(V2 新增)* | `16.67K` | `1.568 GMACs` | **`34.68 KB`**（`22`） | **`0.0`** | **`9.31e-7`** | `60.88 dB` |
+| **`client_S_540p_noprior`** | `41.12K` | `5.225 GMACs` | **`82.35 KB`**（`21`） | **`0.0`** | — | `61.48 dB` |
+| **`client_S_540p_prior`** *(主力)* | `49.66K` | `5.225 GMACs` | **`99.41 KB`**（`25`） | **`0.0`** | **`1.01e-6`** | `60.64 dB` |
+| **`client_P_540p_prior`** *(桌面)* | `70.58K` | `29.412 GMACs` | **`140.55 KB`**（`28`） | **`0.0`** | **`8.94e-7`** | `60.85 dB` |
+
+### 2.2 64 条 540p 验证流完整实测总表（V2 vs V1 及传统/FSR1 基线）
+
+评测集为 **64 条 540p 验证流**（4 个独立内容 × `libx264/libx265` × `VOD/Live` × `CRF 22–38`，数据源：[`reports/round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json) 与 [`reports/round2_v2_badcase_and_bdrate.json`](./reports/round2_v2_badcase_and_bdrate.json)）：
+
+| 模型 / 基线（`ckpt epoch`） | 单帧算力 | `PSNR-Y` | `VMAF-NEG` | `$E_{\text{temp}}$` ↓ | 过冲 `Halo` ↓ | `BD-rate` (vs Lanc) ↓ | `BD-rate` (vs 1080p, 8对) ↓ | `BD-rate` (同口径7对) ↓ | `H.264 / HEVC` (vs 1080p) ↓ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `A1_lanczos3`（传统基线） | — | `28.3683 dB` | `57.042` | `0.013255` | — | `0.00%` | — | — | — |
+| `A1plus_fsr1`（AMD FSR1） | `<0.5G` | `26.6102 dB` | `57.073` | `0.018041` | — | — | — | — | — |
+| V1 `client_L_noprior` (`ep=150`) | `1.57G` *(标称 1.49G)* | `28.5231 dB` | `58.748` | `0.013078` | `0.15499` | `-8.717%` | `-11.040%` *(仅 7/8)* | `-11.040%` | `-18.567% / -1.005%` *(n=3)* |
+| **V2 `client_L_noprior` (`ep=149`)** | **`1.57G`** | **`28.6969 dB`** | **`59.429`** | **`0.012926`** | **`0.13699`** | **`-12.122%`** | `-3.126%` *(8/8 含边缘)* | **`-14.251%`** | **`-21.998%`** / `+15.746%` |
+| **V2 `client_L_prior` (`ep=140`)** | **`1.57G`** | **`28.6853 dB`** | **`59.496`** | **`0.012848`** | **`0.13675`** | **`-12.665%`** | **`-6.951%`** *(8/8)* | **`-14.669%`** | **`-21.464%`** / `+7.562%` |
+| V1 `client_S_noprior` (`ep=150`) | `5.23G` *(标称 5.21G)* | `28.7311 dB` | `59.815` | `0.012948` | `0.13686` | `-13.917%` | `-6.517%` *(8/8)* | `-15.903%` | `-23.632%` / `+10.598%` |
+| **V2 `client_S_noprior` (`ep=150`)** | **`5.23G`** | **`28.8417 dB`** | **`60.326`** | **`0.012876`** | **`0.12946`** | **`-16.182%`** | **`-11.216%`** *(8/8)* | **`-17.750%`** | **`-25.732%`** / `+3.300%` |
+| V1 `client_S_prior` (`ep=149`) | `5.23G` *(标称 5.21G)* | `28.7461 dB` | `59.849` | `0.012842` | `0.13567` | `-13.972%` | `-8.171%` *(8/8)* | `-16.455%` | `-23.511%` / `+7.170%` |
+| **V2 `client_S_prior` (`ep=150`)** | **`5.23G`** | **`28.9111 dB`** | **`60.599`** | **`0.012757`** | **`0.12301`** | **`-17.317%`** | **`-13.555%`** *(8/8)* | **`-19.034%`** | **`-25.953%`** / **`-1.157%`** |
+| V1 `client_P_prior` (`ep=144`) | `29.41G` *(标称 29.36G)* | `29.1700 dB` | `61.643` | `0.012486` | `0.10117` | `-21.056%` | `-20.155%` *(8/8)* | `-22.161%` | `-30.607%` / `-9.703%` |
+| **V2 `client_P_prior` (`ep=139`)** | **`29.41G`** | **`29.2780 dB`** | **`61.998`** | **`0.012429`** | **`0.09445`** | **`-22.574%`** | **`-21.378%`** *(8/8)* | **`-22.914%`** | **`-30.931%`** / **`-11.825%`** |
+
+> **关键口径说明（关于 V2 `L:noprior` 8 对均值 `-3.126%` 的统计假象）**：V1 时 `L:noprior` 在 `synth_screen_val libx265` 上最高 `VMAF-NEG`（`82.375`）未触及 1080p 最低分（`82.469`），该对被判 `valid=False` 剔除，仅按其余 7 对求均值得到 `-11.040%`；V2 画质提升后最高分升至 `83.342`，刚跨过交叠门限 `0.873` 分，解锁第 8 对并吃下边缘段 `+74.750%` 惩罚。**在严格同口径 7 对上，V2 `L:noprior` 实为 `-14.251%`，净赢 V1 `3.21` 个百分点**！
+>
+> **ABR 网络 Trace 仿真终局指标（[`reports/abr_sim_summary.json`](./reports/abr_sim_summary.json)）**：100 条真实轨迹上，`avg_vmaf_neg` 由 `78.26` 提升至 **`80.22（+1.96 分）`**，重缓冲卡顿率维持 `1.024%` 零劣化；但 `cdn_bytes_saving_pct = 0.0%`（下行流量维持 `14.634 MB/min` 未下切）。
+
+### 2.3 当前指标客观水平定位（三大硬核亮点 vs 四大核心痛点）
+
+- **已兑现的三大亮点**：
+  1. **跨代越级能效**：`1.57 GMACs`、`26.22 KB` 的 V2 `Client-L`（`28.697 dB`）几乎追平上一代 `3.3×` 算力的 V1 `Client-S`（`28.731 dB`）；全面碾压 `AMD FSR 1.0`（PSNR 高 `+2.08 ~ +2.67 dB`、`$E_{\text{temp}}$` 降 `~28%~31%`）。
+  2. **四维诚实指标全同向净胜**：`PSNR-Y` ↑、`VMAF-NEG` ↑、`$E_{\text{temp}}$` ↓、`Halo` ↓ 四项全线优于 V1 与传统基线，绝无靠白边过冲刷分。
+  3. **5D 先验在主力档成功破冰**：V1 中 `S:prior` 仅领先 `S:noprior` `+0.015 dB / +0.034 VMAF-NEG`；V2 中 `S:prior` 拉开了 **`+0.0694 dB` PSNR、`+0.273` VMAF-NEG、`-2.339%` (vs 1080p) BD-rate** 的真实优势，且在 `synth_screen_val` 上较 V1 暴涨 `+1.720` VMAF-NEG（`73.402 → 75.122`）。
+- **暴露出的四大核心痛点**：
+  1. **系统省流闭环卡在 `0.0%`**：`720p → 1080p (×1.5)` 尚未实训，且 [`empirical_sr_ladder.json`](./reports/empirical_sr_ladder.json) 用全局单阶梯算得 `540p+SR = 77.56`、推算 `720p+SR = 86.72 < vmaf_cap (88.0)`，差 `1.28` 分未触发从 `1080p` 下切。
+  2. **H.264 与 HEVC 严重偏科**：`S:prior` 在 `libx264` 上对 1080p 省流高达 `-25.953%`，在 `libx265` 上仅 `-1.157%`（主要被 `synth_screen_val libx265` 的 `+24.796%` 拖累）。
+  3. **终局实锤高码率 HEVC「先验反噬」**：`xiph_tractor libx265 CRF 22` 上 **`L:prior (-0.3131 dB)` 与 `S:prior (-0.1666 dB)` 掉点明显重于 `L:noprior (-0.0653 dB)` 与 `S:noprior (-0.0521 dB)`**——因 `96.3%` HEVC 训练流锁死在 `CRF 27–28` 导致 `codec_id=1 + CRF 22` 严重 OOD 误调制。
+  4. **训练后半程降速与 QAT 选模漏选**：Phase B 中 `P/L` 的 `VMAF-NEG` 较 `Ep 40` 阴跌；Phase C 耗时飙至 `602–627s/轮` 却因学习率枯竭收效微弱；更严重的是按 FP32 PSNR 覆盖 `best.pt` 导致 **`L:prior (ep=140)` 与 `P:prior (ep=139)` 停在 `Ep 143` 开启 QAT 之前**！
+
+---
+
+## 三、 代码走查 + 终局 Badcase + 源码/清单再深挖：十大深层病根与返工级隐患会诊（Smoking Guns）
+
+通过对全仓代码、[`round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json)、[`round2_v2_badcase_and_bdrate.json`](./reports/round2_v2_badcase_and_bdrate.json)、[`sender_opt_pareto.json`](./reports/sender_opt_pareto.json)、[`abr_sim_summary.json`](./reports/abr_sim_summary.json)、[`manifests/streams.jsonl`](./manifests/streams.jsonl) 与 [`logs/formal_client_shared_gpu_540p.log`](./logs/formal_client_shared_gpu_540p.log) 的两轮交叉取证，定位出制约当前上限及会导致 V3 返工的 **10 个核心病根**：
 
 | 编号 | 实测异常与最新 Badcase 证据 | 代码与数据层精确病根定位 | 对应攻坚方案 |
 | :--- | :--- | :--- | :---: |
 | **病根 1**<br>**【V2 实训惊雷】** | V2 实训至 **`Ep 31–37`（Phase A）** 时，`client_S_540p_noprior` 在 `Ep 31` EMA PSNR 单轮暴跌 **`-0.254 dB`（`28.858 → 28.604 dB`）**，紧接着 `client_S_540p_prior` 也在 `Ep 32–37` 从 `28.888 dB` 回落至 `28.771 dB`（100% 证实为系统性结构不稳定而非随机巧合）！且 QAT 未真正覆盖权重与层间激活。 | ① `research_core/client_archs/models.py#L121-L161`：`SeqECBRepConv2d` 中 `expand_3x3` 与 `expand_1x1` 两个无约束矩阵直接 `einsum` 相乘，7 层串联形成 **14 次多项式参数动力学与二次方梯度放大**；<br>② `train_multi_client_gpu.py#L1189`：`equivalent_kernel_l2_reg` 仅在 `Phase B/C`（`Ep 45+`）开启，学习率最高的 `Phase A (Ep 1–44)` 完全裸奔；且 `_compute_equivalent_weight_bias` 在 `bfloat16`（仅 7 位尾数）下做五分支加减相消；<br>③ `train_multi_client_gpu.py#L1176`：`ste_fp16(pred_flat)` **只伪量化了最终单通道输出图像**，根本未量化折叠卷积核权重与层间 FP16 特征！ | **Idea #301** |
-| **病根 2**<br>**【数据分布惊雷】** | 三类典型 Badcase 全模型通病：<br>① **`xiph_tractor CRF 22`（高码率自然纹理）全员 PSNR 负收益**（`S:prior -0.261 dB`, `P:prior -0.147 dB`）；<br>② **`xiph_park_joy CRF 36–38`（弱网高复杂度）霸榜全部最差流**，且 `S:prior` 在 `CRF 38` 反输给 `S:noprior`（`+2.07` vs `+2.30` VMAF-NEG）甚至负于 `FSR1`（`-0.34`）；<br>③ **`synth_screen_val`（屏幕弹幕小字）`halo_overshoot` 高达 `0.486`**（自然视频的 **15 倍**！导致 `VMAF 84.04` 被 `VMAF-NEG` 扣至 `80.66`，白丢 `3.4` 分！）。 | 审计 `manifests/streams.jsonl`（占全量 5,360 条训练流的 **`97.0%`**）发现严重 **CRF 坍缩与伪相关**：<br>① `5,200` 条全量湖流仅含固定窄档：`x264 vod {26,32}`、`x265 vod {28}`、`x264 live {25}`、`x265 live {27}`！全库 **`CRF 22` 仅占 `0.37%`**，**`CRF 34/36/38` 各仅占 `0.37%`**！<br>② **`96.3%` 的 HEVC 训练流锁死在 `CRF 27–28`**，导致 `codec_id=1` 与 `QP≈28` 强伪相关，`prior_mod` 在 `HEVC CRF 22 / 38` 发生严重分布外（OOD）误判；<br>③ `train_multi_client_gpu.py#L240` 对 `mode=="live"` 加权 `1.35x` 反而灌入了更多 `CRF 25/27` 样本；<br>④ 训练集 `is_screen_content` 仅 **`1/1050` 段（`0.30%`）**，对比验证集占 `25%`（**83 倍欠采样**）！ | **Idea #302** |
-| **病根 3**<br>**【先验表达受限】** | V2 实训 `Ep 30` 显示：`L:prior`（`28.742 dB`）仍低于 `L:noprior`（`28.768 dB`）；`S:prior` 的 `VMAF-NEG`（`67.74`）仍低于 `S:noprior`（`67.94`）。 | ① `models.py#L249-L275`：标量通道仿射 `(1+γ_c)*W_c` **只能缩放卷积核幅值，无法旋转或重构 `3×3` 空间频率响应**（无法在 `CRF 20` 负瓣锐化核与 `CRF 38` 宽低通去块核之间切换）；<br>② `models.py#L400, L441`：**`self.tail` 完全未受先验调制**，高码率洁净流无法自动衰减残差幅值防过冲；<br>③ `mlp[-1]` 全零初始化导致首层梯度鞍点；且缺少区分同等 `600 kbps` 下“复杂树叶烂片”与“清晰屏幕文字”的 **率失真复杂度残差先验**。 | **Idea #303** |
-| **病根 4**<br>**【振铃与损失错位】** | `synth_screen_val` 边缘双侧出现 Gibbs 白边（`halo_overshoot = 0.486`），且 `xiph_tractor` 高码率段 VMAF 涨但 PSNR 掉 `-0.26 dB`。 | ① `models.py#L423`：`bicubic` 含 `-1/16, -9/16` 负插值瓣，在屏幕锐利阶跃边缘天生自带振铃过冲，叠加网络残差后突破局部邻域极值（对比 `client_sdk/baselines/fsr1.py#L108-L114` 有显式 `min_v..max_v` 防振铃钳位）；<br>② `losses.py#L29-L37`：`FFTFreqLoss` 仅比对幅度谱 `|FFT|` 而**丢弃相位**，在高码率细碎草地/泥土纹理上诱发错相高频，MSE 翻倍劣化；<br>③ `MultiScaleStructureLoss` 未显式建模 `VMAF-NEG` 核心的 **`g <= 1.0` 线性增益截断**。 | **Idea #304**<br>**Idea #307** |
-| **病根 5**<br>**【教师与拓扑瓶颈】** | 单帧 `TA-Net` 封顶于 `29.625 dB`；`Client-P` 耗费 `29.4 GMACs` 却在 HEVC 大块伪影上拉不开代差。 | ① `research_core/upper_bound/models.py#L168-L170`：`UpperBoundMultiFrameNet` 尚未开训，且存在 **反向光流坐标系错位 Bug**——`flows_to_prev[:, i]` 定义在帧 `i+1` 像素网格上，直接取负号 `-flows_to_prev[:, i]` 当作帧 `i` 网格的反向流在大运动区会产生 20～40 像素错位！同时 `TANet`（`L75`）硬截断 `prior[:, :2]` 丢弃了后三维先验；<br>② `models.py#L428-L441`：`ClientSRNet` 甚至缺失最基础的特征长跳跃 `feat + f_head`；`Client-P` 在 540p 平铺 6 层，感受野仅 **`30×30` HR 像素（小于单个 `64×64` HEVC CTU！）**；<br>③ `losses.py#L245`：`MultiHopTemporalLoss` 只算到 `dt=2`，漏掉了 `T=5` 窗口内现成对齐 `bframes=3` 周期的 **`dt=4`（跨 P 帧锚点）**！ | **Idea #305**<br>**Idea #308**<br>**Idea #309** |
-| **病根 6**<br>**【系统省流闭环假死】** | `reports/abr_sim_summary.json` 中 **`cdn_bytes_saving_pct = 0.0%`**；`sender_opt_pareto.json` 候选配方掉点 `+5.5%`；且全模型在 `libx265` 上 `BD-rate vs 1080p`（`-8.2%`）远弱于 `libx264`（`-23.5%`）。 | ① `eval_models_bdrate_and_badcases.py#L423-L449` 将极端烂片（`CRF 38`）与高码率流混算单一均值阶梯（`86.49 < 88.0`），且 **`720p→1080p (×1.5)` 尚未训练**，未实现规划书第 4.5 节的“按内容复杂度分桶动态映射表”；<br>② `search_shared_recipe.py#L56-L58, L99` 存在 **`-color_range pc` 转 `yuv420p` 二次色域挤压 Bug** 与硬编码假先验 `[crf/51, 0, 0, 0.5, 1]`；<br>③ `encode_multimode.py#L127` 中 `libx265` 540p 开启默认 `SAO` + `psy-rd=2.0:psy-rdoq=1.0`，在低分端同时涂抹微边缘并注入被 `2×` 放大的 RDOQ 伪噪点。 | **Idea #310**<br>**Idea #311** |
+| **病根 2**<br>**【数据分布惊雷】** | 三类典型 Badcase 全模型通病：<br>① **`xiph_tractor CRF 22` 全员 PSNR 负收益**，且 V2 终局出现 **HEVC 先验反噬**（`L:prior -0.3131 dB` vs `L:noprior -0.0653 dB`；`S:prior -0.1666 dB` vs `S:noprior -0.0521 dB`）；<br>② **`xiph_park_joy CRF 36–38`（弱网高复杂度）霸榜全部最差流**，且 `S:prior` 在 `CRF 38` 反输给 `S:noprior`（`+2.07` vs `+2.30` VMAF-NEG）甚至负于 `FSR1`（`-0.34`）；<br>③ **`synth_screen_val`（屏幕弹幕小字）`halo_overshoot` 高达 `0.486`**（自然视频的 **15 倍**！导致 `VMAF 84.04` 被 `VMAF-NEG` 扣至 `80.66`，白丢 `3.4` 分！）。 | 审计 `manifests/streams.jsonl`（占全量 5,360 条训练流的 **`97.0%`**）发现严重 **CRF 坍缩与伪相关**：<br>① `5,200` 条全量湖流仅含固定窄档：`x264 vod {26,32}`、`x265 vod {28}`、`x264 live {25}`、`x265 live {27}`！全库 **`CRF 22` 仅占 `0.37%`**，**`CRF 34/36/38` 各仅占 `0.37%`**！<br>② **`96.3%` 的 HEVC 训练流锁死在 `CRF 27–28`**，导致 `codec_id=1` 与 `QP≈28` 强伪相关，`prior_mod` 在 `HEVC CRF 22 / 38` 发生严重分布外（OOD）反噬；<br>③ `train_multi_client_gpu.py#L240` 对 `mode=="live"` 加权 `1.35x` 反而灌入了更多 `CRF 25/27` 样本；<br>④ 训练集 `is_screen_content` 仅 **`1/1050` 段（`0.30%`）**，对比验证集占 `25%`（**83 倍欠采样**）！ | **Idea #302** |
+| **病根 3**<br>**【先验表达受限】** | V2 实训 `Ep 30` 显示 `L:prior` 低于 `L:noprior`；V2 150 轮终局上 `L:prior` 总体 `PSNR` 仍略低于 `L:noprior`（`28.6853` vs `28.6969 dB`），且高码率 `HEVC` 出现先验反噬。 | ① `models.py#L249-L275`：标量通道仿射 `(1+γ_c)*W_c` **只能缩放卷积核幅值，无法旋转或重构 `3×3` 空间频率响应**（无法在 `CRF 20` 负瓣锐化核与 `CRF 38` 宽低通去块核之间切换）；<br>② `models.py#L400, L441`：**`self.tail` 完全未受先验调制**，高码率洁净流无法自动衰减残差幅值防过冲；<br>③ `mlp[-1]` 全零初始化导致首层梯度鞍点；且缺少区分同等 `600 kbps` 下“复杂树叶烂片”与“清晰屏幕文字”的 **率失真复杂度残差先验**。 | **Idea #303** |
+| **病根 4**<br>**【振铃与损失错位】** | `synth_screen_val` 边缘双侧出现 Gibbs 白边（`halo_overshoot = 0.486`），且 `xiph_tractor` 高码率段 VMAF 涨但 PSNR 掉 `-0.26 ~ -0.31 dB`。 | ① `models.py#L423`：`bicubic` 含 `-1/16, -9/16` 负插值瓣，在屏幕锐利阶跃边缘天生自带振铃过冲，叠加网络残差后突破局部邻域极值（对比 `client_sdk/baselines/fsr1.py#L108-L114` 有显式 `min_v..max_v` 防振铃钳位）；<br>② `losses.py#L29-L37`：`FFTFreqLoss` 仅比对幅度谱 `|FFT|` 而**丢弃相位**，在高码率细碎草地/泥土纹理上诱发错相高频，MSE 翻倍劣化；<br>③ `MultiScaleStructureLoss` 未显式建模 `VMAF-NEG` 核心的 **`g <= 1.0` 线性增益截断**。 | **Idea #304**<br>**Idea #307** |
+| **病根 5**<br>**【教师与拓扑瓶颈】** | 单帧 `TA-Net` 封顶于 `29.625 dB`（V2 加载实测 `29.614 dB`）；`Client-P` 耗费 `29.4 GMACs` 却在 HEVC 大块伪影上拉不开代差。 | ① `research_core/upper_bound/models.py#L168-L170`：`UpperBoundMultiFrameNet` 尚未开训，且存在 **反向光流坐标系错位 Bug**——`flows_to_prev[:, i]` 定义在帧 `i+1` 像素网格上，直接取负号 `-flows_to_prev[:, i]` 当作帧 `i` 网格的反向流在大运动区会产生 20～40 像素错位！同时 `TANet`（`L75`）硬截断 `prior[:, :2]` 丢弃了后三维先验；<br>② `models.py#L428-L441`：`ClientSRNet` 甚至缺失最基础的特征长跳跃 `feat + f_head`；`Client-P` 在 540p 平铺 6 层，感受野仅 **`30×30` HR 像素（小于单个 `64×64` HEVC CTU！）**；<br>③ `losses.py#L245`：`MultiHopTemporalLoss` 只算到 `dt=2`，漏掉了 `T=5` 窗口内现成对齐 `bframes=3` 周期的 **`dt=4`（跨 P 帧锚点）**！ | **Idea #305**<br>**Idea #308**<br>**Idea #309** |
+| **病根 6**<br>**【系统省流闭环假死】** | `reports/abr_sim_summary.json` 中 **`cdn_bytes_saving_pct = 0.0%`**；`sender_opt_pareto.json` 候选配方掉点 `+5.5%`；且全模型在 `libx265` 上 `BD-rate vs 1080p`（如 `S:prior -1.16%`）远弱于 `libx264`（`-25.95%`）。 | ① `eval_models_bdrate_and_badcases.py#L423-L449` 将极端烂片（`CRF 38`）与高码率流混算单一均值阶梯（`720p+SR = 86.72 < 88.0`），且 **`720p→1080p (×1.5)` 尚未训练**，未实现规划书第 4.5 节的“按内容复杂度分桶动态映射表”；<br>② `search_shared_recipe.py#L56-L58, L99` 存在 **`-color_range pc` 转 `yuv420p` 二次色域挤压 Bug** 与硬编码假先验 `[crf/51, 0, 0, 0.5, 1]`；<br>③ `encode_multimode.py#L127` 中 `libx265` 540p 开启默认 `SAO` + `psy-rd=2.0:psy-rdoq=1.0`，在低分端同时涂抹微边缘并注入被 `2×` 放大的 RDOQ 伪噪点。 | **Idea #310**<br>**Idea #311** |
+| **病根 7**<br>**【QAT 与部署态选模脱节】** | V2 终局 `round2_v2_badcase_and_bdrate.json` 实锤 **`L:prior` 导出权重停在 `ep=140`、`P:prior` 停在 `ep=139`**，完全漏掉了 `Ep 143` 才开启的 QAT 与 `Ep 150` Model Soup！ | ① `train_multi_client_gpu.py#L1320-L1323` 严格按历史最高 FP32 `val_psnr_sr` 覆盖 `best.pt`，导致未做 QAT 的中期偶发峰值直接锁死导出检查点；<br>② `export/fold_and_verify.py#L70-L90` 虽分别校验了烘焙与 FP16，但验证选模环节从未在「**折叠 + CPU 分片烘焙 + IEEE-754 FP16 权重与半精度激活**」真机联合部署态下出分选模！ | **Idea #314**<br>**Idea #319** |
+| **病根 8**<br>**【720p 数据断层与 1.5× 失配】** | 核查 [`manifests/streams.jsonl`](./manifests/streams.jsonl)：`540p` 有 `5,200` 条湖流，而 **`720p` 仅 `3,120` 条**——缺失整整两大类核心流！且 `Client-P_720p` 算力腰斩。 | ① `720p` 湖流中 **`(libx264, vod, CRF 32)` 为 `0` 条、`（libx265, live, CRF 27）` 亦为 `0` 条**（全库 3,280 条 `720p` 训练流中 `HEVC Live` 仅 30 条 = **`0.91%`**），直接开训 `720p` 必在 HEVC 直播和弱网崩盘；<br>② `upper_bound/models.py#L61-L86, L116-L119` 中 `TANet(1.5×)` 与 `UpperBoundMultiFrameNet(1.5×)` 先 `bicubic` 升 `1080p` 再卷积，与学生 `PixelUnshuffle(2)→PixelShuffle(3)` 9 相位网失配；<br>③ `models.py#L347-L355` 中 `Client-P(1.5×)` 仅在 `360p` 跑 `32ch×6`（实测仅 **`13.60 GMACs`**），不到桌面预算一半！ | **Idea #315**<br>**Idea #317** |
+| **病根 9**<br>**【`0%` 几何增广、竖屏盲区与管线隐藏 Bug】** | 全仓零翻转/转置增广；全库 `1,050` 段训练源 **100% 为 `1920×1080` 横屏（`0` 条 `9:16` 竖屏）**；Phase A 存在 `33%` 样本偏置与 TV-Range 舍入偏移漏项。 | ① `train_multi_client_gpu.py#L466-L517` 仅做 `step=8` 随机裁剪，**完全未做水平/垂直翻转与 `90°` 转置**，规划书要求的 `9:16` 竖屏场景缺乏竖向运动/字幕训练覆盖；<br>② `L665-L667` Phase A 用 `list(range(num_steps * batch_size))` 配合 `% 5360`，导致前 `1,776` 条流每轮固定多采 `33%`；<br>③ `L106-L115` `apply_bt709_quant_jitter` 写成 `round(lr*219)/219` 漏掉 `16/255` TV 黑电平偏移，且缺少 `NVENC` 硬编 / 二压 UGC / 手机 ISP 感光轻噪生态退化。 | **Idea #316**<br>**Idea #318** |
+| **病根 10**<br>**【`720p` 全彩 `UV` 与大满贯验收缺口】** | 仅写好 `540p` 单色度头且无训练脚本；缺可执行计算着色器源码检验、NPU `INT8` 包及 `VMAF Phone` 等规划书结项要件。 | ① `models.py#L277-L300` 的 `YGuidedChromaHead` 硬编码 `scale_factor=2.0` 仅支持 `540p`，未泛化到 `720p (640×360 → 960×540)`；<br>② `client_sdk/shaders/` 尚缺真正可编译运行的 Vulkan/GLES `.comp` 内核与逐像素对齐校验（`PSNR ≥ 45 dB`）、移动端 NPU 对称 `INT8` 包，及 `VMAF Phone` / Akima 双插值 / P90 统计。 | **Idea #319**<br>**Idea #320** |
 
 ---
 
-## 三、 第一象限：训练稳态修复、真 FP16 QAT 与数据分布破局（根治掉点与三大 Badcase）
+## 四、 第一象限：训练稳态修复、真 FP16 QAT 与数据分布破局（根治掉点与三大 Badcase）
 
 ### Idea #301：`SeqECBRepConv2d` 双线性乘积谱解耦 + 全阶段 FP32 核空间融合 + Z-Score 梯度尖峰熔断 + 真·全层 `STE-FP16 QAT`
 
@@ -66,7 +120,7 @@
 
 ---
 
-## 四、 第二象限：端侧 `0.00 GMACs` 推理增量 · 动态核预折叠与物理防振铃包络
+## 五、 第二象限：端侧 `0.00 GMACs` 推理增量 · 动态核预折叠与物理防振铃包络
 
 ### Idea #303：7D 率失真复杂度解耦先验 + 全栈（含 `tail`）$K=4$ 正交空间核基底 2s CPU 预折叠（`HyperBasis-Conv3x3`）
 
@@ -129,7 +183,7 @@
 
 ---
 
-## 五、 第三象限：精确对齐评测主指标、多帧双师突破天花板与跨周期时域锁相
+## 六、 第三象限：精确对齐评测主指标、多帧双师突破天花板与跨周期时域锁相
 
 ### Idea #307：1:1 数学对齐 `VMAF v0.6.1 NEG` —— Strict-FP32 四尺度可微 `VIF-NEG` 损失（显式 `g ≤ 1.0` 截断）+ 相位一致频域损失 + 逐块「不劣于双三次」保底损失
 
@@ -180,7 +234,7 @@
 
 ---
 
-## 六、 第四象限：激活真实业务省流闭环与端云编码协同（从 `0.0%` 到 `25%+` CDN 净节省）
+## 七、 第四象限：激活真实业务省流闭环与端云编码协同（从 `0.0%` 到 `25%+` CDN 净节省）
 
 ### Idea #310：打通 `720p→1080p (×1.5)` 全档主力产线 + 「三桶内容复杂度 × 设备分档」动态 ABR 阶梯 —— 彻底破解 `cdn_bytes_saving_pct = 0.0%`
 
@@ -217,7 +271,7 @@
 
 ---
 
-## 七、 第五象限：训练极速化、多指标模型汤、全彩 UV 与头部热片「实例级微调王炸」
+## 八、 第五象限：训练极速化、多指标模型汤、全彩 UV 与头部热片「实例级微调王炸」
 
 ### Idea #312：全链路工程与上限终局组合拳 —— `torch.compile + fused AdamW` 提速 40% + 多指标帕累托 `Model Soup` + `270p` 全彩 `UV` 修复 + Top-10% 热片「逐分片 336B 实例外挂」
 
@@ -264,42 +318,160 @@
 
 ---
 
-## 八、 十四大改进点子全景收益与开销总览表
+## 九、 第六象限：「一轮加满·不再返工」全仓二次深挖新揪出的六大必补漏项（`Idea #315 – #320`）与互斥化合铁律
+
+在 V2 150 轮收官后，对 [`models.py`](./research_core/client_archs/models.py)、[`upper_bound/models.py`](./research_core/upper_bound/models.py)、[`train_multi_client_gpu.py`](./research_core/train_multi_client_gpu.py)、[`fold_and_verify.py`](./research_core/export/fold_and_verify.py)、[`manifests/streams.jsonl`](./manifests/streams.jsonl)、[`manifests/dataset_manifest.json`](./manifests/dataset_manifest.json) 与 [项目规划书](./低码率视频编码与超分辨率联合优化系统_项目规划书.md) 进行逐行交叉审查，又揪出以下 **6 个若不同步解决就会在 V3 训完后留遗憾甚至被迫返工的硬核漏项**：
+
+### Idea #315：【720p 训练流断层补齐】补全 `streams.jsonl` 缺失的 `720p HEVC Live` 与 `CRF 18–40` 全谱档位 + 同步生成 `720p` 屏幕弹幕流
+
+- **优先级**：`P0`（开训 `720p→1080p (×1.5)` 前的刚性数据前置条件）
+- **端侧每帧 GPU 算力增量**：**`0.00 GMACs`**
+- **实测数据缺口**：
+  - 逐行统计 [`manifests/streams.jsonl`](./manifests/streams.jsonl) 显示：`540p` 共有 `5,200` 条湖流（`x264 live 25 / vod 26 / vod 32` + `x265 live 27 / vod 28` 五档齐备），但 **`720p` 仅有 `3,120` 条**——其中 **`(libx264, vod, CRF 32)` 为 `0` 条、`（libx265, live, CRF 27）` 亦为 `0` 条**；叠加 `encoded_streams.jsonl` 后全库 `3,280` 条 `720p` 训练流里 **`HEVC Live` 仅占 `30` 条（`0.91%`）**！
+- **核心改动点**：
+  1. 在离线补库阶段，**仅操作 `split="train"` 源片**，将 `540p` 与 `720p` 的 `HEVC Live`、连续码率端点 `CRF ∈ {18, 22, 32, 35, 38, 40}` 一次性补全，彻底消除 `720p` 遇 `HEVC Live` 或弱网高 `CRF` 时的分布盲区；
+  2. 将 `Idea #302` 合成的 `15%` 编码感知中英文矢量文字/弹幕/游戏 UI 流同步编码 `720p` 版本入库，保证 `720p (×1.5)` 产线一次训满、无需二刷。
+
+---
+
+### Idea #316：【`0%` 几何增广与竖屏破局】零错位「宏块保相 + 光流矢量同步 `D4` 八重增广」（翻转 + `90°` 转置，原生覆盖 `9:16` 竖屏）
+
+- **优先级**：`P0`（`0` 磁盘开销、`0` 端侧成本白捡 `8×` 数据多样性 + 填平 `9:16` 竖屏训练空白）
+- **端侧每帧 GPU 算力增量**：**`0.00 GMACs`**
+- **问题定位**：[`train_multi_client_gpu.py#L466-L517`](./research_core/train_multi_client_gpu.py#L466-L517) 仅做了 `step=8` 随机裁剪，完全没有任何翻转或旋转增广；且 [`manifests/dataset_manifest.json`](./manifests/dataset_manifest.json) 的 `1,050` 段训练源 **100% 为 `1920×1080` 横屏（`0` 条 `9:16` 竖屏）**。
+- **核心数学洞察与改动点**：
+  1. **宏块网格保相（Block-Grid Invariance）**：由于训练裁剪框 `lr_patch = 192` 恰好是 `8` 与 `16` 的整数倍，水平/垂直镜像坐标 $x' = 191 - x = 8(23 - k) + (7 - r)$（模 16 下 $16(11 - k) + (15 - r)$）严格将相邻宏块接缝映到相邻宏块接缝、块内像素映到块内像素，**宏块边界网格 100% 零错位**！
+  2. **同步 `D4` 群变换（8 种对称操作）**：在训练批内随机抽取水平翻转、垂直翻转及主对角 `90°` 转置 `(H, W) ↔ (W, H)`（直接将横屏运镜与横排纹理转化为 `9:16` 竖屏纵向运动与竖向边缘）：
+     - 同步对 `ClientSRNet` 的 `phase_bias` 做对应的翻转/转置索引（保证块内边界方位对齐）；
+     - 同步对显存中抽取出的 RAFT 光流矢量场 $(u, v)$ 做精确矢量变换：**水平翻转 $\rightarrow (-u, v)$、垂直翻转 $\rightarrow (u, -v)$、主对角转置 $\rightarrow (v, u)$**（遮挡掩码同步翻转/转置），确保时域蒸馏与多帧教师 100% 几何一致。
+
+---
+
+### Idea #317：【`720p (×1.5)` 教师与桌面档满配】统一教师 `PixelUnshuffle(2) → PixelShuffle(3)` 亚像素重建头 + `Client-P_720p` 双尺度沙漏扩充（`13.60 → ~24.2 GMACs`）
+
+- **优先级**：`P0`（消除 `×1.5` 教师与学生的亚像素网格错配，并解放 `Client-P_720p` 被腰斩的一半桌面算力）
+- **核心改动点**：
+  1. **修复 `1.5×` 教师重建头拓扑失配（[`upper_bound/models.py#L61-L86, L116-L119`](./research_core/upper_bound/models.py#L61-L86)）**：
+     - 现行 `TANet(scale=1.5)` 与 `UpperBoundMultiFrameNet(scale=1.5)` 先用 `bicubic` 把 `64/96` 通道特征直接放大到 `1080p` 再跑卷积，不仅显存暴涨 `2.25×`，而且与学生网络 `PixelUnshuffle(2) → 360p → PixelShuffle(3)` 的 **9 相位亚像素网格** 失配；
+     - 统一改用 `PixelUnshuffle(2) → Conv3x3 → PixelShuffle(3)` 亚像素重建头，让多帧/单帧教师与学生特征空间严格对齐，同时显存更省、细节更锐。
+  2. **补足 `Client-P_720p` 桌面算力预算（[`models.py#L347-L355`](./research_core/client_archs/models.py#L347-L355)）**：
+     - 现行 `Client-P` 在 `720p (×1.5)` 下被写死为仅在 `360p` 跑 `32ch × 6 层`，实测仅 **`13.603 GMACs`**（不到桌面档 `~25–29 GMACs` 预算的一半）；
+     - 同步升级为 **「`720p` 浅层精细卷积 (`2×Conv3x3, 24ch`) → `PixelUnshuffle(2)` 入 `360p` 宽通道深层主干 (`6×SeqECB, 48ch`) → `PixelShuffle(3)` 出 `1080p`」双尺度无状态沙漏架构**，单帧算力对齐至 **`~24.2 GMACs`**、折叠包体仍 `< 420 KB`，吃满 `720p` 桌面档画质天花板。
+
+---
+
+### Idea #318：【管线除虫与真实生态退化】修复 Phase A 取模 `33%` 采样偏置 + 物理精确 `BT.709 TV↔RGB888` 往返微扰 + `10%` `NVENC`/二压 UGC/ISP 轻噪退化
+
+- **优先级**：`P0`（消除隐性分布偏移并直接提升线上真机/硬编 UGC 兼容鲁棒性）
+- **端侧每帧 GPU 算力增量**：**`0.00 GMACs`**
+- **核心改动点**：
+  1. **修复 Phase A 列表前段 `33%` 过采样 Bug（[`train_multi_client_gpu.py#L665-L667`](./research_core/train_multi_client_gpu.py#L665-L667)）**：
+     - 原代码在 `use_importance=False` 时生成 `perm = list(range(num_steps * batch_size))`（如 `17,856`），再用 `stream_idx % n_streams`（`5,360`），导致下标 `0..1,775` 的流每轮固定被采样 `4` 次而其余流只被采样 `3` 次（固定多训 `33%`）；
+     - 改为全阶段（Phase A/B/C）统一使用基于 `(codec, mode, crf_bucket)` 逆频次温度平衡的随机循环采样，100% 消除序列位置偏置。
+  2. **修复 `BT.709` 往返量化公式漏底座 Bug（[`train_multi_client_gpu.py#L106-L115`](./research_core/train_multi_client_gpu.py#L106-L115)）**：
+     - 现行 `apply_bt709_quant_jitter` 简写为 `round(lr * 219.0) / 219.0`，遗漏了 Limited/TV-Range `16/255` 黑电平底座偏移；
+     - 改为物理精确的 `TV [16, 235] → RGB888 [0, 255] 舍入 → TV [16, 235]` 往返量化微扰，精准对齐移动端解码器与渲染管线色阶步进。
+  3. **注入 `10%` 真实线上 UGC 生态退化样本**：
+     - 在保持干净编码主干的同时，混入 `10%` 真实硬件编码（`NVENC H.264/HEVC`）、直播推流二次转码级联退化及轻微手机 CMOS 泊松-高斯感光噪点样本，防止模型过度特化于单一 `libx264/libx265` 软件单次压制指纹。
+
+---
+
+### Idea #319：【训推彻底闭环与双倍率全彩 `UV`】验证选模直接跑「折叠 + 分片烘焙 + IEEE-754 FP16」真机态 + `YGuidedChromaHead` 扩展至 `540p (×2)` 与 `720p (×1.5)`
+
+- **优先级**：`P0`（终结 `L:prior ep=140 / P:prior ep=139` 漏选 QAT 悲剧，并一次交付全彩评估闭环）
+- **端侧每帧 GPU 算力增量**：亮度选模闭环 `0.00 GMACs`；可选全彩 `UV` 头 `< 0.22 GMACs`、`< 4 KB`
+- **核心改动点**：
+  1. **真机部署态验证与 QAT 强制闭环选模（修复 [`train_multi_client_gpu.py#L1320-L1323`](./research_core/train_multi_client_gpu.py#L1320-L1323) 与 [`fold_and_verify.py#L70-L90`](./research_core/export/fold_and_verify.py#L70-L90)）**：
+     - 针对 V2 按历史 FP32 `val_psnr_sr` 覆盖 `best.pt` 导致漏选最后 QAT/Soup 的教训：在 QAT 阶段内，每次验证直接把候选 `ema_qat`（与 `Model Soup`）执行 **「`SeqECB` 核折叠 + CPU 分片先验烘焙 + 权重与层间激活转为真 IEEE-754 FP16」** 后再在验证集上算指标，按综合效用分 $U = \text{PSNR}_Y + 0.12\cdot\text{VMAF-NEG} - 60\cdot E_{\text{temporal}}$ 挑选最终 `best.pt`，真正实现 **What You Validate Is 100% What Runs on Mobile Shader**！
+     - 同步增强 `fold_and_verify.py` 增加对「烘焙后真 FP16 权重」的闭环数值比对校验门限。
+  2. **双倍率 `YGuidedChromaHead` 扩展与流水线末尾全自动微调（[`models.py#L277-L300`](./research_core/client_archs/models.py#L277-L300)）**：
+     - 不仅 `540p YUV420` 的 `UV`（`480×270`）与 `270p` 亮度特征 `1:1` 对齐，**`720p YUV420` 的 `UV`（`640×360`）与 `720p` 主干 `PixelUnshuffle(2)` 后的 `360p` 亮度特征同样 1:1 像素对齐**！
+     - 将 `YGuidedChromaHead` 泛化支持 `scale=2.0`（`PixelShuffle(2) → 960×540 UV`）与 `scale=1.5`（`PixelUnshuffle(2) → Conv → PixelShuffle(3) → 960×540 UV`），并在两炉亮度主干收官后自动冻结主干快速微调 15 轮（约 15 分钟），一次性输出全彩 `PSNR-U/V` 与无渗色彩色字幕/UI 交付件。
+
+---
+
+### Idea #320：【规划书大满贯结项闭环】可执行 Vulkan/GLES Compute Shader (`.comp`) 逐像素校验 + 移动端 NPU `INT8` 导出 + `VMAF Phone` / Akima 双插值 / P90 统计
+
+- **优先级**：`P1`（不改训练主干、在 Stage 5–7 一次补齐 [项目规划书](./低码率视频编码与超分辨率联合优化系统_项目规划书.md) 全部工程与评测验收项）
+- **端侧每帧 GPU 算力增量**：**`0.00 GMACs`**
+- **核心改动点**：
+  1. **补齐可执行 `.comp` 着色器源码与逐像素对齐校验（Gate 6）**：在 `client_sdk/shaders/` 下落地真正可编译执行的 Vulkan / GLES 3.1 Compute Shader (`.comp`) 源码（含宏块 `mod-16` 相位偏置、尾层 `delta_seg` 软包络钳位与可选 `Seam-3DLUT` 硬件 `texture()` 查表路径），并在导出校验器中跑通与 PyTorch 真机部署态的逐像素数值对齐测试（`PSNR ≥ 45 dB`）。
+  2. **同步导出移动端 NPU 对称逐通道 `INT8` 包**：基于部署权重直接产出面向移动端 NPU（NNAPI / CoreML / QNN）的对称逐通道 `INT8` 量化参数包与精度校验报告，拓宽低功耗硬件适配面。
+  3. **评测脚本全维指标升级**：在 Stage 7 评测脚本中同步启用 `libvmaf` 原生 **`VMAF Phone Model`**、**PCHIP + Akima 双插值 BD-rate 交叉核验**，以及每项指标的 **均值 / 中位数 / P90 分位数** 分布统计，确保终考交付报告无任何验收盲区。
+
+---
+
+### 「一轮加满」必守的两大架构与指标互斥化合铁律
+
+把上述全部特性一次性装入 V3 时，必须严格遵守两条不可违背的互斥防踩坑规则：
+
+1. **包体互斥化合规则（`#012` 四专家库 vs `#303` 动态核基底）**：
+   - **禁止** 将 4 套离散域专家直接与 $K=4$ 动态核基底做笛卡尔乘积（否则 `Client-P` `.bin` 体积将突破 `> 2 MB` 炸穿 `< 500 KB` 硬红线，且分片切换时离散专家硬跳转易引发明暗闪烁）；
+   - **化合解法**：统一由连续可微的 **`7D HyperBasis-Conv3x3`** 吸收多专家分化能力——对 `Client-L/S` 全层铺满 $K=4$ 正交基底，对通道数更大的 `Client-P` 采用**通道分组 / 低秩动态基底**，保证全系 10 个模型 FP16 `.bin` 体积全部严格锁死在 **`< 420 KB`**！
+2. **指标互斥化合规则（`#016` GAN 对抗判别器 vs `PSNR-Y + VMAF-NEG + E_temp` 同向净胜红线）**：
+   - **坚决不挂 GAN 对抗判别器**（GAN 生成的错相高频伪纹理在 `VMAF-NEG (g ≤ 1.0)` 下不仅不加分，反而会拉爆残差噪声方差 $\sigma_V^2$ 并同时劣化 `PSNR-Y` 与 `$E_{\text{temporal}}$`）；
+   - **化合解法**：用 **`T=7` 双向多帧上限教师跨 I/P/B 借真纹理 + `1×1` 特征空间蒸馏 + Strict-FP32 四尺度可微 `VIF-NEG (g ≤ 1.0)`** 取而代之，让保真度、无增强感知分与时域稳定性三者同向拉满。
+
+---
+
+## 十、 二十大改进点子全景收益与开销总览表
 
 | 编号 | 改进方向简称 | 优先级 | 端侧 GPU MACs 增量 | `.bin` 包体增量 | 主攻短板 / Badcase | 预期核心指标净收益 |
 | :---: | :--- | :---: | :---: | :---: | :--- | :--- |
 | **#301** | `SeqECB` 谱解耦 + FP32 核融合 + 尖峰熔断 + 真全层 FP16 QAT | `P0` | `0.00 GMACs` | `0 KB` | `Ep 31–36` 突刺掉点 & 移动端半精度误差 | 防崩盘稳涨 `+0.08 dB`，FP16 对齐 `>65 dB` |
 | **#302** | 破除 97% 流 CRF 坍缩补齐 (`CRF 18–40`) + 编码感知矢量文字/弹幕合成 | `P0` | `0.00 GMACs` | `0 KB` | `CRF 22` 负优化、`CRF 38` 崩盘、屏幕 `halo=0.48` | 屏幕 `VMAF-NEG +2.5~4.0`，弱网 `+1.0+` |
-| **#303** | 7D 复杂度解耦先验 + 全栈（含 `tail`）$K=4$ 正交动态核 CPU 预折叠 | `P0` | `0.00 GMACs` | `+80~150 KB` (`<350KB`) | `Client-L` 先验零增益（`16ch` 通道饥饿）、HEVC OOD | `L/S:prior` 净胜 `+0.18~0.32 dB` / `+1.2 VMAF-NEG` |
+| **#303** | 7D 复杂度解耦先验 + 全栈（含 `tail`）$K=4$ 正交动态核 CPU 预折叠 | `P0` | `0.00 GMACs` | `+80~150 KB` (`<420KB`) | `Client-L` 先验零增益、HEVC `CRF 22` 先验反噬 | `L/S:prior` 净胜 `+0.18~0.32 dB` / `+1.2 VMAF-NEG` |
 | **#304** | 基于量化步长 $Q_{\text{step}}$ 的局部邻域软包络防振铃钳位 | `P0` | `0.00 GMACs` | `< 0.1 KB` | `synth_screen` 白边过冲、高码率细节破坏 | 过冲清零 `halo < 0.03`，`VMAF-NEG +0.8~1.6` |
-| **#305** | `SPAN-Lite` 无参长跳跃 + 模 16 宏块相位 + `Client-P` 双尺度沙漏 | `P0` | `L/S: 0.00`<br>`P: -4.8 GMACs` | `L/S: +3KB`<br>`P: ~384KB` | 浅层边缘丢失、`Client-P` 看不全 `64×64` CTU | `L/S +0.08 dB`；`P` 降算力反涨 `+0.20~0.30 dB` |
+| **#305** | `SPAN-Lite` 无参长跳跃 + 模 16 宏块相位 + `Client-P` 双尺度沙漏 | `P0` | `L/S: 0.00`<br>`P(540): -4.8 GMACs` | `L/S: +3KB`<br>`P: ~384KB` | 浅层边缘丢失、`Client-P` 看不全 `64×64` CTU | `L/S +0.08 dB`；`P` 降算力反涨 `+0.20~0.30 dB` |
 | **#306** | 跨宏块接缝 `TMU` 硬件纹理查找表并联去块（`Seam-3DLUT`） | `P1` | `0.00` (走 TMU) | `+10~32 KB` | `1.57 GMACs` `Client-L` 非线性去块容量不足 | `Client-L` 专项拉升 `+0.10~0.20 dB` |
-| **#307** | Strict-FP32 四尺度可微 `VIF-NEG (g≤1)` + 相位频域 + 双三次保底铰链损失 | `P0` | `0.00 GMACs` | `0 KB` | `VMAF-NEG` 平台期、`xiph_tractor CRF 22` `-0.26dB` | 消灭全集负 PSNR，`BD-rate` 再优 `-5%~-9%` |
+| **#307** | Strict-FP32 四尺度可微 `VIF-NEG (g≤1)` + 相位频域 + 双三次保底铰链损失 | `P0` | `0.00 GMACs` | `0 KB` | `VMAF-NEG` 平台期、`xiph_tractor CRF 22` 负优化 | 消灭全集负 PSNR，`BD-rate` 再优 `-5%~-9%` |
 | **#308** | 修复 `UpperBoundMultiFrameNet` 光流坐标系 Bug + 帧包长先验 + `1×1` 特征蒸馏 | `P0` | `0.00 GMACs` | `0 KB` | 单帧 `TA-Net` `29.62 dB` 封顶、像素蒸馏窄瓶颈 | 教师冲 `30.3+ dB`，学生涨 `+0.15~0.28 dB` |
 | **#309** | 补齐 `MultiHopTemporalLoss` `Δt=4` 跨 P 帧锚点对齐 + 多帧软轨迹蒸馏 | `P1` | `0.00 GMACs` | `0 KB` | VOD `bframes=3` 四帧周期低频明暗呼吸闪烁 | `$E_{\text{temporal}}$` 再降 `8% ~ 15%` |
-| **#310** | 实训 `720p→1080p (×1.5)` 全档 + 三桶复杂度动态等效 VMAF ABR + 外部盲测集 | `P0` | 原生 `×1.5` 预算内 | `< 350 KB` | `abr_sim_summary` 省流 `0.0%`、测试集扩展 | **解锁真实 `24%~35%` 流码率节省（0 卡顿劣化）** |
+| **#310** | 实训 `720p→1080p (×1.5)` 全档 + 三桶复杂度动态等效 VMAF ABR + 外部盲测集 | `P0` | 原生 `×1.5` 预算内 | `< 420 KB` | `abr_sim_summary` 省流 `0.0%`、测试集扩展 | **解锁真实 `24%~35%` 流码率节省（0 卡顿劣化）** |
 | **#311** | 修复 `sender_opt` 色域二次挤压与假先验 + `libx265` `SAO/Psy-RDOQ` 帕累托寻优 | `P1` | `0.00 GMACs` | `0 KB` | `libx265` `vs 1080p` 显著弱于 `x264` | 存量 `0` 退化下 `HEVC BD-rate` 再优 `-5%~-11%` |
-| **#312** | `compile+fused` 提速 40% + 多指标 Soup + `270p` 全彩 UV + 热片 `336B/2s` 实例外挂 | `P1/P2` | `0` (UV 可选 `<0.18`) | `0` (`+3KB` UV) | 训练耗时偏长、彩字渗色、热片编码协同上限 | 训练快 `40%`；热片计入码率再涨 **`+0.35~0.65 dB`** |
+| **#312** | `compile+fused` 提速 40% + 多指标 Soup + 全彩 UV + 热片 `336B/2s` 实例外挂 | `P1/P2` | `0` (UV 可选 `<0.22`) | `0` (`+4KB` UV) | 训练耗时偏长、彩字渗色、热片编码协同上限 | 训练快 `40%`；热片计入码率再涨 **`+0.35~0.65 dB`** |
 | **#313** | 消除非对称边缘损失 33% 分位数模糊偏置 + 光度置信门控时域损失 | `P0` | `0.00 GMACs` | `0 KB` | V2 Phase B `Client-P/L` `VMAF-NEG` 单调阴跌 `-0.25` | 挽回并反超 **`+0.4 ~ +0.8` VMAF-NEG** |
 | **#314** | Phase C 学习率微重启 + `L1 → Pure L2 + VIF-NEG` 切换 + 独立 `ema_qat` | `P0` | `0.00 GMACs` | `0 KB` | Phase C `605s/轮` 低效空转、QAT 学习率枯竭 | 省时 `2.5h` + 收官冲刺 **`+0.08 ~ +0.15 dB`** |
+| **#315** | 补齐 `streams.jsonl` 缺失的 `720p HEVC Live` / `x264 CRF32` 与全谱端点 + 720p 屏幕流 | `P0` | `0.00 GMACs` | `0 KB` | `720p` 缺 `HEVC Live`（仅 `0.91%`）与 `CRF 32` 断层 | 彻底避免 `720p` 训完后 HEVC 直播崩盘返工 |
+| **#316** | 零错位「宏块保相 + 光流同步 `D4` 八重增广」（翻转 + `90°` 转置，覆盖 `9:16` 竖屏） | `P0` | `0.00 GMACs` | `0 KB` | 零几何增广、`100%` 横屏训练导致的竖屏盲区 | 白拿 `8×` 数据多样性 + 原生 `9:16` 竖屏泛化 |
+| **#317** | 修复 `1.5×` 教师亚像素头错配 + `Client-P_720p` 双尺度沙漏满配（`13.6 → ~24.2G`） | `P0` | `P(720): ~24.2G` | `P(720) < 420KB` | `1.5×` 教师与学生相位失配、`720p` 桌面算力闲置 | 充分释放 `720p×1.5` 旗舰画质与特征蒸馏效果 |
+| **#318** | 修复 Phase A 前段 `33%` 过采样偏置 + 精确 `TV↔RGB888` 舍入 + `10%` `NVENC`/UGC 退化 | `P0` | `0.00 GMACs` | `0 KB` | Phase A 采样不均、漏 `16/255` 底座、硬编 UGC 弱 | 消除样本偏置并提升真机 `NVENC`/二压鲁棒性 |
+| **#319** | 「折叠+烘焙+IEEE-754 FP16」真机闭环选模 + 双倍率（`540p/720p`）`YGuidedChromaHead` | `P0` | `0` (UV `<0.22`) | `< 4 KB` (UV) | `ep=140/139` 漏选 QAT、`720p` 缺彩色 UV 输出 | 100% 训推对齐选模 + 双倍率全彩 `PSNR-U/V` 闭环 |
+| **#320** | 可执行 `.comp` 着色器逐像素校验 + NPU `INT8` 导出 + `VMAF Phone` / Akima / P90 | `P1` | `0.00 GMACs` | `0 KB` | 规划书着色器源码校验、NPU 与 Phone 指标缺口 | 一次满足全部工程与学术验收指标，彻底毕业 |
 
 ---
 
-## 九、 第三轮（V3）立即实施作战路线图
+## 十一、 第三轮（V3）「一轮毕业·不再补训」五层终极满配总纲与作战路线图
 
-1. **Step 0：当前 V2（150 轮）自动收官归档与对账（约 1 小时内自动跑完）**
-   - 等待当前 `Ep 142→150` 及 `auto_full_pipeline.py` Stage 5–7 自动收官生成 `reports/round2_v2_badcase_and_bdrate.json`，归档 V2 权重与报告至 `archive/round2_150ep/`，建立完整 V1 vs V2 实测对照表。
-2. **Wave 1：代码除虫 + 零泄漏数据重平衡 + 多帧上限导师开炉（约 2.5～3.5 小时）**
-   - **训练器与损失升级**：一次性合入 **`Idea #301 + #304 + #307 + #309 + #313 + #314 + #312.1`**（修复 `SeqECB` 谱解耦、真全层 FP16 QAT、光度门控时域损失、无偏防振铃包络、可微 `VIF-NEG`、Phase C `L1→L2` 微重启与 `compile + fused AdamW`）；同步修复 **`Idea #311`**（`sender_opt` 色域与先验 Bug）；
-   - **合规数据补库（仅操作 `train` 源片！）**：落地 **`Idea #302`**（在严守 `train` 源片边界下补齐 200 段 `CRF 18/22/35/38/40` 全码率流 + 80 段独立开源字体/随机语料合成的 `train` 文字弹幕流，跑 `dedup_audit` 确认与 `val/test` 零重合）；
-   - **多帧上限导师训练**：落地 **`Idea #308`**（修复 `UpperBoundMultiFrameNet` 反向光流软溅射对齐，训出 `30.3+ dB` 多帧教师，并训 `TA-720p`）。
-3. **Wave 2：30 轮同批零方差快筛 + V3 全量双倍率（`540p×2` & `720p×1.5`）决战**
-   - 同批验证 **`Idea #303`（7D 先验 + $K=4$ `HyperBasis-Conv3x3`）+ `Idea #305`（`SPAN-Lite` 长跳跃 + 模 16 相位 + `Client-P` 沙漏）+ `Idea #306`（`Client-L Seam-3DLUT`）**；
-   - 锁定 V3 黄金配置训完 `540p (×2)` 与 `720p (×1.5)` 全档位，完成全彩 `UV` 头微调、动态三桶 ABR 真实省流仿真（**`Idea #310`**），最后在**完全冻结的盲测集 `Test`** 上一次性出分收官！
+### 11.1 五层终极满配全家桶架构（一次集成、不再补训）
+
+| 架构层级 | 一轮加满的全部升级项（严格恪守单帧无状态、`< 500 KB` 与 0 数据泄漏） |
+| :--- | :--- |
+| **1. 数据与增广层**<br>*(根除偏科与 OOD)* | ① 补齐 `540p & 720p` 缺失的 `HEVC Live`、`x264 CRF32` 与连续码率端点 `CRF ∈ {18, 22, 32, 35, 38, 40}`（**#302, #315**）；<br>② 在 `train` 源片上合成 `15%` 编码感知中英文矢量字幕/弹幕/游戏 UI 流 + `10%` `NVENC`/二压 UGC/ISP 轻噪退化流（**#302, #318**）；<br>③ 全阶段 `(codec, mode, crf)` 温度平衡无偏采样 + **宏块保相 & 光流同步 `D4` 八重增广（含 `9:16` 竖屏泛化）** + 精确 `BT.709 TV↔RGB888` 往返微扰（**#316, #318**）。 |
+| **2. 多帧导师与蒸馏层**<br>*(突破 `29.62 dB` 天花板)* | ① 修复 `UpperBoundMultiFrameNet` 反向光流软溅射对齐与 `1.5×` 亚像素重建头，注入逐帧包长比 $r_t$ + 7D 先验训出 **`540p` & `720p` 双倍率 `30.3+ dB` 双向多帧上限教师**（**#308, #317**）；<br>② **双空间蒸馏**：Haar 小波高频置信蒸馏 + 训练期专属 `1×1 Conv` 高层特征投影蒸馏（导出剥离，端侧 0 开销）（**#308**）。 |
+| **3. 端侧微架构与全彩层**<br>*(零/等算力降维打击)* | ① 全量覆盖 **`540p (×2)` + `720p (×1.5)`** × **`L:noprior, L:prior, S:noprior, S:prior, P:prior`** 共 **10 个端侧交付模型**（**#310**）；<br>② **7D 率失真复杂度解耦先验 + 全栈（含 `tail`）$K=4$ 正交动态核基底 2s CPU 预折叠**（`Client-P` 用低秩/分组基底控体积 `< 420 KB`）（**#303**）；<br>③ **尾层基于量化步长 $Q_{\text{step}}$ 的局部邻域软包络防振铃钳位**（4 条指令物理清零白边与高码率掉点）（**#304**）；<br>④ `SPAN-Lite` 无参长跳跃 + **模 16 宏块/CTU 相位偏置** + **`Client-P` 双倍率无状态沙漏重构** + `Client-L` 可选 `<12 KB` `Seam-3DLUT` 硬件查表（**#305, #306, #317**）；<br>⑤ 主干收官后自动冻结微调 15 轮双倍率 **`YGuidedChromaHead` 全彩 `UV` 头**（**#312, #319**）。 |
+| **4. 损失、QAT 与选模层**<br>*(消除掉点/阴跌/漏选)* | ① `SeqECB` 串联支路谱归一化 + 全程 Strict-FP32 核融合 + 全阶段核正则 + Z-Score 熔断 + `torch.compile + fused AdamW`（**#301, #312**）；<br>② **Strict-FP32 四尺度可微 `VIF-NEG (g≤1)`** + 复数相位 FFT + 拉普拉斯二阶门控无偏边缘损失 + QP 自适应感知退火 + **逐块双三次不退化铰链损失** + **光度置信门控 `Δt∈{1,2,4}` 时域损失**（**#307, #309, #313**）；<br>③ Phase C 保持 `p=192` 做学习率微重启切 `Pure L2 + VIF-NEG` + 独立 `ema_qat`，**直接以「折叠+烘焙+真 IEEE-754 FP16」部署态跑验证与 Top-5 单纯形 `Model Soup` 选模**（**#314, #319**）。 |
+| **5. 端云协同与大满贯交付**<br>*(打穿 25%+ 省流闭环)* | ① 修复 `sender_opt` 色域与先验 Bug，产出 `x264 / x265 (no-sao/低 rdoq)` 双群体零劣化共享配方（**#311**）；<br>② 落地可执行 `.comp` 着色器源码逐像素对齐校验 + 移动端 NPU `INT8` 包导出 + Top-10% 热片 **`336B/2s` 实例外挂独立赛道**（计入码率）（**#312, #320**）；<br>③ 补齐零泄漏外部 `Test` 盲测集与 `CRF 18 / 42` 端点，完整输出 `VMAF-NEG`、`VMAF-Phone`、`PSNR-Y/U/V`、`$E_{\text{temporal}}$`、PCHIP/Akima 双核验与 **「三桶复杂度 × 设备档位」真实 Trace ABR 省流报告**（**#310, #320**）。 |
+
+### 11.2 分步实施作战路线图
+
+1. **Step 0：V2（150 轮）收官归档与全量对账（已完成 ✅）**
+   - V2 150 轮 Stage 4–7 已于 `2026-11-17 04:54:09 UTC` 零报错收官并同步 Git / Google Drive，产出 [`round2_v2_badcase_and_bdrate.json`](./reports/round2_v2_badcase_and_bdrate.json)、[`export_fold_summary.json`](./reports/export_fold_summary.json)、[`shader_pack_summary.json`](./reports/shader_pack_summary.json) 与 [`abr_sim_summary.json`](./reports/abr_sim_summary.json)，完成本文第二节全部 V1 vs V2 对账与病根锁定。
+2. **Wave 1：全仓代码除虫 + 合规双倍率补库 + 双倍率多帧上限导师开炉**
+   - **代码一次性改造**：合并落地 **`Idea #301, #303, #304, #305, #306, #307, #308, #309, #311, #312.1, #313, #314, #316, #317, #318, #319`** 全套稳态、损失、D4 增广、7D `HyperBasis`、沙漏、`Q_step` 防振铃、Phase C 微重启与真机 FP16 选模闭环；通过 `test_infra_and_models.py` 数值与算力/包体红线单元测试；
+   - **合规双倍率补流（严守仅操作 `train` 源片！）**：落地 **`Idea #302 + #315`**，补全 `540p & 720p` 的 `HEVC Live`、`CRF 18–40` 端点、15% 编码感知矢量弹幕/UI 流与 10% `NVENC`/UGC 流，同步完成光流预计算与 `dedup_audit` 零重合核验；
+   - **双倍率多帧上限导师训练**：训出 **`540p (×2)` 与 `720p (×1.5)` 双倍率 `30.3+ dB` 双向多帧上限教师**（同步升级 720p 亚像素单帧/多帧头）。
+3. **Wave 2：30 轮快速校验 + V3 双倍率十模型联合满配决战 + 全彩 `UV` 微调**
+   - 先跑短程校验确认 7D 先验在 `CRF 22 HEVC` 彻底消除反噬、屏幕序列 `halo < 0.04`、`Model Soup / ema_qat` 正确在 QAT 末期选出 `best.pt`；
+   - 一炉拉满 **`540p (×2)` 五档学生** + 一炉拉满 **`720p (×1.5)` 五档学生**，每炉收官后自动冻结主干 15 轮训完 **`YGuidedChromaHead` 全彩 `UV` 头**。
+4. **Wave 3：端云编码配方、可执行着色器导出与冻结 `Test` 盲测终考大满贯**
+   - 运行修复后的 `sender_opt` 帕累托寻优产出 `x264 / x265` 双群体零劣化共享配方；
+   - 完成全系 10 模型 `SeqECB` 折叠、`.comp` 计算着色器逐像素对齐校验、NPU `INT8` 导出、`VMAF-NEG + VMAF-Phone + PSNR-Y/U/V` 与 **三桶内容复杂度 × 设备档位真实 ABR 省流仿真**（激活 `24%~35%` 流码率节省）；
+   - 在**完全冻结的零泄漏外部 `Test` 盲测集（扩展至 `≥ 24–30` 段）** 上一次性出分，并单独分列评估 Top-10% 热片 `336B/2s` 实例外挂独立赛道，完成项目彻底毕业！
 
 ---
 
-## 十、 学术诚信与零数据泄漏刚性审计规范（Academic Integrity Checklist）
+## 十二、 学术诚信与零数据泄漏刚性审计规范（Academic Integrity Checklist）
 
 为确保本项目完全符合 CVPR / IEEE TIP / TCSVT 顶会顶刊最严苛的学术审查标准，第三轮全流程严格执行以下五条合规铁律：
 
