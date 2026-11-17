@@ -1,19 +1,26 @@
 """Stage 4 / Stage 6 Export & Folding Verification:
-Loads a trained Client-L/S/P checkpoint (v1 or v2), folds reparameterized branches
-into deploy mode, verifies max absolute error < 1e-5 (FP32), verifies V2 CPU
-segment-prior baking equivalence (< 1e-5) and PSNR >= 45 dB (FP16 vs FP32),
+Loads a trained Client-L/S/P checkpoint (v1, v2, or v3), folds reparameterized branches
+into deploy mode, verifies max absolute error < 1e-5 (FP32), verifies CPU 2s segment-prior
+baking equivalence (< 1e-5), verifies both deployed and baked FP16 vs FP32 PSNR >= 45 dB,
 and exports deployable state_dict + metadata.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 from pathlib import Path
 
 import torch
 
-from research_core.client_archs.models import ClientSRNet, V1_PRIOR_DIM, V2_PRIOR_DIM, count_params_and_macs
+from research_core.client_archs.models import (
+    ClientSRNet,
+    V1_PRIOR_DIM,
+    V2_PRIOR_DIM,
+    V3_PRIOR_DIM,
+    count_params_and_macs,
+)
 from scripts.eval_protocol.metrics import compute_psnr
 
 
@@ -23,7 +30,8 @@ def fold_and_verify(ckpt_path: Path, out_dir: Path) -> dict:
     scale = float(state.get("scale", 2.0))
     use_prior = bool(state.get("use_prior", True))
     arch_version = str(state.get("arch_version", "v1"))
-    prior_dim = int(state.get("prior_dim", V1_PRIOR_DIM if arch_version == "v1" else V2_PRIOR_DIM))
+    default_pdim = V1_PRIOR_DIM if arch_version == "v1" else (V2_PRIOR_DIM if arch_version == "v2" else V3_PRIOR_DIM)
+    prior_dim = int(state.get("prior_dim", default_pdim))
 
     train_model = ClientSRNet(
         tier=tier,
@@ -53,25 +61,34 @@ def fold_and_verify(ckpt_path: Path, out_dir: Path) -> dict:
     w_in = 960 if abs(scale - 2.0) < 1e-4 else 1280
     x = torch.rand(1, 1, h_in, w_in)
     if use_prior:
-        prior = (
-            torch.tensor([[0.55, 0.0]], dtype=torch.float32)
-            if prior_dim <= 2
-            else torch.tensor([[0.55, 0.0, 1.0, 0.42, 1.0]], dtype=torch.float32)
-        )
+        if prior_dim <= 2:
+            prior = torch.tensor([[0.55, 0.0]], dtype=torch.float32)
+        elif prior_dim <= 5:
+            prior = torch.tensor([[0.55, 0.0, 1.0, 0.42, 1.0]], dtype=torch.float32)
+        else:
+            prior = torch.tensor([[0.55, 0.0, 1.0, 0.42, 0.25, 0.0, 1.0]], dtype=torch.float32)
     else:
         prior = None
 
     prior_bake_err = 0.0
+    baked_fp16_psnr = 0.0
     with torch.no_grad():
         y_train = train_model(x, prior)
         y_deploy_fp32 = deploy_model(x, prior)
         max_abs_err = float((y_train - y_deploy_fp32).abs().max().item())
 
-        if arch_version == "v2" and use_prior and prior is not None:
-            baked_model = deploy_model.bake_segment_prior(prior[0])
+        if arch_version in ("v2", "v3") and (use_prior or arch_version == "v3"):
+            baked_model = deploy_model.bake_segment_prior(prior[0] if prior is not None else None)
             y_baked_fp32 = baked_model(x, None)
             prior_bake_err = float((y_deploy_fp32 - y_baked_fp32).abs().max().item())
-            assert prior_bake_err < 1e-5, f"V2 CPU segment-prior baking error too high: {prior_bake_err}"
+            assert prior_bake_err < 1e-5, f"{arch_version} CPU segment-prior baking error too high: {prior_bake_err}"
+
+            baked_fp16 = copy.deepcopy(baked_model).half()
+            y_baked_fp16 = baked_fp16(x.half(), None).float()
+            baked_fp16_psnr = compute_psnr(
+                (y_baked_fp16[0, 0].numpy() * 255.0).round().clip(0, 255),
+                (y_baked_fp32[0, 0].numpy() * 255.0).round().clip(0, 255),
+            )
 
         deploy_fp16 = ClientSRNet(
             tier=tier,
@@ -88,9 +105,12 @@ def fold_and_verify(ckpt_path: Path, out_dir: Path) -> dict:
             (y_deploy_fp16[0, 0].numpy() * 255.0).round().clip(0, 255),
             (y_deploy_fp32[0, 0].numpy() * 255.0).round().clip(0, 255),
         )
+        if baked_fp16_psnr == 0.0:
+            baked_fp16_psnr = fp16_psnr
 
     assert max_abs_err < 1e-5, f"Folding error too high: {max_abs_err}"
     assert fp16_psnr >= 45.0, f"FP16 vs FP32 PSNR too low: {fp16_psnr:.2f} dB"
+    assert baked_fp16_psnr >= 45.0, f"Baked FP16 vs FP32 PSNR too low: {baked_fp16_psnr:.2f} dB"
     stats = count_params_and_macs(deploy_model, h_in, w_in)
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -106,6 +126,7 @@ def fold_and_verify(ckpt_path: Path, out_dir: Path) -> dict:
         "fold_max_abs_err": max_abs_err,
         "prior_bake_max_abs_err": prior_bake_err,
         "fp16_vs_fp32_psnr": fp16_psnr,
+        "baked_fp16_vs_fp32_psnr": baked_fp16_psnr,
     }, deploy_path)
 
     report = {
@@ -119,6 +140,7 @@ def fold_and_verify(ckpt_path: Path, out_dir: Path) -> dict:
         "fold_max_abs_err": max_abs_err,
         "prior_bake_max_abs_err": prior_bake_err,
         "fp16_vs_fp32_psnr": round(fp16_psnr, 2),
+        "baked_fp16_vs_fp32_psnr": round(baked_fp16_psnr, 2),
     }
     print(f"[Export] {json.dumps(report)}", flush=True)
     return report

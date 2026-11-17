@@ -27,11 +27,13 @@ def main() -> None:
     parser.add_argument("--export-dir", type=Path, default=ROOT / "outputs" / "exported")
     parser.add_argument("--shader-dir", type=Path, default=ROOT / "client_sdk" / "shaders")
     parser.add_argument("--summary-out", type=Path, default=ROOT / "reports" / "shader_pack_summary.json")
+    parser.add_argument("--no-int8", action="store_true", help="Skip companion .int8.bin export")
     args = parser.parse_args()
+    export_int8 = not args.no_int8
 
     if args.deploy_ckpt is not None:
         out_bin = args.out_bin or (args.shader_dir / f"{args.deploy_ckpt.stem}.bin")
-        res = pack_deploy_weights(args.deploy_ckpt, out_bin)
+        res = pack_deploy_weights(args.deploy_ckpt, out_bin, export_int8=export_int8)
         print(json.dumps(res, indent=2), flush=True)
         return
 
@@ -49,9 +51,12 @@ def main() -> None:
                 break
         out_bin = args.shader_dir / f"{stem}.bin"
         try:
-            res = pack_deploy_weights(ckpt, out_bin)
+            res = pack_deploy_weights(ckpt, out_bin, export_int8=export_int8)
             packed.append(res)
-            print(f"[ShaderPack] {ckpt.name} -> {out_bin.name} ({res['size_kb']} KB)", flush=True)
+            int8_msg = ""
+            if "int8_size_kb" in res:
+                int8_msg = f", int8={res['int8_size_kb']} KB (PSNR={res.get('int8_vs_fp32_psnr', 0.0):.2f} dB)"
+            print(f"[ShaderPack] {ckpt.name} -> {out_bin.name} ({res['size_kb']} KB{int8_msg})", flush=True)
         except Exception as exc:
             errors.append({"deploy_ckpt": str(ckpt), "error": str(exc)})
             print(f"[ShaderPack-ERR] {ckpt}: {exc}", flush=True)
