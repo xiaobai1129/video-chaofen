@@ -1,6 +1,6 @@
 # Colab 长时训练、实时同步与跨实例迁移指南（Agent & 开发者通用规范）
 
-> 本文档基于 `UniPercep_DP`（[`reproduce_all.sh`](./reproduce_all.sh)、[`src/train_pipeline.py`](./src/train_pipeline.py)、[`src_a100/train_and_ablation.py`](./src_a100/train_and_ablation.py)、[`src_a100/build_full_dataset.py`](./src_a100/build_full_dataset.py)、[`src_a100/evaluate_and_visualize.py`](./src_a100/evaluate_and_visualize.py)、[`.gitignore`](./.gitignore)）与 `video-chaofen`（大规模流式数据集入库 + 24h 多阶段无人值守 CUDA MPS 蒸馏训练 + 同云盘多实例并行隔离）的工程实践提炼，提供可跨项目直接复用的 Colab 长时训练、存储分级调度、同步备份、跨实例无损接力迁移与**多实例同时在线并行运行**通用规范（适用于 A100 / H100 / RTX PRO 6000 等实例）。
+> 本文档基于 `UniPercep_DP`（[`reproduce_all.sh`](./reproduce_all.sh)、[`src/train_pipeline.py`](./src/train_pipeline.py)、[`src_a100/train_and_ablation.py`](./src_a100/train_and_ablation.py)、[`src_a100/build_full_dataset.py`](./src_a100/build_full_dataset.py)、[`src_a100/evaluate_and_visualize.py`](./src_a100/evaluate_and_visualize.py)、[`.gitignore`](./.gitignore)）与 `video-chaofen`（大规模流式数据集入库 + 24h 多阶段无人值守 CUDA MPS 蒸馏训练 + 同云盘多实例并行隔离 + 本机多终端共享 SSH 与 DSH 转发复用）的工程实践提炼，提供可跨项目直接复用的 Colab 长时训练、存储分级调度、同步备份、跨实例无损接力迁移、**本机多终端共享单条 SSH 主连接**与**多实例同时在线并行运行**通用规范（适用于 A100 / H100 / RTX PRO 6000 等实例）。
 
 ---
 
@@ -36,6 +36,8 @@ Colab 断开通常来自四个原因：**浏览器前端空闲超时**、**TTY/S
 - **警惕纯无头 SSH / CLI 接入导致的“2 小时 `kernels=0` 闲置回收”与训后空载断连**：
   - Colab 容器内部隔离了两条独立网络通道：**SSH 数据通道**（`8080 /datalab/web/app.js -> 2222 sshd`）与 **Jupyter 控制面通道**（`6000 kernel_manager_proxy -> 9000 jupyter-server`），而 **Colab 回收调度器仅追踪后者**、对 `2222` 端口的 SSH 流量完全无感。多数无头 SSH 隧道工具在容器内挂载完云盘、拉起 `sshd` 后初始 Kernel Cell 即退出，使 Jupyter Server 长期处于 `kernels=0, connections=0` 状态；即便 GPU 100% 满载，仍可能在 ~90–120 分钟（`7,200s`）被判定闲置或被同账号次实例配额抢占；而训练全部结束后若 GPU 长时间 `0%` 无任何 CUDA API 活动，也可能触发“未使用加速器”回收。
   - **推荐采用“四层协同保活机制”**：① 通过保留初始化挂载内核或挂载 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 让 `colab_kernel_launcher` 在 `6000->9000` 通道保持 `k=1, c=1`（完全无需开启浏览器）；② `src/keepalive.py` 在训练期 `active_workload_skip` 零干扰，在训后空载期每 45s 启动**短命子进程**执行微秒级 CUDA 脉冲（退出即释放，平时保持 `0 MiB` 业务显存占用，仅留驱动基础开销）；③ DriveFS 原子心跳刷盘 + 30s `rsync` + SSH `ServerAliveInterval 30` 心跳流；④ `auto_pipeline.enabled` / `pipeline_all_done.flag` 三态看门狗防完工后误拉起，并在 23.5h 主动触发一次预同步。实测已在双实例上先后稳定支撑跨夜连续运行 **`19.4h+`**（2 号机纯 SSH 无浏览器，含训完后 **`7.3h+`** 零任务待命、`0 MiB` 业务显存占用而 GPU 不掉线）及 **`12.6h+`**（1 号机挂 `colab_keepalive.ipynb`，含训完后 **`7.0h+`** 空载待命）。详见**第六章经验 10**。
+- **本机多终端与 `colab-dsh` 共用同一实例 SSH 连接时（防 Colab CLI `HTTP 429` 代理争用）**：
+  - Colab CLI 代理对同一实例的底层 SSH 通道存在排他限制，若直接另开连接或使用 `ssh -N -L` 单独建转发会报错 `Already-active SSH session (HTTP 429)`。需在本机 `~/.ssh/config` 启用 OpenSSH `ControlMaster`（`ControlPersist 8h`），所有终端与 `colab-dsh -s <host> web`（改用 `ssh -O forward`）统一使用同一个主机名共享单条主连接；注意 `ControlPersist` 仅保持本机主连接空闲复用，不能替代云端保活。详见**第六章经验 11** 与**第七章模式 A**。
 
 ### 2. 进程保活与无缓冲日志规范
 参考 `reproduce_all.sh`：
@@ -325,9 +327,9 @@ esac
 
 ---
 
-## 六、 大规模与 24h 无人值守实战进阶规范（10 条跨项目复用经验）
+## 六、 大规模与 24h 无人值守实战进阶规范（11 条跨项目复用经验）
 
-> 以下 10 条规范提炼自 24 小时不间断多卡/MPS 并发训练、上百 GB 流式数据集治理与同云盘多机并行的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移、冷启动碎片化、无头 SSH 2h 闲置回收与双实例并存互踩** 问题，可直接作为所有新项目的默认基线。
+> 以下 11 条规范提炼自 24 小时不间断多卡/MPS 并发训练、上百 GB 流式数据集治理、同云盘多机并行与本机多终端 SSH 复用的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移、冷启动碎片化、无头 SSH 2h 闲置回收、双实例并存互踩与 Colab CLI 单通道代理 `HTTP 429` 争用** 问题，可直接作为所有新项目的默认基线。
 
 ### 经验 1：警惕 DriveFS 本地写回缓存隐形占盘与 750GB/天配额陷阱（拒绝软链溢出 + 中间张量域内紧凑化）
 
@@ -817,24 +819,108 @@ esac
       return "restart_needed"
   ```
 
+### 经验 11：本机多终端共享单条 Colab SSH 主连接（ControlMaster 多路复用 + 防 `HTTP 429` 代理争用 + 控制套接字丢失排障）
+
+- **痛点根因与多路复用原理**：
+  - 使用 Colab CLI 代理（`colab ssh --proxy-mode`）连接实例时，当已存在一条活跃连接，若在第二个终端再次直连、交替使用不同主机别名，或由启动脚本另行调用 `ssh -N -L` 建立端口转发，Colab CLI 代理可能拒绝第二条底层连接并返回 `Already-active SSH session (HTTP 429)`。
+  - **核心解法（OpenSSH `ControlMaster`）**：仅由一条 SSH 主连接通过 Colab 代理进入实例，本机其余终端与端口转发（如 DSH 网页转发）均通过本机控制套接字（`ControlPath`）在主连接内开辟独立会话：
+    ```text
+    终端 1 ─┐
+    终端 2 ─┼─ 本机 SSH 控制套接字 (ControlPath) ─ 一条 SSH 主连接 ─ Colab 实例
+    DSH 转发┘
+    ```
+  - 各终端拥有独立的 shell、当前工作目录与命令执行状态，仅共用底层连接。
+  - **作用范围与边界**：此机制仅作用于**同一台本机（如同一台 Mac）、同一操作系统用户**，其他电脑不会自动加入共享；`ControlPersist 8h` 是最后一个客户端退出后的**本机空闲保持时间**，不保证 Colab 实例或网络持续可用——本机休眠、网络断开或 Colab 回收实例仍会使连接失效，切到新实例后仍需重新挂载 Google Drive 与恢复 DSH 环境。
+
+- **跨项目配置与操作准则**：
+  1. **本机 `~/.ssh/config` 标准配置与“单一主机名铁律”（避坑核心）**：
+     - 在对应的 Colab 主机配置块（如 `Host colab-g4 colab-pro6000`）中配置主连接复用与 8 小时空闲保持：
+       ```sshconfig
+           ControlMaster auto
+           ControlPath ~/.ssh/colab-%C
+           ControlPersist 8h
+       ```
+       - `ControlMaster auto`：存在可用主连接时自动复用，不存在时建立主连接；
+       - `ControlPath ~/.ssh/colab-%C`：主连接在本机提供的共享套接字入口，`%C` 根据连接参数生成标识；
+       - `ControlPersist 8h`（`28800` 秒）：最后一个客户端会话退出后，主连接在后台空闲保持 8 小时。
+     - **两大避坑红线**：
+       - **不要在多别名配置块中强加 `HostName <别名>` 试图让两个别名共用控制入口**（例如曾尝试在 `Host colab-g4 colab-pro6000` 下添加 `HostName colab-pro6000`，实战中已撤回并保留原多主机头结构）；
+       - **多个终端与转发脚本连接同一实例时，必须统一使用同一个主机名**（如统一使用 `colab-pro6000`）。严禁交替混用不同别名，也严禁直接再运行 `colab ssh --proxy-mode` 建立第二条连接——这些入口可能绕过当前共享套接字，再次争用 Colab 代理通道。
+  2. **日常多终端连接与动态端口转发（`-O forward / cancel`）**：
+     - **多终端复用**：在每个需要连接的终端执行完全相同的命令：
+       ```bash
+       ssh colab-pro6000
+       ```
+       第一个终端建立主连接，后续终端自动复用；普通终端执行 `exit` 只退出自身会话，主连接继续服务其他会话并在全部退出后按 `ControlPersist` 空闲保持。
+     - **动态增删端口转发（严禁另起 `ssh -N -L` 新建底层连接）**：所有转发脚本或手动端口映射统一改为通过 `-O forward` 向已建立的主连接追加（`colab-dsh` 脚本改造详见**第七章模式 A**）：
+       ```bash
+       # 手动将网页端口挂载到已建立的主连接上
+       ssh -O forward -L 8877:127.0.0.1:8877 colab-pro6000
+
+       # 仅取消这一项本地转发（不会停止云端 DSH 服务，也不会关闭其他 SSH 会话）
+       ssh -O cancel -L 8877:127.0.0.1:8877 colab-pro6000
+       ```
+  3. **共享生效四步自检清单**：
+     ```bash
+     # 1) 检查最终生效配置：应包含 controlmaster auto 和 controlpersist 28800（8 小时）
+     ssh -G colab-pro6000 2>/dev/null \
+       | rg '^(hostname|controlmaster|controlpath|controlpersist)'
+
+     # 2) 检查本机主连接套接字：正常返回 Master running (pid=...)（仅说明本机共享入口可用）
+     ssh -O check colab-pro6000
+
+     # 3) 验证远端实际可执行且多路复用成功：在两个终端同时运行，确认均返回同一个容器主机名
+     ssh colab-pro6000 hostname
+     ```
+     若同步修改了本地封装脚本（如 `colab-dsh`），需执行 `bash -n <脚本路径>` 做语法检查，并在添加转发后验证带登录 Cookie 跟随跳转返回 HTTP `200`。
+  4. **典型故障处理：“旧主连接存活但磁盘控制套接字丢失”与主连接关闭规范**：
+     - **故障表征**：旧 SSH 主连接进程仍存活并占着底层代理（旧终端仍在连接中），但磁盘上的控制套接字已丢失，新终端执行 `ssh -O check colab-pro6000` 报错 `No such file or directory`，无法复用也无法通过 `ssh -O exit` 关闭。
+     - **无损恢复四步法（无需重启 Colab 实例）**：
+       1. 先运行 `ssh -O check colab-pro6000`，再检查是否还有旧终端或代理进程占着连接；**切勿直接删除一个仍在正常工作的控制套接字**，否则其他终端会立刻失去复用入口。
+       2. 保存现有工作并在旧终端交互式会话中执行 `exit`。
+       3. 确认交互式客户端退出后，精准识别并终止仍残留、已失去共享入口的旧主连接进程（**不应一刀切批量杀掉本机所有 `ssh` 进程**；亦不建议安装 `launchctl` 开机自启或无限重连任务，以免后台反复抢占代理通道）。
+       4. 重建主连接（期间若遇代理短暂占用或握手失败，清理本次重连尝试残留后重试），用两个并发 `ssh colab-pro6000 hostname` 验证共享恢复，再执行 `-O forward` 挂载 DSH 转发。
+     - **主动关闭整个主连接**：
+       ```bash
+       ssh -O exit colab-pro6000
+       ```
+       **注意：这会同时断开依赖它的所有终端和端口转发！** 务必先保存工作并退出相关会话后再执行（若控制套接字已丢失则此命令无效，需按上方步骤定位具体残留进程处理）。
+     - **本机配置与脚本备份回退规范**：修改 `~/.ssh/config` 或本地启动脚本前先留存带日期后缀的备份（如 `~/.ssh/config.bak-colab-sharing-YYYYMMDD`、`~/.local/bin/colab-dsh.bak-sharing-YYYYMMDD`）；如需回退，先比较当前文件与备份的差异，避免覆盖期间新增的其他主机配置或脚本修改。
+
 ---
 
-## 七、 附：DSH（DeepSeek Harness）接入 Colab 实例与多实例并行隔离规范
+## 七、 附：DSH（DeepSeek Harness）接入 Colab 实例、共享 SSH 转发与多实例并行隔离规范
 
-在实际工程中，DSH 接入 Colab 共有**两种架构模式**；尤其当**两台及以上 Colab 实例同时在线且挂载同一个 Google Drive** 时，必须严格遵守下方的隔离规范。
+在实际工程中，DSH 接入 Colab 共有**两种架构模式**；本机单实例多终端接入时需复用同一条 SSH 主连接，而当**两台及以上 Colab 实例同时在线且挂载同一个 Google Drive** 时，则必须严格遵守下方的多实例隔离规范。
 
 ### 模式 A（容器内 Web 服务端模式）：通过云盘 SquashFS 镜像在 Colab 内拉起 `dsh web`
 
-当使用云盘 `/content/gdrive/MyDrive/colab_workspace/` 下的只读运行时镜像 `dsh_runtime.sqsh` 在 Colab 容器内直接运行 `dsh web` 时，**必须区分“单实例串行接力”与“多实例同时在线”**：
+当使用云盘 `/content/gdrive/MyDrive/colab_workspace/` 下的只读运行时镜像 `dsh_runtime.sqsh` 在 Colab 容器内直接运行 `dsh web` 时，需同时掌握**本机单实例共享 SSH 转发**与**多实例并行隔离**两套规范：
 
-#### 1. 为什么双实例同时在线时【严禁】直接共用原版 `init_dsh.sh`？
+#### 1. 单实例日常使用：本机 `colab-dsh` 复用 SSH 主连接动态转发（防 `HTTP 429`）
+- **痛点与脚本改造**：若本机启动脚本（如 `~/.local/bin/colab-dsh`）使用 `ssh -N -L ...` 为网页单独建立转发，会与已打开的终端争抢 Colab CLI 代理通道并触发 `Already-active SSH session (HTTP 429)`。应配合**第六章经验 11** 的 `ControlMaster` 配置，在脚本前置连接步骤确保主连接已建立后，改为通过 `-O forward` 显式向现有主连接追加本地转发：
+  ```bash
+  ssh -O forward -L "${PORT}:127.0.0.1:${PORT}" "$SSH_HOST" \
+    || { echo "[colab-dsh] 共享 SSH 转发失败" >&2; exit 1; }
+  ```
+- **统一主机名与 `-s` 参数显式传入**：若 `colab-dsh` 脚本默认主机（例如 `colab-t4`）并非当前目标实例，启动网页时**必须通过 `-s` 显式传入与各 SSH 终端完全一致的主机名**（例如 `colab-pro6000`），确保命中同一个本机控制套接字：
+  ```bash
+  # 在各终端统一连接主连接 / 复用会话
+  ssh colab-pro6000
+
+  # 复用同一条主连接添加转发并打开云端 DSH 网页（默认本机 127.0.0.1:8877）
+  colab-dsh -s colab-pro6000 web
+  ```
+- **令牌安全与转发解绑**：浏览器须通过脚本生成的带登录令牌（Token）地址进入，**切勿公开该地址中的令牌**；若只需关闭本机端口映射，执行 `ssh -O cancel -L 8877:127.0.0.1:8877 colab-pro6000` 即可，不会停止云端 DSH 服务，也不会断开其他 SSH 终端。
+
+#### 2. 为什么双实例同时在线时【严禁】直接共用原版 `init_dsh.sh`？
 - 原版 `init_dsh.sh` 为了单机换卡方便，将 `/root/.dsh/agy-accounts`、`storages`、`agy-link`、`task-board` 直接 `ln -sfn` **软链到了 Google Drive FUSE**（`colab_workspace/dsh_home/config/`），并启动后台 `dsh-sync --daemon` 向同一个 `sessions-backup` 推送会话。
 - 一旦 **1 号机和 2 号机同时在线运行 `dsh web` 与 `agy`（Antigravity CLI）**：
   1. **SQLite WAL 跨机锁死损坏**：两台容器的 `agy` 进程会通过 FUSE 同时读写同一个 `conversation_summaries.db`（及其 `-wal` / `-shm` 共享内存索引）与 `presence/`，立刻触发 `SQLITE_BUSY` 死锁或数据库文件损坏；
   2. **配置与状态竞态覆盖**：双端同时覆写 `storages/workspace.json` 与 `agy-accounts/pool.json`；
   3. **云盘小文件风暴**：若尝试把整个 `agy-accounts` 傻瓜式 `cp -r` 到本地，`brain/` 与 `conversations/` 下累积的数万个历史对话小文件会让 Drive FUSE 卡死数分钟。
 
-#### 2. 多实例并存时的标准解法：Local-Clone 纯本地轻量克隆 + 独立端口 + 独立会话备份
+#### 3. 多实例并存时的标准解法：Local-Clone 纯本地轻量克隆 + 独立端口 + 独立会话备份
 在第 $N$ 台（$N \ge 2$）并行实例上启动容器内 `dsh web` 时，遵循以下 4 条铁律（完整可一键粘贴脚本见项目 [`pro6000-2.md`](./pro6000-2.md) Step 2）：
 1. **运行时镜像只读本地化**：将 `dsh_runtime.sqsh` 复制到本容器 `/opt/dsh_runtime.sqsh` 并以只读模式（`loop,ro` 或 `squashfuse`）挂载至 `/opt/dsh_runtime`。
 2. **`/root/.dsh` 100% 纯本地目录（零云盘软链）+ 精准剔除大目录克隆凭据**：
