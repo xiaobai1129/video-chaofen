@@ -5,6 +5,53 @@
 
 ---
 
+## 零、 项目总览（一页读懂本工作）
+
+### 0.1 我们在解决什么问题？
+
+视频平台 CDN 下行流量是核心成本。思路是**给客户端发 540p / 720p 低分辨率码流，让手机 / PC 的 GPU 实时超分回 1080p**，用端侧闲置算力换下行带宽。真正落地有三个硬约束，现有学术方法基本都没满足：
+
+1. **手机系统硬解（MediaCodec / VideoToolbox）不暴露运动矢量和宏块 QP**，依赖 MV / 残差的压缩视频超分方法（如 CAVSR、压缩域 VSR）没法用；
+2. **端侧每帧只有几毫秒、几 GMACs 的预算**，只能跑单帧、无状态、纯 3×3 卷积链的着色器，多帧 / Transformer / 光流都不行；
+3. **CDN 档位要和不开超分的老设备共用**（不能为了 SR 单独建档位，否则缓存命中下降），发送端任何改动都不能让老设备画质变差。
+
+### 0.2 用了哪些数据集？
+
+| 划分 | 来源 | 规模 | 用途 |
+| :--- | :--- | :--- | :--- |
+| **Train** | `Inter4K`（4K→1080p 抗混叠下采样）1,000 段 + `MCL-JCV` 30 段 + `Xiph`（derf 等无损序列）19 段 + 合成屏幕/弹幕 1 段 | **1,050** 个独立源场景（按 `source_content_id` 隔离） | 训练教师与学生 |
+| **Val** | `Xiph`：`life` / `park_joy` / `tractor` + 合成屏幕弹幕 `synth_screen_val` | 4 段 × 16 种编码 = **64 条 540p 验证流** | 选模、Badcase 诊断、ABR 阶梯标定 |
+| **Test（冻结）** | `UVG` 6 段（beauty / bosphorus / honeybee / jockey / shakendry / yachtride）+ `Xiph` 2 段（in_to_tree / old_town_cross） | 8 段 | 尚未用于任何评测，留作论文终局出分 |
+
+- **去重审计**：68 对跨集合组合经 pHash（阈值 8）+ SSIM（阈值 0.85）检查，`flagged_count = 0`（[`manifests/dedup_audit.json`](./manifests/dedup_audit.json)）。
+- **编码网格**（[`configs/encoding_grid.yaml`](./configs/encoding_grid.yaml)）：`libx264` / `libx265` × **VOD**（`medium`、GOP 2s、`bframes=3`、CRF 22/26/30/34/38）与 **Live VBV**（`veryfast`、无 B 帧、VBV 限速、CRF 26/32/36）× `540p / 720p / 1080p`，BT.709 TV range 色彩契约；全量湖共 8,368 条紧凑训练流 + 672 条多档位网格流。
+- **离线辅助数据**：RAFT 预计算的相邻帧光流 + 前后向遮挡掩码（`compact_int8_v1`，仅训练时用，推理时零光流）。
+
+### 0.3 用了哪些算法？为什么用？
+
+| 模块 | 算法 | 为什么这么选 |
+| :--- | :--- | :--- |
+| **端侧骨干** | `PixelUnshuffle(÷2)` → 270p 空间里的纯 3×3 卷积链 → `PixelShuffle(×4)` + bicubic 全局残差，L / S / P 三档 | 在低分辨率空间做卷积，**感受野翻倍、访存减半**；全部是着色器友好算子，没有 attention、DCN、光流 |
+| **结构重参数化** | 五分支 `SeqECBRepConv2d`（3×3、1×1→3×3 串联扩维、1×1、1×1→Sobel、Identity+Laplacian） | 训练时多分支提升拟合与边缘/块边界感知，**部署时代数折叠成一个 3×3 卷积**（折叠误差 0.0），推理零额外开销 |
+| **编码结构先验** | 模 8 宏块相位偏置 `phase_bias` | H.264/HEVC 块效应发生在固定 8×8/16×16 网格上，让网络区分"宏块接缝"和"真实边缘" |
+| **码率先验** | 5D 无碰撞分片先验 `[qp_norm, codec_id, is_live_vbv, log_bpp_norm, has_prior]` + 全层仿射调制，**每 2s 分片在 CPU 预折叠进卷积权重** | 先验来自 HLS/DASH Manifest / SEI，所有播放器都拿得到；预折叠后着色器每帧 **0 FiLM MACs**，相当于"每个分片换一套静态卷积核" |
+| **教师** | `TA-Net`（~1.11M 参数、540p 全分辨率单帧助教，Val PSNR `29.62 dB`） | 千万级教师和几万参数学生容量差距太大，用中间助教弥合 |
+| **蒸馏框架** | 一师多生：共享教师一次前向同时蒸馏 5 个学生 | 训练成本从约 34h 降到约 10h，同批训练还能做低方差的公平对比 |
+| **损失函数** | Charbonnier + FFT + Haar 小波高频置信蒸馏 → 非对称防过冲边缘损失 + FP32 MS-SSIM + `T=5` 多跳遮挡感知时域损失 | 小波蒸馏专门迁移教师的高频细节；防过冲损失抑制刷高 VMAF 的白边（对齐 VMAF-NEG）；时域损失**只在训练期用光流**去压 I/P/B 周期闪烁，推理时仍是单帧 |
+| **训练策略** | 三阶段课程（保真 → 感知/时域 → 大 Patch 精修）+ STE-FP16 QAT + Dual-EMA Model Soup | 先稳住保真再加感知项；QAT 对齐移动端半精度；EMA 汤提升泛化 |
+| **评测** | PCHIP BD-rate（共同质量区间、不外推）、VMAF-NEG / PSNR-Y / 遮挡感知 $E_{\text{temporal}}$ / halo 过冲 | 避免靠锐化"刷 VMAF"，多个指标要同向才算赢 |
+| **强基线** | `Lanczos3`、AMD `FSR 1.0`（EASU+RCAS） | FSR1 是端侧零成本着色器的工业守门员，神经网络必须明确赢过它 |
+
+### 0.4 取得了什么效果？（V2 · 150 Epoch · 64 条 540p 验证流）
+
+- **全面超越传统与工业基线**：全部 5 档模型在 VMAF-NEG、PSNR-Y、$E_{\text{temporal}}$ 上同时优于 Lanczos 和 FSR1；最强 `Client-P` 相对 Lanczos **+0.91 dB PSNR-Y / +4.96 VMAF-NEG**，BD-rate(VMAF-NEG) **−22.57%**。
+- **同感知画质下比原生 1080p 省码率**：`540p + Client-P` 达到同等 VMAF-NEG 所需码率比原生 1080p 编码**平均低 21.38%**（x264 上 −30.93%，8 个内容×codec 组合全部为负）；`540p + Client-S:prior` 平均 −13.56%（x264 上 −25.95%）。
+- **端侧可部署**：FP16 权重包 **26–141 KB**（远低于 500 KB 红线），单帧 **1.57–29.4 GMACs**；重参数化折叠误差 0.0，先验烘焙误差 ≤ 1.01e-6，FP16 vs FP32 输出 PSNR > 60 dB。
+- **V2 相对 V1 全档提升**：PSNR-Y +0.11 ~ +0.17 dB，VMAF-NEG +0.36 ~ +0.75，halo 过冲与时域误差全部下降。
+- **还没解决的**：x265 + 屏幕内容相对原生 1080p 仍为正 BD-rate；极高 CRF + 复杂运动（`park_joy CRF 38`）收益有限；静态阶梯 ABR 仿真的 CDN 节省仍为 `0.0%`；还没有真机延迟 / 功耗实测（详见第三节与 [`paper/`](./paper/)）。
+
+---
+
 ## 一、 核心研发红线（Architectural Red Lines）
 
 1. **端侧部署硬红线**：推理期保持**纯单帧无状态直筒 GPU 着色器架构**，FP16 打包权重严格 `< 500 KB`；不在客户端引入光流计算、多帧特征缓冲、Attention 大矩阵乘，也不依赖硬解器不暴露的运动矢量（MV）或逐宏块 QP 表。
@@ -17,7 +64,7 @@
 
 ### 2.1 第一轮（V1）归档基线（64 条 540p 验证流）
 
-第一轮 150 Epoch 全量产物已归档至 [`archive/round1_150ep/`](./archive/round1_150ep/)，完整审计报告见 [`reports/round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json)。  
+第一轮 150 Epoch 全量产物已归档至云盘 `archive/round1_150ep/`（本地工作区已清理），完整审计报告见 [`reports/round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json)。  
 验证基线：`A1_lanczos3`（`28.368 dB` / `VMAF-NEG 57.04` / `E_temporal 0.013255`）；`A1plus_fsr1`（`26.610 dB` / `VMAF-NEG 57.07` / `E_temporal 0.018041`）。
 
 | V1 模型 (`ep 150`) | `PSNR-Y` (vs Lanc) | `VMAF-NEG` (vs Lanc) | `$E_{\text{temporal}}$` | `BD-rate (VMAF-NEG vs Lanc)` | `BD-rate (vs 1080p)` |
@@ -65,13 +112,62 @@ V2 已将 [`idea2.md`](./idea2.md) 中的 Batch-1 与核心算法升级全部工
 
 ---
 
+### 2.3 V2 150 Epoch 全量实测结果（第二轮收官）
+
+V2 五档模型已完成 150 Epoch 一师五生联合蒸馏，并自动跑完 Stage 5–7（折叠校验 → 着色器打包 → 64 流 BD-rate / Badcase 审计 → ABR 仿真）。完整报告：[`reports/round2_v2_badcase_and_bdrate.json`](./reports/round2_v2_badcase_and_bdrate.json)、[`reports/export_fold_summary.json`](./reports/export_fold_summary.json)、[`reports/shader_pack_summary.json`](./reports/shader_pack_summary.json)、[`reports/abr_sim_summary.json`](./reports/abr_sim_summary.json)。
+
+#### 1. 主结果（64 条 540p 验证流；基线 `A1_lanczos3` = `28.368 dB / 57.04 / 0.013255`，`A1plus_fsr1` = `26.610 dB / 57.07 / 0.018041`）
+
+| V2 模型 (`ep 150`) | `PSNR-Y` (vs Lanc) | `VMAF-NEG` (vs Lanc) | `$E_{\text{temporal}}$` | `halo` | `BD-rate VMAF-NEG vs Lanc` | `BD-rate PSNR vs Lanc` | `BD-rate VMAF-NEG vs 1080p`（均值 / 中位数） |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`client_L_540p_noprior`** | `28.697 dB` (`+0.329`) | `59.43` (`+2.39`) | `0.012926` | `0.137` | `-12.12%` | `-14.37%` | `-3.13%` / `-9.32%` |
+| **`client_L_540p_prior`** | `28.685 dB` (`+0.317`) | `59.50` (`+2.45`) | `0.012848` | `0.137` | `-12.67%` | `-13.79%` | `-6.95%` / `-10.06%` |
+| **`client_S_540p_noprior`** | `28.842 dB` (`+0.473`) | `60.33` (`+3.28`) | `0.012876` | `0.129` | `-16.18%` | `-18.27%` | `-11.22%` / `-15.15%` |
+| **`client_S_540p_prior`** | `28.911 dB` (`+0.543`) | `60.60` (`+3.56`) | `0.012757` | `0.123` | `-17.32%` | `-19.43%` | `-13.56%` / `-16.36%` |
+| **`client_P_540p_prior`** | **`29.278 dB`** (`+0.910`) | **`62.00`** (`+4.96`) | **`0.012429`** | **`0.094`** | **`-22.57%`** | **`-25.24%`** | **`-21.38%`** / **`-23.14%`** |
+
+按编码器拆分的 `BD-rate (VMAF-NEG vs 原生 1080p)`：`Client-P` 为 **x264 `-30.93%` / x265 `-11.82%`**（8 个内容×编码器组合全部为负）；`Client-S:prior` 为 x264 `-25.95%` / x265 `-1.16%`；L 档在 x265 上为正（`+7.6% ~ +15.8%`），主要被 `synth_screen_val` x265 这一组拉高（屏幕内容 HEVC 原生 1080p 本身极省码率）。
+
+#### 2. V1 → V2 对比（同一 64 流验证集）
+
+| 模型 | `PSNR-Y` | `VMAF-NEG` | `$E_{\text{temporal}}$` | `halo` | `BD-rate VMAF-NEG vs Lanc` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `client_L_540p_noprior` | `28.523 → 28.697` (`+0.174`) | `58.75 → 59.43` | `0.013078 → 0.012926` | `0.155 → 0.137` | `-8.72% → -12.12%` |
+| `client_S_540p_noprior` | `28.731 → 28.842` (`+0.111`) | `59.82 → 60.33` | `0.012948 → 0.012876` | `0.137 → 0.129` | `-13.92% → -16.18%` |
+| `client_S_540p_prior` | `28.746 → 28.911` (`+0.165`) | `59.85 → 60.60` | `0.012842 → 0.012757` | `0.136 → 0.123` | `-13.97% → -17.32%` |
+| `client_P_540p_prior` | `29.170 → 29.278` (`+0.108`) | `61.64 → 62.00` | `0.012486 → 0.012429` | `0.101 → 0.094` | `-21.06% → -22.57%` |
+
+#### 3. 部署产物
+- 折叠最大绝对误差全档 `0.0`；CPU 先验烘焙误差 `≤ 1.01e-6`；FP16 vs FP32 输出 PSNR `60.64–61.48 dB`；
+- 着色器权重包：`L:noprior 26.22 KB` / `L:prior 34.68 KB` / `S:noprior 82.35 KB` / `S:prior 99.41 KB` / `P:prior 140.55 KB`。
+
+#### 4. 结论与暴露的问题
+- **先验有效但受容量限制**：`S:prior` 全指标优于 `S:noprior`；但 16 通道的 `Client-L` 上先验收益微弱（PSNR `-0.012 dB`、VMAF-NEG `+0.07`），说明逐通道标量仿射的表达能力不够；
+- **主要 Badcase**：`xiph_park_joy CRF 36–38`（高复杂度弱网流，ΔVMAF-NEG 仅 `+0.7 ~ +0.8`）、`xiph_tractor CRF 22`（高码率纹理，部分模型 PSNR 略负）、`synth_screen_val`（屏幕文字 halo 仍偏高）；
+- **系统闭环未打通**：SR 感知 ABR 平均 VMAF-NEG `78.26 → 80.22`（`+1.96`），但静态单均值阶梯下 `540p+SR = 77.56`、`720p+SR = 86.72`（720p 为估算值，尚未训练），都没跨过 `88.0` 封顶阈值，**`cdn_bytes_saving_pct = 0.0%`**；
+- 上述病根的逐行代码诊断与 14 条改进方案见 [`idea3.md`](./idea3.md)（`Idea #301 – #314`）。
+
+---
+
+### 2.4 下一步：V3 改进与论文筹备
+
+- **V3 改进路线（[`idea3.md`](./idea3.md)）**：
+  - **训练稳定性与真 FP16 QAT**（`#301`）：修复 `SeqECB` 串联扩维支路的二次方梯度放大、全阶段 FP32 核融合、逐层伪量化；
+  - **数据分布修正**（`#302`）：训练流里 97% 集中在少数几个 CRF 档、屏幕内容只占 0.3%，需补全 CRF 18–40 并做编码感知的文字/弹幕合成增广（只改 train）；
+  - **更强的零开销先验**（`#303`）：7D 先验（加入 `rd_complexity`、`is_screen_content`）+ 全栈 K=4 正交核基底，CPU 预折叠；
+  - **QP 自适应防振铃钳位**（`#304`）、**模 16 相位 + 长跳跃 + `Client-P` 双尺度沙漏**（`#305`）、**可微 VIF-NEG 损失与不劣于双三次保底损失**（`#307`）、**修复多帧上限教师光流坐标 Bug**（`#308`）、**`Δt=4` 时域约束**（`#309`）；
+  - **打通省流闭环**（`#310`）：训练 `720p → 1080p (×1.5)` 全档，按内容复杂度三桶 × 设备分档构建动态 ABR 阶梯，并扩充外部零泄漏测试集。
+- **论文筹备（目标 SCI 一区：IEEE TCSVT / TMM / TIP / TBC）**：顶刊顶会文献综述、论文框架（标题 / 摘要 / 贡献点 / 章节-数据映射 / 图表规划）以及投稿前必须补齐的实验清单（冻结 Test 评测、同算力 SOTA 对比、系统化消融、真机延迟功耗、720p×1.5、内容分桶 ABR、主观实验等）见 [`paper/paper_survey_outline_experiments.md`](./paper/paper_survey_outline_experiments.md)。
+
+---
+
 ## 三、 目录结构
 
 ```text
 video-chaofen/
 ├── abr_simulator/
 │   └── simulate.py                  # Stage 7: 网络带宽 Trace 下 SR-Aware ABR 省流/卡顿仿真
-├── archive/round1_150ep/            # V1 150 轮历史权重、日志与报告归档
+├── archive/round1_150ep/            # V1 150 轮历史权重、日志与报告归档（位于云盘，本地已清理）
 ├── checkpoints/                     # 教师权重 ta_540p_{best,latest}.pt 与 V2 学生双频原子断点
 ├── client_sdk/
 │   ├── baselines/fsr1.py            # Lanczos3 与 FSR1 端侧对照基线
@@ -82,6 +178,7 @@ video-chaofen/
 ├── logs/                            # 无缓冲训练日志、*_metrics.csv、keepalive 心跳与流水线状态标记
 ├── manifests/                       # dataset_manifest.json / encoded_streams.jsonl / streams.jsonl / dedup_audit.json
 ├── outputs/exported/                # Stage 5 折叠并校验后的 *_deploy.pt
+├── paper/                           # 论文筹备：顶刊顶会综述、论文框架与待补实验清单
 ├── reports/                         # 评测、BD-rate、Badcase、ABR 仿真与 SenderOpt Pareto 报告
 ├── research_core/
 │   ├── client_archs/models.py       # V1/V2 ClientSRNet, SeqECBRepConv2d, PreFoldablePriorModulator, YGuidedChromaHead
@@ -107,7 +204,7 @@ video-chaofen/
 ├── colab_sync.sh                    # 云盘恢复、同步、30s 守护进程、状态/校验命令入口
 ├── colab_keepalive.ipynb            # VS Code / Jupyter k=0 -> k=1 保活笔记本
 ├── resume_on_new_instance.sh        # 新 Colab 实例单命令恢复与自动开跑入口
-├── jiaojie.md / idea2.md / COLAB_OPS.md / agent-colab.md
+├── jiaojie.md / idea.md / idea2.md / idea3.md / COLAB_OPS.md / agent-colab.md
 └── README.md
 ```
 
