@@ -17,13 +17,19 @@ leaving formal V2 checkpoints and reports untouched.
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path("/root/workspace/video-chaofen")
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.gdrive_sync import resolve_gdrive_root
 
 
 def _run(cmd: list[str], step_name: str) -> None:
@@ -34,6 +40,93 @@ def _run(cmd: list[str], step_name: str) -> None:
     env["PYTHONPATH"] = f"{ROOT}:{env.get('PYTHONPATH', '')}".rstrip(":")
     subprocess.run(cmd, cwd=str(ROOT), env=env, check=True)
     print(f"---------- [DONE] {step_name} in {time.time() - t0:.1f}s ----------", flush=True)
+
+
+def _sync_gdrive(tag: str) -> None:
+    try:
+        print(f"\n[GDrive-Sync] Syncing after {tag}...", flush=True)
+        subprocess.run(["bash", "colab_sync.sh", "--sync"], cwd=str(ROOT), check=False)
+    except Exception as exc:
+        print(f"[WARN] GDrive sync skipped ({tag}): {exc}", flush=True)
+
+
+def _git_commit_and_sync(rel_paths: list[str], msg: str) -> None:
+    try:
+        subprocess.run(["git", "add", "--", *rel_paths], cwd=str(ROOT), check=False)
+        diff_rc = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=str(ROOT), check=False).returncode
+        if diff_rc != 0:
+            subprocess.run(["git", "commit", "-m", msg], cwd=str(ROOT), check=True)
+            print(f"[Git] Committed: {msg}", flush=True)
+        else:
+            print(f"[Git] No staged changes for: {msg}", flush=True)
+    except Exception as exc:
+        print(f"[WARN] Git auto-commit skipped ({msg}): {exc}", flush=True)
+    _sync_gdrive(msg)
+
+
+def _supplement_ready(supp_jsonl: Path, is_pilot: bool) -> bool:
+    if not supp_jsonl.is_file():
+        return False
+    lines = [l for l in supp_jsonl.read_text(encoding="utf-8").splitlines() if l.strip()]
+    min_lines = 10 if is_pilot else 1000
+    if len(lines) < min_lines:
+        return False
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            return False
+        for k in ("encoded_path", "gt_path", "raft_path"):
+            p = Path(rec.get(k, ""))
+            if not p.is_file():
+                return False
+    return True
+
+
+def _archive_v3_supplement(supp_jsonl: Path) -> None:
+    gdrive_root = resolve_gdrive_root()
+    if gdrive_root is None or not gdrive_root.exists():
+        print("[WARN] GDrive not mounted; skipping v3_supplement.tar archive.", flush=True)
+        return
+    dst_tar = gdrive_root / "dataset" / "compact_shards" / "v3_supplement.tar"
+    if dst_tar.is_file() and dst_tar.stat().st_size >= 10 * 1024 * 1024:
+        print(f"[Supplement-Archive] Already archived at {dst_tar}", flush=True)
+        return
+    supp_dir = ROOT / "dataset" / "v3_supplement"
+    if not supp_dir.is_dir() or not supp_jsonl.is_file():
+        return
+    dst_tar.parent.mkdir(parents=True, exist_ok=True)
+    pid = os.getpid()
+    tmp_local = Path(f"/tmp/v3_supplement_stage_{pid}.tar")
+    tmp_gdrive = dst_tar.with_name(f"{dst_tar.name}.tmp.{pid}")
+    try:
+        print(f"[Supplement-Archive] Packing dataset/v3_supplement -> {dst_tar} ...", flush=True)
+        subprocess.run(
+            [
+                "tar",
+                "-cf",
+                str(tmp_local),
+                "-C",
+                str(ROOT),
+                "dataset/v3_supplement",
+                str(supp_jsonl.relative_to(ROOT)),
+            ],
+            check=True,
+        )
+        shutil.copy2(tmp_local, tmp_gdrive)
+        try:
+            with open(tmp_gdrive, "rb") as f:
+                os.fsync(f.fileno())
+        except OSError:
+            pass
+        os.replace(tmp_gdrive, dst_tar)
+        os.sync()
+        print(f"[Supplement-Archive] Uploaded {dst_tar} ({dst_tar.stat().st_size / (1024**2):.1f} MB)", flush=True)
+    except Exception as exc:
+        tmp_gdrive.unlink(missing_ok=True)
+        print(f"[WARN] v3_supplement.tar archive failed (continuing pipeline): {exc}", flush=True)
+    finally:
+        tmp_local.unlink(missing_ok=True)
 
 
 def main() -> None:
@@ -65,12 +158,21 @@ def main() -> None:
 
     # Stage 1: Data Supplement
     if args.from_stage <= 1:
-        cmd1 = [py, "-u", "scripts/data_governance/build_v3_supplement.py"]
-        if is_pilot:
-            cmd1.append("--pilot-mode")
+        if _supplement_ready(supp_jsonl, is_pilot):
+            print(f"[Skip] Stage 1 V3 supplement already ready: {supp_jsonl}", flush=True)
         else:
-            cmd1.extend(["--out-jsonl", str(supp_jsonl)])
-        _run(cmd1, "Stage 1: Build V3 Train Supplement")
+            cmd1 = [py, "-u", "scripts/data_governance/build_v3_supplement.py"]
+            if is_pilot:
+                cmd1.append("--pilot-mode")
+            else:
+                cmd1.extend(["--workers", "20", "--out-jsonl", str(supp_jsonl)])
+            _run(cmd1, "Stage 1: Build V3 Train Supplement")
+        if not is_pilot:
+            _archive_v3_supplement(supp_jsonl)
+            _git_commit_and_sync(
+                ["manifests/v3_supplement_streams.jsonl"],
+                "data(v3): add formal V3 train-only supplement manifest",
+            )
 
     # Stage 2: T=7 Bidirectional Multi-Frame UpperBound Teachers (540p & 720p)
     if args.from_stage <= 2:
@@ -87,10 +189,15 @@ def main() -> None:
                 "--extra-manifest", str(supp_jsonl),
                 "--ckpt-dir", str(ckpt_dir),
                 "--log-dir", str(log_dir),
+                "--save-every-steps", "50",
+                "--save-every-sec", "120",
+                "--resume",
             ]
             if is_pilot:
                 cmd2.extend(["--pilot-max-streams", "48", "--no-gdrive-sync"])
             _run(cmd2, f"Stage 2: Train UpperBound Teacher ({res})")
+            if not is_pilot:
+                _sync_gdrive(f"Stage 2 UpperBound ({res})")
 
     # Stage 3: V3 Multi-Client Distillation + QAT + FP16 Baking
     if args.from_stage <= 3:
@@ -114,12 +221,17 @@ def main() -> None:
                 "--log-dir", str(log_dir),
                 "--vmaf-every", "4" if is_pilot else "10",
                 "--decode-threads", "12" if is_pilot else "28",
+                "--save-every-steps", "25",
+                "--save-every-sec", "120",
+                "--resume",
             ]
             if is_pilot:
                 cmd3.extend(["--pilot-max-streams", "48", "--no-gdrive-sync"])
             else:
                 cmd3.append("--compile")
             _run(cmd3, f"Stage 3: Train V3 Multi-Client Students ({res})")
+            if not is_pilot:
+                _sync_gdrive(f"Stage 3 Students ({res})")
 
     # Stage 4: Dual-Scale YGuidedChromaHead Training & Export
     if args.from_stage <= 4:
@@ -140,6 +252,11 @@ def main() -> None:
                 "--report-out", str(rep_dir / f"chroma_{res}_summary.json"),
             ]
             _run(cmd4, f"Stage 4: Train Dual-Scale YGuidedChromaHead ({res})")
+        if not is_pilot:
+            _git_commit_and_sync(
+                ["reports/v3"],
+                "feat(v3-stage4): add dual-scale YGuidedChromaHead summaries",
+            )
 
     # Stage 5: Fold & Verify + Pack Mobile Shader Weights (.bin & .int8.bin)
     if args.from_stage <= 5:
@@ -161,6 +278,11 @@ def main() -> None:
             ],
             "Stage 5b: Pack FP16 (.bin) & INT8 (.int8.bin) Shader Blobs",
         )
+        if not is_pilot:
+            _git_commit_and_sync(
+                ["reports/v3"],
+                "feat(v3-stage5): add V3 fold verification and FP16/INT8 shader pack summaries",
+            )
 
     # Stage 6: Headless GLES 3.2 Shader Check + Sender Recipe Search + Hot-VOD Sidecar
     s_540_ckpt = ckpt_dir / "client_S_540p_prior_best.pt"
@@ -194,6 +316,11 @@ def main() -> None:
         if is_pilot:
             cmd6c.append("--quick-smoke")
         _run(cmd6c, "Stage 6c: Hot-VOD INT8 Sidecar Experiment")
+        if not is_pilot:
+            _git_commit_and_sync(
+                ["reports/v3"],
+                "feat(v3-stage6): add GLES 3.2 verification, sender pareto, and hot-VOD sidecar reports",
+            )
 
     # Stage 7: Evaluation (720p -> 540p) + 3-Bucket ABR Traffic Simulation
     if args.from_stage <= 7:
@@ -239,6 +366,17 @@ def main() -> None:
             # Leave default 88.0 so Easy bucket triggers savings even on 4-epoch pilot, reporting honest savings!
             pass
         _run(cmd7c, "Stage 7c: 3-Bucket x L/S/P ABR Traffic Simulation")
+        if not is_pilot:
+            _git_commit_and_sync(
+                ["reports/v3"],
+                "feat(v3-release): complete V3 full-scale evaluation and 3-bucket ABR simulation",
+            )
+            done_ts = time.strftime("%Y-%m-%d %H:%M:%S UTC\n", time.gmtime())
+            (ROOT / "logs" / "v3_pipeline_all_done.flag").write_text(done_ts, encoding="utf-8")
+            (ROOT / "logs" / "pipeline_all_done.flag").write_text(done_ts, encoding="utf-8")
+            (ROOT / "logs" / "v3_pipeline.enabled").unlink(missing_ok=True)
+            (ROOT / "logs" / "auto_pipeline.enabled").unlink(missing_ok=True)
+            _sync_gdrive("V3 Final Sync")
 
     print(f"\n[V3 Pipeline ({args.mode})] ALL STAGES COMPLETED! Reports under {rep_dir}", flush=True)
 

@@ -84,6 +84,13 @@ from src.gdrive_sync import (
 PROJECT_ROOT = Path("/root/workspace/video-chaofen")
 
 
+def _rel_to_project(path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(PROJECT_ROOT.resolve()))
+    except ValueError:
+        return path.name
+
+
 def _safe_sync_gdrive(extra_rel_paths: list[str], enabled: bool = True) -> None:
     if not enabled:
         return
@@ -1606,7 +1613,7 @@ def main() -> None:
                         if stu.proj_loss is not None:
                             mid_payload["proj_loss"] = stu.proj_loss.state_dict()
                         atomic_torch_save(mid_payload, stu.latest_ckpt)
-                        mid_sync.append(f"checkpoints/{stu.tag}_latest.pt")
+                        mid_sync.append(_rel_to_project(stu.latest_ckpt))
                     _safe_sync_gdrive(mid_sync, enabled=sync_enabled)
                     last_save_time = time.time()
 
@@ -1728,7 +1735,7 @@ def main() -> None:
                     ckpt_payload["proj_loss"] = stu.proj_loss.state_dict()
 
                 atomic_torch_save(ckpt_payload, stu.latest_ckpt)
-                extra_sync.extend([f"checkpoints/{stu.tag}_latest.pt", f"logs/{stu.tag}_metrics.csv"])
+                extra_sync.extend([_rel_to_project(stu.latest_ckpt), _rel_to_project(stu.csv_path)])
 
                 save_best = False
                 if arch_v == "v3" and use_qat:
@@ -1750,7 +1757,7 @@ def main() -> None:
 
                 if save_best:
                     atomic_torch_save(ckpt_payload, stu.best_ckpt)
-                    extra_sync.append(f"checkpoints/{stu.tag}_best.pt")
+                    extra_sync.append(_rel_to_project(stu.best_ckpt))
 
             _safe_sync_gdrive(extra_sync, enabled=sync_enabled)
             last_save_time = time.time()

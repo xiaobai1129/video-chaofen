@@ -59,6 +59,13 @@ from src.gdrive_sync import (
 PROJECT_ROOT = Path("/root/workspace/video-chaofen")
 
 
+def _rel_to_project(path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(PROJECT_ROOT.resolve()))
+    except ValueError:
+        return path.name
+
+
 def extract_display_rel_packet_bits(mp4_path: str | Path, max_frames: int = 120) -> list[float]:
     """Read display-ordered per-frame log packet-size ratios r_t = log(bytes_t / mean_bytes)."""
     pairs: list[tuple[int, int]] = []
@@ -177,11 +184,28 @@ def main() -> None:
     parser.add_argument("--log-dir", type=Path, default=PROJECT_ROOT / "logs")
     parser.add_argument("--no-gdrive-sync", action="store_true")
     parser.add_argument("--include-gdrive-cache", action="store_true")
+    parser.add_argument("--save-every-steps", type=int, default=50)
+    parser.add_argument("--save-every-sec", type=int, default=120)
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
     scale = 2.0 if args.res == "540p" else 1.5
     tag = f"ub_{args.res}"
+    ckpt_dir = args.ckpt_dir
+    logs_dir = args.log_dir
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    latest_ckpt = ckpt_dir / f"{tag}_latest.pt"
+    best_ckpt = ckpt_dir / f"{tag}_best.pt"
+    csv_path = logs_dir / f"{tag}_metrics.csv"
+
+    if args.resume and latest_ckpt.exists():
+        _peek = torch.load(latest_ckpt, map_location="cpu", weights_only=False)
+        if bool(_peek.get("epoch_completed", True)) and int(_peek.get("epoch", 0)) >= args.epochs:
+            print(f"[Done] UB-{args.res} already completed {args.epochs}/{args.epochs} epochs!", flush=True)
+            return
+        del _peek
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     extra = [args.extra_manifest] if args.extra_manifest is not None else ()
@@ -254,15 +278,8 @@ def main() -> None:
     l_mhtemp = MultiHopTemporalLoss(hop2_weight=0.5, accel_weight=0.25, hop4_weight=0.2, photometric_gate=True)
     fsr1 = FSR1Baseline(scale=scale).to(device)
 
-    ckpt_dir = args.ckpt_dir
-    logs_dir = args.log_dir
-    ckpt_dir.mkdir(parents=True, exist_ok=True)
-    logs_dir.mkdir(parents=True, exist_ok=True)
-    latest_ckpt = ckpt_dir / f"{tag}_latest.pt"
-    best_ckpt = ckpt_dir / f"{tag}_best.pt"
-    csv_path = logs_dir / f"{tag}_metrics.csv"
-
     start_epoch = 1
+    resume_step_in_epoch = 0
     best_psnr = -1.0
     global_step = 0
     resumed = False
@@ -274,9 +291,18 @@ def main() -> None:
         restore_rng_state(st.get("rng_state"))
         best_psnr = float(st.get("best_psnr", -1.0))
         global_step = int(st.get("global_step", 0))
-        start_epoch = int(st["epoch"]) + (1 if st.get("epoch_completed", True) else 0)
+        if st.get("epoch_completed", True):
+            start_epoch = int(st["epoch"]) + 1
+            resume_step_in_epoch = 0
+        else:
+            start_epoch = int(st["epoch"])
+            resume_step_in_epoch = int(st.get("step_in_epoch", 0))
         resumed = True
-        print(f"[Resume] Loaded {latest_ckpt} at epoch={st['epoch']} (best_psnr={best_psnr:.3f})", flush=True)
+        print(
+            f"[Resume] Loaded {latest_ckpt} at epoch={st['epoch']} "
+            f"(completed={st.get('epoch_completed', True)}, skip_steps={resume_step_in_epoch}, best_psnr={best_psnr:.3f})",
+            flush=True,
+        )
 
     if not resumed and csv_path.exists():
         arch_dir = logs_dir / "previous_run"
@@ -290,6 +316,7 @@ def main() -> None:
                 "val_etemp_ub", "val_etemp_fsr1", "epoch_sec", "max_vram_gb",
             ])
 
+    last_save_time = time.time()
     for epoch in range(start_epoch, args.epochs + 1):
         t_start = time.time()
         model.train()
@@ -298,7 +325,11 @@ def main() -> None:
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
 
-        for batch in train_loader:
+        skip_steps = resume_step_in_epoch if epoch == start_epoch else 0
+        num_steps = len(train_loader)
+        for step_idx, batch in enumerate(train_loader, start=1):
+            if step_idx <= skip_steps:
+                continue
             lr = batch["lr"].to(device, non_blocking=True)
             gt = batch["gt"].to(device, non_blocking=True)
             flow = batch["flow"].to(device, non_blocking=True)
@@ -330,6 +361,37 @@ def main() -> None:
             steps_ran += 1
             global_step += 1
 
+            now = time.time()
+            if step_idx < num_steps and (
+                (args.save_every_steps > 0 and step_idx % args.save_every_steps == 0)
+                or (now - last_save_time >= args.save_every_sec)
+            ):
+                mid_payload = {
+                    "epoch": epoch,
+                    "step_in_epoch": step_idx,
+                    "epoch_completed": False,
+                    "global_step": global_step,
+                    "model": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "scheduler": scheduler.state_dict(),
+                    "best_psnr": best_psnr,
+                    "teacher_type": "upper_bound_multiframe",
+                    "arch_version": "v3",
+                    "channels": args.channels,
+                    "num_blocks": args.num_blocks,
+                    "prior_dim": V3_PRIOR_DIM,
+                    "scale": scale,
+                    "rng_state": capture_rng_state(),
+                }
+                atomic_torch_save(mid_payload, latest_ckpt)
+                if not args.no_gdrive_sync:
+                    try:
+                        sync_epoch_to_gdrive(PROJECT_ROOT, extra_rel_paths=[_rel_to_project(latest_ckpt)])
+                    except Exception as exc:
+                        print(f"[WARN] GDrive step sync skipped: {exc}", flush=True)
+                last_save_time = time.time()
+
+        resume_step_in_epoch = 0
         scheduler.step()
         avg_loss = total_loss / max(1, steps_ran)
         val_m = evaluate_ub(model, val_loader, fsr1, device)
@@ -352,6 +414,7 @@ def main() -> None:
 
         payload = {
             "epoch": epoch,
+            "step_in_epoch": 0,
             "epoch_completed": True,
             "global_step": global_step,
             "model": model.state_dict(),
@@ -368,17 +431,18 @@ def main() -> None:
             "rng_state": capture_rng_state(),
         }
         atomic_torch_save(payload, latest_ckpt)
-        extra_sync = [f"checkpoints/{tag}_latest.pt", f"logs/{tag}_metrics.csv"]
+        extra_sync = [_rel_to_project(latest_ckpt), _rel_to_project(csv_path)]
         if val_m["val_psnr_ub"] > best_psnr:
             best_psnr = val_m["val_psnr_ub"]
             atomic_torch_save(payload, best_ckpt)
-            extra_sync.append(f"checkpoints/{tag}_best.pt")
+            extra_sync.append(_rel_to_project(best_ckpt))
 
         if not args.no_gdrive_sync:
             try:
                 sync_epoch_to_gdrive(PROJECT_ROOT, extra_rel_paths=extra_sync)
             except Exception as exc:
                 print(f"[WARN] GDrive sync skipped: {exc}", flush=True)
+        last_save_time = time.time()
 
 
 if __name__ == "__main__":

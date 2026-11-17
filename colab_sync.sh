@@ -76,8 +76,8 @@ sync_to_gdrive() {
     mkdir -p "${LOCAL_ROOT}"/{src,dataset,checkpoints,logs,outputs}
     mkdir -p "${GDRIVE_ROOT}"/{src,dataset,checkpoints,logs,outputs}
 
-    # Source code, configs, manifests, scripts, tools & root docs
-    for code_dir in src manifests configs scripts research_core client_sdk abr_simulator reports tools; do
+    # Source code, configs, manifests, scripts, tools, paper & root docs
+    for code_dir in src manifests configs scripts research_core client_sdk abr_simulator reports tools paper; do
         if [ -d "${LOCAL_ROOT}/${code_dir}" ]; then
             mkdir -p "${GDRIVE_ROOT}/${code_dir}"
             rsync -a --update --exclude='__pycache__' --exclude='*.pyc' --exclude='*.tmp*' \
@@ -124,7 +124,7 @@ while true; do
     [ -d "\${GDRIVE_ROOT}" ] || continue
     mkdir -p "\${GDRIVE_ROOT}"/{src,dataset,checkpoints,logs,outputs} 2>/dev/null || true
 
-    for subdir in src manifests configs scripts research_core client_sdk abr_simulator reports checkpoints logs outputs; do
+    for subdir in src manifests configs scripts research_core client_sdk abr_simulator reports paper checkpoints logs outputs; do
         if [ -d "\${LOCAL_ROOT}/\${subdir}" ]; then
             mkdir -p "\${GDRIVE_ROOT}/\${subdir}" 2>/dev/null || true
             rsync -a --update --inplace --exclude='__pycache__' --exclude='*.pyc' --exclude='*.tmp*' --exclude='*.pid' \
@@ -262,9 +262,9 @@ restore_from_gdrive() {
     mkdir -p "${LOCAL_ROOT}"/{src,dataset,checkpoints,logs,outputs}
     mkdir -p "${GDRIVE_ROOT}"/{src,dataset,checkpoints,logs,outputs}
 
-    # 1. Restore source code, configs, manifests, scripts, tools & root docs
+    # 1. Restore source code, configs, manifests, scripts, tools, paper & root docs
     echo "[1/6] 恢复源码、配置、清单与文档..."
-    for code_dir in src manifests configs scripts research_core client_sdk abr_simulator reports tools; do
+    for code_dir in src manifests configs scripts research_core client_sdk abr_simulator reports tools paper; do
         if [ -d "${GDRIVE_ROOT}/${code_dir}" ]; then
             mkdir -p "${LOCAL_ROOT}/${code_dir}"
             rsync -a --update --exclude='__pycache__' "${GDRIVE_ROOT}/${code_dir}/" "${LOCAL_ROOT}/${code_dir}/" 2>/dev/null || \
@@ -313,6 +313,9 @@ val_tar = shard_dir / "val_y_cache.tar"
 if val_tar.is_file():
     archives.append(val_tar)
 archives.extend(sorted(p for p in shard_dir.glob("shard_*.tar") if p.is_file()))
+v3_supp_tar = shard_dir / "v3_supplement.tar"
+if v3_supp_tar.is_file():
+    archives.append(v3_supp_tar)
 
 existing = set()
 if shard_track.is_file():
@@ -400,7 +403,7 @@ print_status() {
     echo "Keepalive   : $(pgrep -af "${KEEPALIVE_PATTERN}" 2>/dev/null || echo 'NOT RUNNING')"
     echo "Shard Sync  : $(pgrep -af "${SHARD_SYNC_PATTERN}" 2>/dev/null || echo 'NOT RUNNING')"
     local pipeline_procs
-    if pipeline_procs="$(pgrep -af "[p]ython3.*(auto_full_pipeline|train_multi_client_gpu|train_ta|train_client)" 2>/dev/null)"; then
+    if pipeline_procs="$(pgrep -af "[p]ython3.*(run_v3_graduation_pipeline|auto_full_pipeline|train_multi_client_gpu|train_upper_bound|train_chroma_head|build_v3_supplement|train_ta|train_client)" 2>/dev/null)"; then
         echo "Pipeline    : $(echo "${pipeline_procs}" | tr '\n' '; ' | sed 's/; $//')"
     else
         echo "Pipeline    : IDLE"

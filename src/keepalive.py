@@ -157,10 +157,10 @@ def ping_local_jupyter() -> str:
 
 
 def get_pipeline_pid() -> int | None:
-    """Return PID of auto_full_pipeline.py if currently running."""
+    """Return PID of active V3 or legacy pipeline orchestrator if currently running."""
     try:
         out = subprocess.check_output(
-            ["pgrep", "-f", "^python3 .*scripts/auto_full_pipeline\\.py"],
+            ["pgrep", "-f", "^python3 .*scripts/(run_v3_graduation_pipeline|auto_full_pipeline)\\.py"],
             stderr=subprocess.DEVNULL,
             text=True,
             timeout=3,
@@ -175,26 +175,37 @@ def get_pipeline_pid() -> int | None:
 
 
 def ensure_pipeline_alive(local_root: Path) -> tuple[int | None, str]:
-    """Ensure auto_full_pipeline.py is running when enabled and not yet completed."""
+    """Ensure V3 or legacy pipeline is running when enabled and not yet completed."""
     pid = get_pipeline_pid()
     if pid is not None:
         return pid, "running"
 
     logs_dir = local_root / "logs"
-    if (logs_dir / "pipeline_all_done.flag").exists():
+    if (logs_dir / "v3_pipeline_all_done.flag").exists() or (logs_dir / "pipeline_all_done.flag").exists():
         return None, "completed"
-    if not (logs_dir / "auto_pipeline.enabled").exists():
-        return None, "disabled"
 
-    pipeline_script = local_root / "scripts" / "auto_full_pipeline.py"
-    if not pipeline_script.is_file():
-        return None, "missing_script"
-
-    try:
+    if (logs_dir / "v3_pipeline.enabled").exists():
+        pipeline_script = local_root / "scripts" / "run_v3_graduation_pipeline.py"
+        if not pipeline_script.is_file():
+            return None, "missing_script"
+        (logs_dir / "v3").mkdir(parents=True, exist_ok=True)
+        cmd = (
+            f"cd '{local_root}' && PYTHONPATH='{local_root}' "
+            f"PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' "
+            f"python3 -u scripts/run_v3_graduation_pipeline.py --mode formal >> logs/v3/v3_formal_pipeline.log 2>&1"
+        )
+    elif (logs_dir / "auto_pipeline.enabled").exists():
+        pipeline_script = local_root / "scripts" / "auto_full_pipeline.py"
+        if not pipeline_script.is_file():
+            return None, "missing_script"
         cmd = (
             f"cd '{local_root}' && PYTHONPATH='{local_root}' "
             f"python3 -u scripts/auto_full_pipeline.py >> logs/auto_pipeline.log 2>&1"
         )
+    else:
+        return None, "disabled"
+
+    try:
         subprocess.run(
             ["setsid", "-f", "bash", "-c", cmd],
             stdin=subprocess.DEVNULL,

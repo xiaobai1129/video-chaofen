@@ -551,12 +551,8 @@ class Seam3DLUT(nn.Module):
         else:
             p = self.seam_period
             rep_h, rep_w = (h + p - 1) // p, (w + p - 1) // p
-            mask_full = sm.expand(b, -1, -1, -1).repeat(1, 1, rep_h, rep_w)[:, :, :h, :w].clone()
-            for op_id in range(1, 8):
-                sel = (d4_op == op_id)
-                if sel.any():
-                    m_op = apply_d4_tensor(sm, op_id).repeat(1, 1, rep_h, rep_w)[:, :, :h, :w]
-                    mask_full[sel] = m_op
+            sm_all = torch.stack([apply_d4_tensor(sm.squeeze(0), op_id) for op_id in range(8)], dim=0)
+            mask_full = sm_all[(d4_op.long() & 7)].repeat(1, 1, rep_h, rep_w)[:, :, :h, :w]
 
         delta_lr = 0.5 * (lut_h + lut_v) * mask_full
         return F.interpolate(delta_lr, size=out_hw, mode="bilinear", align_corners=False)
@@ -571,9 +567,31 @@ class QPAdaptiveTrustClamp(nn.Module):
         # delta(p) ~ 0.012 at CRF22, ~0.006 on screen, ~0.042 at CRF38
         self.theta = nn.Parameter(torch.tensor([-5.5, -5.0, 1.0], dtype=torch.float32))
         self.register_buffer("baked_delta", torch.tensor(-1.0, dtype=torch.float32))
+        self.is_baked = False
+
+    def _load_from_state_dict(
+        self,
+        state_dict,
+        prefix,
+        local_metadata,
+        strict,
+        missing_keys,
+        unexpected_keys,
+        error_msgs,
+    ):
+        super()._load_from_state_dict(
+            state_dict,
+            prefix,
+            local_metadata,
+            strict,
+            missing_keys,
+            unexpected_keys,
+            error_msgs,
+        )
+        self.is_baked = bool(float(self.baked_delta.detach().cpu().item()) >= 0.0)
 
     def compute_delta(self, prior: torch.Tensor | None, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
-        if float(self.baked_delta.item()) >= 0.0:
+        if self.is_baked:
             return self.baked_delta.to(device=device, dtype=dtype).view(1, 1, 1, 1)
         th = self.theta.float().to(device)
         d0 = F.softplus(th[0])
@@ -597,6 +615,7 @@ class QPAdaptiveTrustClamp(nn.Module):
             prior_1d = prior_1d.unsqueeze(0)
         d = self.compute_delta(prior_1d, torch.float32, self.theta.device)
         self.baked_delta.fill_(float(d.mean().item()))
+        self.is_baked = True
 
     def forward(
         self,
@@ -868,12 +887,8 @@ class ClientSRNet(nn.Module):
         if d4_op is None or isinstance(d4_op, int):
             src = apply_d4_tensor(pb, d4_op) if isinstance(d4_op, int) else pb
             return src.repeat(1, 1, rep_h, rep_w)[:, :, :h, :w]
-        out = pb.expand(batch_size, -1, -1, -1).repeat(1, 1, rep_h, rep_w)[:, :, :h, :w].clone()
-        for op_id in range(1, 8):
-            sel = (d4_op == op_id)
-            if sel.any():
-                out[sel] = apply_d4_tensor(pb, op_id).repeat(1, 1, rep_h, rep_w)[:, :, :h, :w]
-        return out
+        pb_all = torch.stack([apply_d4_tensor(pb.squeeze(0), op_id) for op_id in range(8)], dim=0)
+        return pb_all[(d4_op.long() & 7)].repeat(1, 1, rep_h, rep_w)[:, :, :h, :w]
 
     @staticmethod
     def _prelu_qat(act: nn.PReLU, x: torch.Tensor, qat_fp16: bool) -> torch.Tensor:

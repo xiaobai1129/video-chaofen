@@ -96,40 +96,42 @@ free_gb = shutil.disk_usage(root).free / (1024**3)
 
 print("----------------------------------------------------------------------")
 print(f"[Summary] GPU={gpu_name} ({vram_gb:.1f} GB) | Disk Free={free_gb:.1f} GB | Clips={len(clips)}")
-for ckpt_path in sorted((root / "checkpoints").glob("*_latest.pt")):
+ckpt_candidates = sorted((root / "checkpoints").glob("*_latest.pt")) + sorted((root / "checkpoints" / "v3").glob("*_latest.pt"))
+for ckpt_path in ckpt_candidates:
+    rel_name = ckpt_path.relative_to(root / "checkpoints")
     try:
         st = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         print(
-            f"  -> {ckpt_path.name}: epoch={st.get('epoch')} step={st.get('step_in_epoch', 0)} "
+            f"  -> {rel_name}: epoch={st.get('epoch')} step={st.get('step_in_epoch', 0)} "
             f"done={st.get('epoch_completed', True)} best_psnr={st.get('best_psnr', -1):.3f}"
         )
     except Exception as exc:
-        print(f"  -> {ckpt_path.name}: unreadable ({exc})")
+        print(f"  -> {rel_name}: unreadable ({exc})")
 print("----------------------------------------------------------------------")
 PY
 
 if [ "${RESTORE_ONLY}" -eq 1 ]; then
-    rm -f "${LOCAL_ROOT}/logs/auto_pipeline.enabled"
+    rm -f "${LOCAL_ROOT}/logs/auto_pipeline.enabled" "${LOCAL_ROOT}/logs/v3_pipeline.enabled"
     echo "[Done] 仅恢复模式 (--restore-only) 已就绪，未启动训练流水线。"
     exit 0
 fi
 
-# 7. Launch autonomous full pipeline (resumes ingestion / Stage 3 / Stage 4 / Stage 5-7)
-mkdir -p "${LOCAL_ROOT}/logs"
-rm -f "${LOCAL_ROOT}/logs/pipeline_all_done.flag"
-touch "${LOCAL_ROOT}/logs/auto_pipeline.enabled"
-if pgrep -f "[p]ython3.*scripts/auto_full_pipeline.py" >/dev/null 2>&1; then
-    echo "[Skip] auto_full_pipeline.py 已在运行 (PID: $(pgrep -f '[p]ython3.*scripts/auto_full_pipeline.py' | tr '\n' ' '))."
+# 7. Launch autonomous V3 full-scale pipeline (resumes all stages cleanly)
+mkdir -p "${LOCAL_ROOT}/logs/v3"
+rm -f "${LOCAL_ROOT}/logs/pipeline_all_done.flag" "${LOCAL_ROOT}/logs/v3_pipeline_all_done.flag" "${LOCAL_ROOT}/logs/auto_pipeline.enabled"
+touch "${LOCAL_ROOT}/logs/v3_pipeline.enabled"
+if pgrep -f "[p]ython3.*scripts/run_v3_graduation_pipeline.py" >/dev/null 2>&1; then
+    echo "[Skip] run_v3_graduation_pipeline.py 已在运行 (PID: $(pgrep -f '[p]ython3.*scripts/run_v3_graduation_pipeline.py' | tr '\n' ' '))."
 else
-    setsid -f bash -c "cd '${LOCAL_ROOT}' && PYTHONPATH='${LOCAL_ROOT}' python3 -u scripts/auto_full_pipeline.py >> logs/auto_pipeline.log 2>&1" </dev/null >/dev/null 2>&1
+    setsid -f bash -c "cd '${LOCAL_ROOT}' && PYTHONPATH='${LOCAL_ROOT}' PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' python3 -u scripts/run_v3_graduation_pipeline.py --mode formal >> logs/v3/v3_formal_pipeline.log 2>&1" </dev/null >/dev/null 2>&1
     sleep 3
-    if pgrep -f "[p]ython3.*scripts/auto_full_pipeline.py" >/dev/null 2>&1; then
-        echo "[Launched] auto_full_pipeline.py 已后台启动 (PID: $(pgrep -f '[p]ython3.*scripts/auto_full_pipeline.py' | tr '\n' ' '))."
+    if pgrep -f "[p]ython3.*scripts/run_v3_graduation_pipeline.py" >/dev/null 2>&1; then
+        echo "[Launched] V3 全量流水线 (run_v3_graduation_pipeline.py --mode formal) 已后台启动 (PID: $(pgrep -f '[p]ython3.*scripts/run_v3_graduation_pipeline.py' | tr '\n' ' '))."
     else
-        echo "[ERROR] auto_full_pipeline.py 启动失败，请检查 ${LOCAL_ROOT}/logs/auto_pipeline.log"
+        echo "[ERROR] run_v3_graduation_pipeline.py 启动失败，请检查 ${LOCAL_ROOT}/logs/v3/v3_formal_pipeline.log"
         exit 1
     fi
 fi
 
 echo "Monitor command:"
-echo "  tail -f ${LOCAL_ROOT}/logs/auto_pipeline.log"
+echo "  tail -f ${LOCAL_ROOT}/logs/v3/v3_formal_pipeline.log"

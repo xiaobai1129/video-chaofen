@@ -216,6 +216,22 @@ def test_v3_losses_data_and_compile() -> None:
         y_c = m_c(torch.rand(1, 1, 32, 32), torch.rand(1, 7))
         assert y_c.shape == (1, 1, 64, 64)
 
+        if torch.cuda.is_available():
+            dev = torch.device("cuda")
+            x_cu = torch.rand(4, 1, 32, 32, device=dev)
+            pr_cu = torch.rand(4, 7, device=dev)
+            d4_cu = torch.tensor([0, 3, 5, 7], device=dev, dtype=torch.long)
+            for tier in ("L",):
+                m_eager = ClientSRNet(tier=tier, scale=2.0, use_prior=True, arch_version="v3").to(dev).eval()
+                m_comp = torch.compile(m_eager, mode="default")
+                for qat_flag in (False, True):
+                    with torch.no_grad():
+                        y_e = m_eager(x_cu, pr_cu, qat_fp16=qat_flag, d4_op=d4_cu)
+                        y_k = m_comp(x_cu, pr_cu, qat_fp16=qat_flag, d4_op=d4_cu)
+                    err = float((y_e - y_k).abs().max().item())
+                    tol = 1e-3 if qat_flag else 1e-4
+                    assert err < tol, f"CUDA compile D4 mismatch tier={tier} qat={qat_flag}: err={err}"
+
     print("[PASS] test_v3_losses_data_and_compile")
 
 
