@@ -1,0 +1,175 @@
+{
+  "exported": [
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_L_540p_noprior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_L_540p_noprior_best_deploy.pt",
+      "tier": "L",
+      "scale": 2.0,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 18278,
+        "params_k": 18.28,
+        "gmacs": 1.568
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 0.0,
+      "fp16_vs_fp32_psnr": 62.84,
+      "baked_fp16_vs_fp32_psnr": 62.85
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_L_540p_prior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_L_540p_prior_best_deploy.pt",
+      "tier": "L",
+      "scale": 2.0,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 70846,
+        "params_k": 70.85,
+        "gmacs": 1.568
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 2.384185791015625e-07,
+      "fp16_vs_fp32_psnr": 62.58,
+      "baked_fp16_vs_fp32_psnr": 62.7
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_L_720p_noprior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_L_720p_noprior_best_deploy.pt",
+      "tier": "L",
+      "scale": 1.5,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 17263,
+        "params_k": 17.26,
+        "gmacs": 2.555
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 0.0,
+      "fp16_vs_fp32_psnr": 62.55,
+      "baked_fp16_vs_fp32_psnr": 62.55
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_L_720p_prior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_L_720p_prior_best_deploy.pt",
+      "tier": "L",
+      "scale": 1.5,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 65533,
+        "params_k": 65.53,
+        "gmacs": 2.555
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 1.6391277313232422e-07,
+      "fp16_vs_fp32_psnr": 62.48,
+      "baked_fp16_vs_fp32_psnr": 62.51
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_P_540p_prior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_P_540p_prior_best_deploy.pt",
+      "tier": "P",
+      "scale": 2.0,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 205373,
+        "params_k": 205.37,
+        "gmacs": 23.907
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 1.1920928955078125e-07,
+      "fp16_vs_fp32_psnr": 62.85,
+      "baked_fp16_vs_fp32_psnr": 62.83
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_P_720p_prior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_P_720p_prior_best_deploy.pt",
+      "tier": "P",
+      "scale": 1.5,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 135976,
+        "params_k": 135.98,
+        "gmacs": 23.855
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 6.556510925292969e-07,
+      "fp16_vs_fp32_psnr": 61.9,
+      "baked_fp16_vs_fp32_psnr": 63.05
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_S_540p_noprior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_S_540p_noprior_best_deploy.pt",
+      "tier": "S",
+      "scale": 2.0,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 42469,
+        "params_k": 42.47,
+        "gmacs": 5.225
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 0.0,
+      "fp16_vs_fp32_psnr": 62.78,
+      "baked_fp16_vs_fp32_psnr": 62.78
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_S_540p_prior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_S_540p_prior_best_deploy.pt",
+      "tier": "S",
+      "scale": 2.0,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 140785,
+        "params_k": 140.78,
+        "gmacs": 5.225
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 1.7881393432617188e-07,
+      "fp16_vs_fp32_psnr": 62.61,
+      "baked_fp16_vs_fp32_psnr": 62.75
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_S_720p_noprior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_S_720p_noprior_best_deploy.pt",
+      "tier": "S",
+      "scale": 1.5,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 30566,
+        "params_k": 30.57,
+        "gmacs": 6.619
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 0.0,
+      "fp16_vs_fp32_psnr": 62.47,
+      "baked_fp16_vs_fp32_psnr": 62.47
+    },
+    {
+      "source_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_S_720p_prior_best.pt",
+      "deploy_ckpt": "/root/workspace/video-chaofen/outputs/pilot_v3/exported/client_S_720p_prior_best_deploy.pt",
+      "tier": "S",
+      "scale": 1.5,
+      "arch_version": "v3",
+      "prior_dim": 7,
+      "stats": {
+        "params": 100056,
+        "params_k": 100.06,
+        "gmacs": 6.619
+      },
+      "fold_max_abs_err": 0.0,
+      "prior_bake_max_abs_err": 1.7881393432617188e-07,
+      "fp16_vs_fp32_psnr": 62.34,
+      "baked_fp16_vs_fp32_psnr": 62.4
+    }
+  ],
+  "errors": []
+}

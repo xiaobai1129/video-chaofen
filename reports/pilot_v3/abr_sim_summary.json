@@ -1,0 +1,114 @@
+{
+  "num_traces": 100,
+  "mode": "3bucket_multitier",
+  "vmaf_cap": 88.0,
+  "ladder_source": "/root/workspace/video-chaofen/reports/pilot_v3/empirical_sr_ladder.json",
+  "standard_abr": {
+    "mb_per_min": 14.634,
+    "avg_vmaf_neg": 78.39,
+    "rebuf_ratio_pct": 1.024
+  },
+  "sr_aware_abr": {
+    "mb_per_min": 14.634,
+    "avg_vmaf_neg": 78.45,
+    "rebuf_ratio_pct": 1.024
+  },
+  "cdn_bytes_saving_pct": 0.0,
+  "by_bucket": {
+    "Easy": {
+      "traffic_weight": 0.35,
+      "std_mb_per_min": 14.634,
+      "sr_mb_per_min": 14.634,
+      "std_avg_vmaf_neg": 81.88,
+      "sr_avg_vmaf_neg": 81.91,
+      "cdn_bytes_saving_pct": 0.0,
+      "tiers": {
+        "L": {
+          "mb_per_min": 14.634,
+          "avg_vmaf_neg": 81.94,
+          "saving_vs_std_pct": 0.0
+        },
+        "S": {
+          "mb_per_min": 14.634,
+          "avg_vmaf_neg": 81.88,
+          "saving_vs_std_pct": 0.0
+        },
+        "P": {
+          "mb_per_min": 14.634,
+          "avg_vmaf_neg": 81.95,
+          "saving_vs_std_pct": 0.0
+        }
+      }
+    },
+    "Medium": {
+      "traffic_weight": 0.45,
+      "std_mb_per_min": 14.634,
+      "sr_mb_per_min": 14.634,
+      "std_avg_vmaf_neg": 78.26,
+      "sr_avg_vmaf_neg": 78.28,
+      "cdn_bytes_saving_pct": 0.0,
+      "tiers": {
+        "L": {
+          "mb_per_min": 14.634,
+          "avg_vmaf_neg": 78.26,
+          "saving_vs_std_pct": 0.0
+        },
+        "S": {
+          "mb_per_min": 14.634,
+          "avg_vmaf_neg": 78.26,
+          "saving_vs_std_pct": 0.0
+        },
+        "P": {
+          "mb_per_min": 14.634,
+          "avg_vmaf_neg": 78.37,
+          "saving_vs_std_pct": 0.0
+        }
+      }
+    },
+    "Hard": {
+      "traffic_weight": 0.2,
+      "std_mb_per_min": 14.634,
+      "sr_mb_per_min": 14.634,
+      "std_avg_vmaf_neg": 72.58,
+      "sr_avg_vmaf_neg": 72.79,
+      "cdn_bytes_saving_pct": 0.0,
+      "tiers": {
+        "L": {
+          "mb_per_min": 14.634,
+          "avg_vmaf_neg": 72.62,
+          "saving_vs_std_pct": 0.0
+        },
+        "S": {
+          "mb_per_min": 14.634,
+          "avg_vmaf_neg": 72.9,
+          "saving_vs_std_pct": 0.0
+        },
+        "P": {
+          "mb_per_min": 14.634,
+          "avg_vmaf_neg": 72.72,
+          "saving_vs_std_pct": 0.0
+        }
+      }
+    }
+  },
+  "by_tier": {
+    "L": {
+      "device_weight": 0.25,
+      "mb_per_min": 14.634,
+      "avg_vmaf_neg": 78.42,
+      "cdn_bytes_saving_pct": 0.0
+    },
+    "S": {
+      "device_weight": 0.55,
+      "mb_per_min": 14.634,
+      "avg_vmaf_neg": 78.45,
+      "cdn_bytes_saving_pct": 0.0
+    },
+    "P": {
+      "device_weight": 0.2,
+      "mb_per_min": 14.634,
+      "avg_vmaf_neg": 78.49,
+      "cdn_bytes_saving_pct": 0.0
+    }
+  }
+}

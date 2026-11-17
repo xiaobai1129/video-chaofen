@@ -16,7 +16,7 @@ from typing import Sequence
 import numpy as np
 import torch
 import torch.nn.functional as F
-from scipy.interpolate import PchipInterpolator
+from scipy.interpolate import Akima1DInterpolator, PchipInterpolator
 
 
 PROJECT_ROOT = Path("/root/workspace/video-chaofen")
@@ -75,6 +75,7 @@ def run_vmaf_y4m(
             "-b", "8",
             "--model", f"path={VMAF_MODEL_STD}:name=vmaf",
             "--model", f"path={VMAF_MODEL_NEG}:name=vmaf_neg",
+            "--model", f"path={VMAF_MODEL_STD}:name=vmaf_phone:enable_transform=true",
             "--threads", str(threads),
             "--json",
             "-o", str(out_json),
@@ -85,6 +86,7 @@ def run_vmaf_y4m(
         return {
             "vmaf": float(pooled.get("vmaf", {}).get("mean", 0.0)),
             "vmaf_neg": float(pooled.get("vmaf_neg", {}).get("mean", 0.0)),
+            "vmaf_phone": float(pooled.get("vmaf_phone", {}).get("mean", 0.0)),
         }
 
 
@@ -119,29 +121,24 @@ def compute_e_temporal(
     return float(err.item())
 
 
-def compute_pchip_bdrate(
+def _compute_bdrate_impl(
     rate_anchor: Sequence[float],
     qual_anchor: Sequence[float],
     rate_test: Sequence[float],
     qual_test: Sequence[float],
+    use_akima: bool,
 ) -> dict[str, float | bool | None]:
-    """Compute BD-rate (%) using PCHIP interpolation over the strict common quality interval.
-
-    Returns negative values when test saves bitrate at equal quality.
-    Refuses extrapolation: returns valid=False if common interval is empty or <2 samples.
-    """
+    """Compute BD-rate (%) over the strict common quality interval without extrapolation."""
     ra = np.asarray(rate_anchor, dtype=np.float64)
     qa = np.asarray(qual_anchor, dtype=np.float64)
     rt = np.asarray(rate_test, dtype=np.float64)
     qt = np.asarray(qual_test, dtype=np.float64)
 
-    # Sort by quality ascending and enforce strict monotonicity for PCHIP
     ord_a = np.argsort(qa)
     qa, ra = qa[ord_a], ra[ord_a]
     ord_t = np.argsort(qt)
     qt, rt = qt[ord_t], rt[ord_t]
 
-    # Deduplicate / keep strictly increasing quality points
     keep_a = np.concatenate(([True], np.diff(qa) > 1e-6))
     qa, ra = qa[keep_a], ra[keep_a]
     keep_t = np.concatenate(([True], np.diff(qt) > 1e-6))
@@ -155,13 +152,15 @@ def compute_pchip_bdrate(
     if q_max <= q_min + 1e-6:
         return {"valid": False, "bd_rate_pct": None, "q_min": q_min, "q_max": q_max}
 
-    pchip_a = PchipInterpolator(qa, np.log(ra), extrapolate=False)
-    pchip_t = PchipInterpolator(qt, np.log(rt), extrapolate=False)
-
     grid = np.linspace(q_min, q_max, 500)
-    int_a = np.trapezoid(pchip_a(grid), grid)
-    int_t = np.trapezoid(pchip_t(grid), grid)
-    avg_diff = (int_t - int_a) / (q_max - q_min)
+    if use_akima:
+        interp_a = Akima1DInterpolator(qa, np.log(ra), extrapolate=False)(grid) if len(qa) >= 3 else np.interp(grid, qa, np.log(ra))
+        interp_t = Akima1DInterpolator(qt, np.log(rt), extrapolate=False)(grid) if len(qt) >= 3 else np.interp(grid, qt, np.log(rt))
+    else:
+        interp_a = PchipInterpolator(qa, np.log(ra), extrapolate=False)(grid)
+        interp_t = PchipInterpolator(qt, np.log(rt), extrapolate=False)(grid)
+
+    avg_diff = (np.trapezoid(interp_t, grid) - np.trapezoid(interp_a, grid)) / (q_max - q_min)
     bd_rate = float((np.exp(avg_diff) - 1.0) * 100.0)
     return {
         "valid": True,
@@ -169,3 +168,23 @@ def compute_pchip_bdrate(
         "q_min": round(q_min, 4),
         "q_max": round(q_max, 4),
     }
+
+
+def compute_pchip_bdrate(
+    rate_anchor: Sequence[float],
+    qual_anchor: Sequence[float],
+    rate_test: Sequence[float],
+    qual_test: Sequence[float],
+) -> dict[str, float | bool | None]:
+    """Compute BD-rate (%) using PCHIP interpolation over the strict common quality interval."""
+    return _compute_bdrate_impl(rate_anchor, qual_anchor, rate_test, qual_test, use_akima=False)
+
+
+def compute_akima_bdrate(
+    rate_anchor: Sequence[float],
+    qual_anchor: Sequence[float],
+    rate_test: Sequence[float],
+    qual_test: Sequence[float],
+) -> dict[str, float | bool | None]:
+    """Compute Akima-interpolated BD-rate (%) over the strict common quality interval (linear if len==2)."""
+    return _compute_bdrate_impl(rate_anchor, qual_anchor, rate_test, qual_test, use_akima=True)

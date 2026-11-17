@@ -1,0 +1,75 @@
+{
+  "track": "sidecar_track",
+  "sr_ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/client_S_540p_prior_best.pt",
+  "arch_version": "v3",
+  "clip_path": "/root/workspace/video-chaofen/dataset/y_cache/gt_synth_screen_val_120.pt",
+  "seg_dur_s": 2.0,
+  "steps": 20,
+  "bitrate_accounting": "total_kbps = es_bitrate_kbps + (sidecar_bytes * 8 / seg_dur_s / 1000)",
+  "bdrate_sidecar_vs_zeroshot_vmaf_neg": {
+    "valid": true,
+    "bd_rate_pct": 2.901,
+    "q_min": 65.015,
+    "q_max": 80.705
+  },
+  "bdrate_sidecar_vs_lanczos_vmaf_neg": {
+    "valid": true,
+    "bd_rate_pct": 4.078,
+    "q_min": 65.01,
+    "q_max": 80.705
+  },
+  "points": [
+    {
+      "crf": 22,
+      "es_bitrate_kbps": 868.05,
+      "sidecar_bytes": 218,
+      "sidecar_kbps": 0.872,
+      "total_kbps": 868.92,
+      "lanc_psnr": 32.6682,
+      "zero_shot_psnr": 31.083,
+      "sidecar_psnr": 30.8309,
+      "lanc_vmaf_neg": 81.804,
+      "zero_shot_vmaf_neg": 81.204,
+      "sidecar_vmaf_neg": 80.705
+    },
+    {
+      "crf": 26,
+      "es_bitrate_kbps": 660.75,
+      "sidecar_bytes": 218,
+      "sidecar_kbps": 0.872,
+      "total_kbps": 661.62,
+      "lanc_psnr": 32.3867,
+      "zero_shot_psnr": 30.5829,
+      "sidecar_psnr": 30.0765,
+      "lanc_vmaf_neg": 78.977,
+      "zero_shot_vmaf_neg": 78.349,
+      "sidecar_vmaf_neg": 77.478
+    },
+    {
+      "crf": 30,
+      "es_bitrate_kbps": 478.47,
+      "sidecar_bytes": 218,
+      "sidecar_kbps": 0.872,
+      "total_kbps": 479.34,
+      "lanc_psnr": 31.7903,
+      "zero_shot_psnr": 29.523,
+      "sidecar_psnr": 29.506,
+      "lanc_vmaf_neg": 73.764,
+      "zero_shot_vmaf_neg": 73.759,
+      "sidecar_vmaf_neg": 73.426
+    },
+    {
+      "crf": 34,
+      "es_bitrate_kbps": 349.44,
+      "sidecar_bytes": 218,
+      "sidecar_kbps": 0.872,
+      "total_kbps": 350.31,
+      "lanc_psnr": 30.7614,
+      "zero_shot_psnr": 28.3753,
+      "sidecar_psnr": 30.2931,
+      "lanc_vmaf_neg": 65.01,
+      "zero_shot_vmaf_neg": 65.015,
+      "sidecar_vmaf_neg": 64.969
+    }
+  ]
+}

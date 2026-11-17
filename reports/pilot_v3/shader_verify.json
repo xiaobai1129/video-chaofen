@@ -1,0 +1,138 @@
+{
+  "gl_version": "OpenGL ES 3.2 Mesa 25.2.8-0ubuntu0.24.04.4",
+  "gl_vendor": "Mesa",
+  "gl_renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+  "shader": "/root/workspace/video-chaofen/client_sdk/shaders/client_sr_v3.comp",
+  "verified": [
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_L_540p_noprior.bin",
+      "tier": "L",
+      "scale": 2.0,
+      "use_prior": false,
+      "patch_lr": 64,
+      "patch_sr": [
+        128,
+        128
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 74.37,
+      "max_abs_err": 0.000739
+    },
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_L_540p_prior.bin",
+      "tier": "L",
+      "scale": 2.0,
+      "use_prior": true,
+      "patch_lr": 64,
+      "patch_sr": [
+        128,
+        128
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 74.91,
+      "max_abs_err": 0.000728
+    },
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_L_720p_noprior.bin",
+      "tier": "L",
+      "scale": 1.5,
+      "use_prior": false,
+      "patch_lr": 64,
+      "patch_sr": [
+        96,
+        96
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 73.76,
+      "max_abs_err": 0.000745
+    },
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_L_720p_prior.bin",
+      "tier": "L",
+      "scale": 1.5,
+      "use_prior": true,
+      "patch_lr": 64,
+      "patch_sr": [
+        96,
+        96
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 73.83,
+      "max_abs_err": 0.000781
+    },
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_P_540p_prior.bin",
+      "tier": "P",
+      "scale": 2.0,
+      "use_prior": true,
+      "patch_lr": 64,
+      "patch_sr": [
+        128,
+        128
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 74.28,
+      "max_abs_err": 0.000756
+    },
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_P_720p_prior.bin",
+      "tier": "P",
+      "scale": 1.5,
+      "use_prior": true,
+      "patch_lr": 64,
+      "patch_sr": [
+        96,
+        96
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 75.29,
+      "max_abs_err": 0.000789
+    },
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_S_540p_noprior.bin",
+      "tier": "S",
+      "scale": 2.0,
+      "use_prior": false,
+      "patch_lr": 64,
+      "patch_sr": [
+        128,
+        128
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 74.35,
+      "max_abs_err": 0.000742
+    },
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_S_540p_prior.bin",
+      "tier": "S",
+      "scale": 2.0,
+      "use_prior": true,
+      "patch_lr": 64,
+      "patch_sr": [
+        128,
+        128
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 74.48,
+      "max_abs_err": 0.000785
+    },
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_S_720p_noprior.bin",
+      "tier": "S",
+      "scale": 1.5,
+      "use_prior": false,
+      "patch_lr": 64,
+      "patch_sr": [
+        96,
+        96
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 73.71,
+      "max_abs_err": 0.000762
+    },
+    {
+      "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_S_720p_prior.bin",
+      "tier": "S",
+      "scale": 1.5,
+      "use_prior": true,
+      "patch_lr": 64,
+      "patch_sr": [
+        96,
+        96
+      ],
+      "gles_vs_pytorch_fp16_psnr_db": 73.9,
+      "max_abs_err": 0.000752
+    }
+  ]
+}

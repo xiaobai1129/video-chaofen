@@ -1,0 +1,14 @@
+{
+  "ckpt": "/root/workspace/video-chaofen/checkpoints/pilot_v3/chroma_S_720p_best.pt",
+  "blob": {
+    "out_bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/chroma_S_720p.bin",
+    "size_kb": 22.8,
+    "num_tensors": 9
+  },
+  "metrics": {
+    "psnr_u": 38.335,
+    "psnr_v": 38.5034,
+    "bicubic_psnr_u": 40.5927,
+    "bicubic_psnr_v": 40.5326
+  }
+}

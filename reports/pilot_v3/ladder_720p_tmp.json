@@ -1,0 +1,344 @@
+{
+  "source_report": "/root/workspace/video-chaofen/reports/pilot_v3/eval_720p_bdrate.json",
+  "companion_720p_report": null,
+  "primary_model_540p": "client_S_720p_noprior",
+  "measured_540p_vmaf_neg_all": 76.448,
+  "measured_540p_delta_vs_lanczos_all": 0.153,
+  "measured_540p_crf22_vmaf_neg": 89.205,
+  "measured_540p_crf26_vmaf_neg": 82.526,
+  "std_ladder": [
+    {
+      "name": "360p",
+      "bitrate_kbps": 500.0,
+      "eff_vmaf_neg": 62.0
+    },
+    {
+      "name": "540p",
+      "bitrate_kbps": 1100.0,
+      "eff_vmaf_neg": 74.0
+    },
+    {
+      "name": "720p",
+      "bitrate_kbps": 2200.0,
+      "eff_vmaf_neg": 83.5
+    },
+    {
+      "name": "1080p",
+      "bitrate_kbps": 4500.0,
+      "eff_vmaf_neg": 91.5
+    }
+  ],
+  "sr_ladder": [
+    {
+      "name": "360p",
+      "bitrate_kbps": 500.0,
+      "eff_vmaf_neg": 62.0
+    },
+    {
+      "name": "540p+SR",
+      "bitrate_kbps": 1100.0,
+      "eff_vmaf_neg": 74.15
+    },
+    {
+      "name": "720p+SR",
+      "bitrate_kbps": 2200.0,
+      "eff_vmaf_neg": 83.5
+    },
+    {
+      "name": "1080p",
+      "bitrate_kbps": 4500.0,
+      "eff_vmaf_neg": 91.5
+    }
+  ],
+  "bucket_ladders": {
+    "Easy": {
+      "traffic_weight": 0.35,
+      "clips": [
+        "synth_screen_val"
+      ],
+      "std_ladder": [
+        {
+          "name": "360p",
+          "bitrate_kbps": 500.0,
+          "eff_vmaf_neg": 67.0
+        },
+        {
+          "name": "540p",
+          "bitrate_kbps": 1100.0,
+          "eff_vmaf_neg": 79.0
+        },
+        {
+          "name": "720p",
+          "bitrate_kbps": 2200.0,
+          "eff_vmaf_neg": 86.5
+        },
+        {
+          "name": "1080p",
+          "bitrate_kbps": 4500.0,
+          "eff_vmaf_neg": 93.0
+        }
+      ],
+      "tiers": {
+        "L": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 67.0
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 79.0
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 86.7
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 93.0
+          }
+        ],
+        "S": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 67.0
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 79.0
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 86.5
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 93.0
+          }
+        ],
+        "P": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 67.0
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 79.0
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 86.5
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 93.0
+          }
+        ]
+      }
+    },
+    "Medium": {
+      "traffic_weight": 0.45,
+      "clips": [
+        "xiph_life",
+        "xiph_tractor"
+      ],
+      "std_ladder": [
+        {
+          "name": "360p",
+          "bitrate_kbps": 500.0,
+          "eff_vmaf_neg": 62.0
+        },
+        {
+          "name": "540p",
+          "bitrate_kbps": 1100.0,
+          "eff_vmaf_neg": 74.0
+        },
+        {
+          "name": "720p",
+          "bitrate_kbps": 2200.0,
+          "eff_vmaf_neg": 83.5
+        },
+        {
+          "name": "1080p",
+          "bitrate_kbps": 4500.0,
+          "eff_vmaf_neg": 91.5
+        }
+      ],
+      "tiers": {
+        "L": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 62.0
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 74.0
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 83.5
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 91.5
+          }
+        ],
+        "S": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 62.0
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 74.0
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 83.5
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 91.5
+          }
+        ],
+        "P": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 62.0
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 74.0
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 83.5
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 91.5
+          }
+        ]
+      }
+    },
+    "Hard": {
+      "traffic_weight": 0.2,
+      "clips": [
+        "xiph_park_joy"
+      ],
+      "std_ladder": [
+        {
+          "name": "360p",
+          "bitrate_kbps": 500.0,
+          "eff_vmaf_neg": 55.0
+        },
+        {
+          "name": "540p",
+          "bitrate_kbps": 1100.0,
+          "eff_vmaf_neg": 67.0
+        },
+        {
+          "name": "720p",
+          "bitrate_kbps": 2200.0,
+          "eff_vmaf_neg": 78.0
+        },
+        {
+          "name": "1080p",
+          "bitrate_kbps": 4500.0,
+          "eff_vmaf_neg": 88.5
+        }
+      ],
+      "tiers": {
+        "L": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 55.0
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 67.0
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 78.12
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 88.5
+          }
+        ],
+        "S": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 55.0
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 67.0
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 78.67
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 88.5
+          }
+        ],
+        "P": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 55.0
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 67.0
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 78.0
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 88.5
+          }
+        ]
+      }
+    }
+  }
+}

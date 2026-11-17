@@ -110,6 +110,17 @@ def generate_synthetic_traces(num_traces: int = 50, length_s: int = 120, seed: i
     return traces
 
 
+TIER_WEIGHTS = {"L": 0.25, "S": 0.55, "P": 0.20}
+
+
+def _agg_sim(results: list[dict[str, float]]) -> dict[str, float]:
+    return {
+        "mb_per_min": float(np.mean([r["mb_per_min"] for r in results])),
+        "avg_vmaf_neg": float(np.mean([r["avg_vmaf_neg"] for r in results])),
+        "rebuf_ratio_pct": float(np.mean([r["rebuf_ratio_pct"] for r in results])),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Stage 7 SR-aware ABR trace simulation")
     parser.add_argument("--vmaf-cap", type=float, default=88.0)
@@ -125,35 +136,137 @@ def main() -> None:
     std_ladder = DEFAULT_STD_LADDER
     sr_ladder = DEFAULT_SR_LADDER
     ladder_source = "default_static_ladder"
+    bucket_ladders = None
     if args.ladder_json and args.ladder_json.is_file():
         l_data = json.loads(args.ladder_json.read_text(encoding="utf-8"))
         if l_data.get("std_ladder") and l_data.get("sr_ladder"):
             std_ladder = [LadderRung(**r) for r in l_data["std_ladder"]]
             sr_ladder = [LadderRung(**r) for r in l_data["sr_ladder"]]
             ladder_source = str(args.ladder_json)
+        if l_data.get("bucket_ladders"):
+            bucket_ladders = l_data["bucket_ladders"]
 
     traces = generate_synthetic_traces(num_traces=100)
-    std_res = [simulate_session(tr, std_ladder, vmaf_cap=None) for tr in traces]
-    sr_res = [simulate_session(tr, sr_ladder, vmaf_cap=args.vmaf_cap) for tr in traces]
 
-    std_mb = float(np.mean([r["mb_per_min"] for r in std_res]))
-    sr_mb = float(np.mean([r["mb_per_min"] for r in sr_res]))
-    summary = {
-        "num_traces": len(traces),
-        "vmaf_cap": args.vmaf_cap,
-        "ladder_source": ladder_source,
-        "standard_abr": {
-            "mb_per_min": round(std_mb, 3),
-            "avg_vmaf_neg": round(float(np.mean([r["avg_vmaf_neg"] for r in std_res])), 2),
-            "rebuf_ratio_pct": round(float(np.mean([r["rebuf_ratio_pct"] for r in std_res])), 3),
-        },
-        "sr_aware_abr": {
-            "mb_per_min": round(sr_mb, 3),
-            "avg_vmaf_neg": round(float(np.mean([r["avg_vmaf_neg"] for r in sr_res])), 2),
-            "rebuf_ratio_pct": round(float(np.mean([r["rebuf_ratio_pct"] for r in sr_res])), 3),
-        },
-        "cdn_bytes_saving_pct": round(100.0 * (std_mb - sr_mb) / std_mb, 2),
-    }
+    if bucket_ladders:
+        by_bucket: dict[str, Any] = {}
+        tier_accum: dict[str, list[tuple[float, dict[str, float]]]] = {t: [] for t in TIER_WEIGHTS}
+        std_mb_total = std_vmaf_total = std_reb_total = 0.0
+        sr_mb_total = sr_vmaf_total = sr_reb_total = 0.0
+        w_sum = 0.0
+
+        for b_name, b_data in bucket_ladders.items():
+            bw = float(b_data.get("traffic_weight", 1.0 / max(1, len(bucket_ladders))))
+            w_sum += bw
+            b_std = [LadderRung(**r) for r in b_data["std_ladder"]]
+            b_std_agg = _agg_sim([simulate_session(tr, b_std, vmaf_cap=None) for tr in traces])
+
+            std_mb_total += bw * b_std_agg["mb_per_min"]
+            std_vmaf_total += bw * b_std_agg["avg_vmaf_neg"]
+            std_reb_total += bw * b_std_agg["rebuf_ratio_pct"]
+
+            b_sr_mb = b_sr_vmaf = b_sr_reb = 0.0
+            t_map = b_data.get("tiers", {})
+            tw_sum = 0.0
+            b_tiers_out: dict[str, Any] = {}
+            for tier, tw in TIER_WEIGHTS.items():
+                if tier not in t_map:
+                    continue
+                tw_sum += tw
+                t_ladder = [LadderRung(**r) for r in t_map[tier]]
+                t_agg = _agg_sim([simulate_session(tr, t_ladder, vmaf_cap=args.vmaf_cap) for tr in traces])
+                b_sr_mb += tw * t_agg["mb_per_min"]
+                b_sr_vmaf += tw * t_agg["avg_vmaf_neg"]
+                b_sr_reb += tw * t_agg["rebuf_ratio_pct"]
+                tier_accum[tier].append((bw, t_agg))
+                b_tiers_out[tier] = {
+                    "mb_per_min": round(t_agg["mb_per_min"], 3),
+                    "avg_vmaf_neg": round(t_agg["avg_vmaf_neg"], 2),
+                    "saving_vs_std_pct": round(100.0 * (b_std_agg["mb_per_min"] - t_agg["mb_per_min"]) / b_std_agg["mb_per_min"], 2),
+                }
+
+            if tw_sum > 0:
+                b_sr_mb /= tw_sum
+                b_sr_vmaf /= tw_sum
+                b_sr_reb /= tw_sum
+            sr_mb_total += bw * b_sr_mb
+            sr_vmaf_total += bw * b_sr_vmaf
+            sr_reb_total += bw * b_sr_reb
+
+            by_bucket[b_name] = {
+                "traffic_weight": bw,
+                "std_mb_per_min": round(b_std_agg["mb_per_min"], 3),
+                "sr_mb_per_min": round(b_sr_mb, 3),
+                "std_avg_vmaf_neg": round(b_std_agg["avg_vmaf_neg"], 2),
+                "sr_avg_vmaf_neg": round(b_sr_vmaf, 2),
+                "cdn_bytes_saving_pct": round(100.0 * (b_std_agg["mb_per_min"] - b_sr_mb) / b_std_agg["mb_per_min"], 2),
+                "tiers": b_tiers_out,
+            }
+
+        std_mb = std_mb_total / max(w_sum, 1e-6)
+        sr_mb = sr_mb_total / max(w_sum, 1e-6)
+        std_vmaf = std_vmaf_total / max(w_sum, 1e-6)
+        sr_vmaf = sr_vmaf_total / max(w_sum, 1e-6)
+        std_reb = std_reb_total / max(w_sum, 1e-6)
+        sr_reb = sr_reb_total / max(w_sum, 1e-6)
+
+        by_tier = {}
+        for tier, items in tier_accum.items():
+            if not items:
+                continue
+            tw_b = sum(w for w, _ in items)
+            t_mb = sum(w * a["mb_per_min"] for w, a in items) / tw_b
+            t_vm = sum(w * a["avg_vmaf_neg"] for w, a in items) / tw_b
+            by_tier[tier] = {
+                "device_weight": TIER_WEIGHTS[tier],
+                "mb_per_min": round(t_mb, 3),
+                "avg_vmaf_neg": round(t_vm, 2),
+                "cdn_bytes_saving_pct": round(100.0 * (std_mb - t_mb) / std_mb, 2),
+            }
+
+        summary = {
+            "num_traces": len(traces),
+            "mode": "3bucket_multitier",
+            "vmaf_cap": args.vmaf_cap,
+            "ladder_source": ladder_source,
+            "standard_abr": {
+                "mb_per_min": round(std_mb, 3),
+                "avg_vmaf_neg": round(std_vmaf, 2),
+                "rebuf_ratio_pct": round(std_reb, 3),
+            },
+            "sr_aware_abr": {
+                "mb_per_min": round(sr_mb, 3),
+                "avg_vmaf_neg": round(sr_vmaf, 2),
+                "rebuf_ratio_pct": round(sr_reb, 3),
+            },
+            "cdn_bytes_saving_pct": round(100.0 * (std_mb - sr_mb) / std_mb, 2),
+            "by_bucket": by_bucket,
+            "by_tier": by_tier,
+        }
+    else:
+        std_res = [simulate_session(tr, std_ladder, vmaf_cap=None) for tr in traces]
+        sr_res = [simulate_session(tr, sr_ladder, vmaf_cap=args.vmaf_cap) for tr in traces]
+
+        std_mb = float(np.mean([r["mb_per_min"] for r in std_res]))
+        sr_mb = float(np.mean([r["mb_per_min"] for r in sr_res]))
+        summary = {
+            "num_traces": len(traces),
+            "mode": "single_ladder",
+            "vmaf_cap": args.vmaf_cap,
+            "ladder_source": ladder_source,
+            "standard_abr": {
+                "mb_per_min": round(std_mb, 3),
+                "avg_vmaf_neg": round(float(np.mean([r["avg_vmaf_neg"] for r in std_res])), 2),
+                "rebuf_ratio_pct": round(float(np.mean([r["rebuf_ratio_pct"] for r in std_res])), 3),
+            },
+            "sr_aware_abr": {
+                "mb_per_min": round(sr_mb, 3),
+                "avg_vmaf_neg": round(float(np.mean([r["avg_vmaf_neg"] for r in sr_res])), 2),
+                "rebuf_ratio_pct": round(float(np.mean([r["rebuf_ratio_pct"] for r in sr_res])), 3),
+            },
+            "cdn_bytes_saving_pct": round(100.0 * (std_mb - sr_mb) / std_mb, 2),
+        }
+
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
