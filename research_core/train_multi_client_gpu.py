@@ -509,7 +509,7 @@ class GPUResidentDataEngine:
         if self.device.type == "cuda":
             free_vram_gb = torch.cuda.mem_get_info(self.device)[0] / (1024.0**3)
 
-        if self.device.type == "cuda" and free_vram_gb >= val_gb + 22.0:
+        if self.device.type == "cuda" and (not self.raft_on_gpu) and free_vram_gb >= val_gb + 36.0:
             self.val_on_gpu = True
             self.val_tensors = {
                 "lr": lr_all.to(self.device),
@@ -1169,6 +1169,7 @@ def main() -> None:
     parser.add_argument("--clip-len", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=192)
     parser.add_argument("--p-micro-batch", type=int, default=96)
+    parser.add_argument("--grad-accum-chunk", type=int, default=32, help="Max clips per forward/backward sub-chunk within each student optimizer step")
     parser.add_argument("--lr-patch", type=int, default=192)
     parser.add_argument("--phase-c-patch", type=int, default=0, help="0 = auto (192 for v3, 256 for v2)")
     parser.add_argument("--phase-b-start", type=int, default=0, help="0 = auto (~30% of epochs)")
@@ -1210,6 +1211,11 @@ def main() -> None:
 
     teacher_path = args.teacher_ckpt if args.teacher_ckpt is not None else args.ta_ckpt
     teacher, teacher_is_mf, teacher_feat_ch = _load_shared_teacher(teacher_path, scale=scale, device=device)
+    if args.compile and hasattr(torch, "_dynamo"):
+        torch._dynamo.config.cache_size_limit = max(64, getattr(torch._dynamo.config, "cache_size_limit", 8))
+        if hasattr(torch._dynamo.config, "recompile_limit"):
+            torch._dynamo.config.recompile_limit = max(64, getattr(torch._dynamo.config, "recompile_limit", 8))
+
     if args.compile and teacher is not None and hasattr(torch, "compile"):
         teacher = torch.compile(teacher, mode="default")
 
@@ -1453,8 +1459,12 @@ def main() -> None:
                                     frame_rel_bits=rbits[c0:c1],
                                     return_feat=True,
                                 )
-                                t_chunks.append(ts)
-                                f_chunks.append(tf)
+                                if arch_v == "v3" and tf.shape[-2] % 2 == 0 and tf.shape[-1] % 2 == 0:
+                                    tf = F.avg_pool2d(tf.flatten(0, 1), kernel_size=2, stride=2).view(
+                                        c1 - c0, t_cur, -1, tf.shape[-2] // 2, tf.shape[-1] // 2
+                                    )
+                                t_chunks.append(ts.to(torch.bfloat16))
+                                f_chunks.append(tf.to(torch.bfloat16))
                             t_seq = torch.cat(t_chunks, dim=0)
                             t_feat = torch.cat(f_chunks, dim=0)
                         else:
@@ -1464,10 +1474,13 @@ def main() -> None:
                             t_frame_mb = 160
                             for f_off in range(0, b_cur * t_cur, t_frame_mb):
                                 ts, tf = teacher(lr_t_flat[f_off : f_off + t_frame_mb], pr_t_flat[f_off : f_off + t_frame_mb], return_feat=True)
-                                t_chunks.append(ts)
-                                f_chunks.append(tf)
+                                if arch_v == "v3" and tf.shape[-2] % 2 == 0 and tf.shape[-1] % 2 == 0:
+                                    tf = F.avg_pool2d(tf, kernel_size=2, stride=2)
+                                t_chunks.append(ts.to(torch.bfloat16))
+                                f_chunks.append(tf.to(torch.bfloat16))
                             t_seq = torch.cat(t_chunks, dim=0).view(b_cur, t_cur, 1, gt.shape[-2], gt.shape[-1])
-                            t_feat = torch.cat(f_chunks, dim=0).view(b_cur, t_cur, teacher_feat_ch, lr.shape[-2], lr.shape[-1])
+                            tf_h, tf_w = f_chunks[0].shape[-2], f_chunks[0].shape[-1]
+                            t_feat = torch.cat(f_chunks, dim=0).view(b_cur, t_cur, teacher_feat_ch, tf_h, tf_w)
 
                 for stu in active_this_epoch:
                     stu_skip = stu.resume_step_in_epoch if epoch == stu.start_epoch else 0
@@ -1479,76 +1492,92 @@ def main() -> None:
                     mb = min(b_cur, mb)
                     for s_off in range(0, b_cur, mb):
                         e_off = min(b_cur, s_off + mb)
-                        lr_sub = lr[s_off:e_off]
-                        gt_sub = gt[s_off:e_off]
                         b_sub = e_off - s_off
-                        pr_sub = prior_full[s_off:e_off] if stu.use_prior else None
+                        sub_mb = min(b_sub, max(1, args.grad_accum_chunk))
 
                         stu.optimizer.zero_grad(set_to_none=True)
-                        lr_flat = lr_sub.flatten(0, 1)
-                        pr_flat = pr_sub.unsqueeze(1).expand(-1, t_cur, -1).reshape(b_sub * t_cur, -1) if pr_sub is not None else None
-                        d4_flat = d4_batch[s_off:e_off].unsqueeze(1).expand(-1, t_cur).reshape(b_sub * t_cur) if d4_batch is not None else None
+                        # QP-adaptive perceptual annealing weight (Idea #307.2)
+                        if arch_v == "v3":
+                            qp_mean = prior_full[s_off:e_off, 0].float() * 51.0
+                            w_perc = float(((qp_mean - 18.0) / 14.0).clamp(0.20, 1.25).mean().item())
+                        else:
+                            w_perc = 1.0
 
-                        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                            if arch_v == "v3":
-                                pred_flat, stu_feat = stu.model(
-                                    lr_flat, pr_flat, qat_fp16=use_qat, d4_op=d4_flat, return_feat=True
-                                )
-                            else:
-                                pred_flat = stu.model(lr_flat, pr_flat)
-                                stu_feat = None
-                                if use_qat:
-                                    pred_flat = ste_fp16(pred_flat)
+                        accum_loss_val = 0.0
+                        for c_off in range(s_off, e_off, sub_mb):
+                            c_end = min(e_off, c_off + sub_mb)
+                            b_c = c_end - c_off
+                            chunk_w = float(b_c) / float(b_sub)
+                            lr_c = lr[c_off:c_end]
+                            gt_c = gt[c_off:c_end]
+                            pr_c = prior_full[c_off:c_end] if stu.use_prior else None
 
-                            pred_seq = pred_flat.view(b_sub, t_cur, 1, gt_sub.shape[-2], gt_sub.shape[-1])
-                            gt_flat = gt_sub.flatten(0, 1)
+                            lr_flat = lr_c.flatten(0, 1)
+                            pr_flat = pr_c.unsqueeze(1).expand(-1, t_cur, -1).reshape(b_c * t_cur, -1) if pr_c is not None else None
+                            d4_flat = d4_batch[c_off:c_end].unsqueeze(1).expand(-1, t_cur).reshape(b_c * t_cur) if d4_batch is not None else None
 
-                            if arch_v == "v3" and phase == "C":
-                                # Phase C: Pure L2 MSE + Strict-FP32 VIF-NEG (Idea #314)
-                                loss = F.mse_loss(pred_seq.float(), gt_sub.float()) * 10.0 + 0.10 * l_perc(pred_seq, gt_sub)
-                            else:
-                                loss = l_char(pred_seq, gt_sub)
-
-                            # QP-adaptive perceptual annealing weight (Idea #307.2)
-                            if arch_v == "v3":
-                                qp_mean = prior_full[s_off:e_off, 0].float() * 51.0
-                                w_perc = float(((qp_mean - 18.0) / 14.0).clamp(0.20, 1.25).mean().item())
-                            else:
-                                w_perc = 1.0
-
-                            if phase != "C" or arch_v == "v2":
-                                loss = loss + 0.05 * w_perc * l_fft(pred_flat, gt_flat)
-                                if t_seq is not None:
-                                    loss = loss + (0.35 if phase == "A" else 0.25) * l_whf(pred_seq, t_seq[s_off:e_off], gt_sub)
-
-                            if arch_v == "v3" and stu.proj_loss is not None and t_feat is not None and stu_feat is not None:
-                                tf_flat = t_feat[s_off:e_off].flatten(0, 1)
-                                loss = loss + (0.12 if phase == "A" else 0.06) * stu.proj_loss(stu_feat, tf_flat)
-
-                            if phase in ("B", "C") and flow is not None and mask is not None:
-                                edge_w = 0.06 if (arch_v == "v3" and phase == "C") else (0.10 * w_perc)
-                                loss = loss + edge_w * l_edge(pred_flat, gt_flat)
-                                if phase == "B" or arch_v == "v2":
-                                    loss = loss + (0.08 if arch_v == "v3" else 0.06) * l_perc(pred_seq, gt_sub)
+                            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                                 if arch_v == "v3":
-                                    with torch.no_grad():
-                                        bic_flat = F.interpolate(lr_flat.float(), size=gt_flat.shape[-2:], mode="bicubic", align_corners=False)
-                                    loss = loss + 0.50 * l_bic_hinge(pred_flat, bic_flat, gt_flat)
-                                preds_list = [pred_seq[:, i] for i in range(t_cur)]
-                                if arch_v == "v3" and teacher_is_mf and t_seq is not None:
-                                    loss = loss + 0.25 * l_mhtemp(preds_list, gt_sub, flow[s_off:e_off], mask[s_off:e_off], teacher_seq=t_seq[s_off:e_off], prior=prior_full[s_off:e_off])
+                                    pred_flat, stu_feat = stu.model(
+                                        lr_flat, pr_flat, qat_fp16=use_qat, d4_op=d4_flat, return_feat=True
+                                    )
                                 else:
-                                    loss = loss + 0.25 * l_mhtemp(preds_list, gt_sub, flow[s_off:e_off], mask[s_off:e_off])
+                                    pred_flat = stu.model(lr_flat, pr_flat)
+                                    stu_feat = None
+                                    if use_qat:
+                                        pred_flat = ste_fp16(pred_flat)
 
+                                pred_seq = pred_flat.view(b_c, t_cur, 1, gt_c.shape[-2], gt_c.shape[-1])
+                                gt_flat = gt_c.flatten(0, 1)
+
+                                if arch_v == "v3" and phase == "C":
+                                    # Phase C: Pure L2 MSE + Strict-FP32 VIF-NEG (Idea #314)
+                                    chunk_loss = F.mse_loss(pred_seq.float(), gt_c.float()) * 10.0 + 0.10 * l_perc(pred_seq, gt_c)
+                                else:
+                                    chunk_loss = l_char(pred_seq, gt_c)
+
+                                if phase != "C" or arch_v == "v2":
+                                    chunk_loss = chunk_loss + 0.05 * w_perc * l_fft(pred_flat, gt_flat)
+                                    if t_seq is not None:
+                                        chunk_loss = chunk_loss + (0.35 if phase == "A" else 0.25) * l_whf(pred_seq, t_seq[c_off:c_end], gt_c)
+
+                                if arch_v == "v3" and stu.proj_loss is not None and t_feat is not None and stu_feat is not None:
+                                    tf_flat = t_feat[c_off:c_end].flatten(0, 1)
+                                    chunk_loss = chunk_loss + (0.12 if phase == "A" else 0.06) * stu.proj_loss(stu_feat, tf_flat)
+
+                                if phase in ("B", "C") and flow is not None and mask is not None:
+                                    edge_w = 0.06 if (arch_v == "v3" and phase == "C") else (0.10 * w_perc)
+                                    chunk_loss = chunk_loss + edge_w * l_edge(pred_flat, gt_flat)
+                                    if phase == "B" or arch_v == "v2":
+                                        chunk_loss = chunk_loss + (0.08 if arch_v == "v3" else 0.06) * l_perc(pred_seq, gt_c)
+                                    if arch_v == "v3":
+                                        with torch.no_grad():
+                                            bic_flat = F.interpolate(lr_flat.float(), size=gt_flat.shape[-2:], mode="bicubic", align_corners=False)
+                                        chunk_loss = chunk_loss + 0.50 * l_bic_hinge(pred_flat, bic_flat, gt_flat)
+                                    preds_list = [pred_seq[:, i] for i in range(t_cur)]
+                                    if arch_v == "v3" and teacher_is_mf and t_seq is not None:
+                                        chunk_loss = chunk_loss + 0.25 * l_mhtemp(preds_list, gt_c, flow[c_off:c_end], mask[c_off:c_end], teacher_seq=t_seq[c_off:c_end], prior=prior_full[c_off:c_end])
+                                    else:
+                                        chunk_loss = chunk_loss + 0.25 * l_mhtemp(preds_list, gt_c, flow[c_off:c_end], mask[c_off:c_end])
+
+                            (chunk_loss * chunk_w).backward()
+                            accum_loss_val += float(chunk_loss.detach().item()) * chunk_w
+
+                        reg_loss: torch.Tensor | None = None
+                        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                             if arch_v == "v3" or phase in ("B", "C"):
-                                loss = loss + 1e-5 * raw_stu.equivalent_kernel_l2_reg()
+                                reg_loss = 1e-5 * raw_stu.equivalent_kernel_l2_reg()
                             if arch_v == "v3" and stu.use_prior:
-                                loss = loss + 1e-3 * raw_stu.basis_orthogonality_loss()
+                                ortho = 1e-3 * raw_stu.basis_orthogonality_loss()
+                                reg_loss = ortho if reg_loss is None else (reg_loss + ortho)
+                        if reg_loss is not None:
+                            reg_loss.backward()
+                            loss_val = accum_loss_val + float(reg_loss.detach().item())
+                        else:
+                            loss_val = accum_loss_val
 
-                        loss.backward()
                         all_params = list(raw_stu.parameters()) + (list(stu.proj_loss.parameters()) if stu.proj_loss is not None else [])
                         grad_norm = float(torch.nn.utils.clip_grad_norm_(all_params, 1.0).item())
-                        loss_val = float(loss.item())
 
                         if arch_v == "v3" and not stu.spike_guard.check_and_record(loss_val, grad_norm):
                             stu.optimizer.zero_grad(set_to_none=True)

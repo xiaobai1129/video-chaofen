@@ -61,14 +61,19 @@ def decode_yuv420_planes(path: Path, max_frames: int = 30) -> tuple[np.ndarray, 
 
 
 def _find_color_gt_path(cid: str, manifest_map: dict[str, dict], encoded_1080_map: dict[str, Path]) -> Path | None:
-    if cid in manifest_map:
-        raw_p = Path(manifest_map[cid].get("file_path", ""))
-        if raw_p.exists():
+    raw_str = str(manifest_map.get(cid, {}).get("file_path", "")).strip() if cid in manifest_map else ""
+    if raw_str:
+        raw_p = Path(raw_str)
+        if raw_p.is_file():
             return raw_p
-        gd_p = GDRIVE_RAW_Y4M / raw_p.name
-        if gd_p.exists():
+    enc_p = encoded_1080_map.get(cid)
+    if enc_p is not None and enc_p.is_file():
+        return enc_p
+    if raw_str:
+        gd_p = GDRIVE_RAW_Y4M / Path(raw_str).name
+        if gd_p.is_file():
             return gd_p
-    return encoded_1080_map.get(cid)
+    return None
 
 
 def _pack_chroma_bin(chroma_head: YGuidedChromaHead, out_bin: Path, res_label: str) -> dict[str, Any]:
@@ -134,15 +139,15 @@ def main() -> None:
     for r in enc_lines:
         if r["res_label"] == "1080p" and r["codec"] == "libx264" and int(r["crf"]) == 22:
             p = Path(r["encoded_path"])
-            if p.exists():
+            if p.is_file():
                 encoded_1080_map[r["source_content_id"]] = p
 
     def _gather_pairs(split_name: str, limit: int) -> list[dict[str, Any]]:
-        cands = [r for r in enc_lines if r["split"] == split_name and r["res_label"] == args.res and Path(r["encoded_path"]).exists()]
+        cands = [r for r in enc_lines if r["split"] == split_name and r["res_label"] == args.res and Path(r["encoded_path"]).is_file()]
         out = []
         for r in cands:
             gt_p = _find_color_gt_path(r["source_content_id"], manifest_map, encoded_1080_map)
-            if gt_p is not None and gt_p.exists():
+            if gt_p is not None and gt_p.is_file():
                 out.append({**r, "_gt_color_path": gt_p})
                 if len(out) >= limit:
                     break

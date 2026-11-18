@@ -506,12 +506,17 @@ class FeatureProjectorDistillLoss(nn.Module):
 
     def forward(self, stu_feat: torch.Tensor, tea_feat: torch.Tensor) -> torch.Tensor:
         with torch.amp.autocast("cuda", enabled=False):
+            td = tea_feat.detach()
+            if td.shape[-2:] != stu_feat.shape[-2:]:
+                if td.shape[-2] >= stu_feat.shape[-2] and td.shape[-1] >= stu_feat.shape[-1]:
+                    td = F.adaptive_avg_pool2d(td.float(), stu_feat.shape[-2:])
+                else:
+                    td = F.interpolate(td.float(), size=stu_feat.shape[-2:], mode="bilinear", align_corners=False)
+            else:
+                td = td.float()
             sf = self.proj(stu_feat.float())
-            tf = tea_feat.float().detach()
-            if sf.shape[-2:] != tf.shape[-2:]:
-                sf = F.interpolate(sf, size=tf.shape[-2:], mode="bilinear", align_corners=False)
             sn = F.normalize(sf, dim=1, eps=1e-6)
-            tn = F.normalize(tf, dim=1, eps=1e-6)
+            tn = F.normalize(td, dim=1, eps=1e-6)
             cos_l = (1.0 - (sn * tn).sum(dim=1)).mean()
             l1_l = F.l1_loss(sn, tn)
             return 0.5 * cos_l + 0.5 * l1_l
