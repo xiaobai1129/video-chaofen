@@ -502,7 +502,13 @@ class FeatureProjectorDistillLoss(nn.Module):
 
     def __init__(self, in_channels: int, out_channels: int):
         super().__init__()
-        self.proj = nn.Conv2d(int(in_channels), int(out_channels), kernel_size=1, padding=0, bias=True)
+        ic, oc = int(in_channels), int(out_channels)
+        mid = max(ic * 2, oc // 2)
+        self.proj = nn.Sequential(
+            nn.Conv2d(ic, mid, kernel_size=1, padding=0, bias=True),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(mid, oc, kernel_size=1, padding=0, bias=True),
+        )
 
     def forward(self, stu_feat: torch.Tensor, tea_feat: torch.Tensor) -> torch.Tensor:
         with torch.amp.autocast("cuda", enabled=False):

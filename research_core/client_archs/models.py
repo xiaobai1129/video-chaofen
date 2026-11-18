@@ -412,9 +412,21 @@ class HyperBasisConv3x3(nn.Module):
                 bw = ste_fp16(bw)
                 bb = ste_fp16(bb)
                 al = ste_fp16(al)
-            for k in range(self.num_bases):
-                yk = F.conv2d(x, bw[k], bb[k], padding=1, groups=self.basis_groups)
-                y = y + al[:, k].view(-1, 1, 1, 1) * yk
+            k_n = self.num_bases
+            if x.shape[0] * self.out_ch * k_n * x.shape[-2] * x.shape[-1] < (1 << 30):
+                g = self.basis_groups
+                og = self.out_ch // g
+                ig = self.in_ch // g
+                bw_g = bw.view(k_n, g, og, ig, 3, 3).transpose(0, 1).reshape(g * k_n * og, ig, 3, 3)
+                bb_g = bb.view(k_n, g, og).transpose(0, 1).reshape(g * k_n * og)
+                y_all = F.conv2d(x, bw_g, bb_g, padding=1, groups=g)
+                b_sz, _, h_out, w_out = y_all.shape
+                y_k = (y_all.view(b_sz, g, k_n, og, h_out, w_out) * al.view(b_sz, 1, k_n, 1, 1, 1)).sum(dim=2)
+                y = y + y_k.reshape(b_sz, self.out_ch, h_out, w_out)
+            else:
+                for k in range(k_n):
+                    yk = F.conv2d(x, bw[k], bb[k], padding=1, groups=self.basis_groups)
+                    y = y + al[:, k].view(-1, 1, 1, 1) * yk
         if gamma is not None and beta is not None:
             g = gamma.to(dtype=x.dtype)
             b = beta.to(dtype=x.dtype)
@@ -876,7 +888,7 @@ class ClientSRNet(nn.Module):
         self.tail = HyperBasisConv3x3(channels, out_ch, num_bases=num_bases, basis_groups=1, norm_expand=True, zero_init_out=True, deploy=deploy)
         layer_ch = [channels] * (1 + num_body) + [out_ch]
         self.prior_mod = V3HyperPriorModulator(layer_ch, prior_dim=V3_PRIOR_DIM, num_bases=4) if self.use_prior else None
-        self.seam_lut = Seam3DLUT(grid_size=17, seam_period=8) if self.tier == "L" else None
+        self.seam_lut = Seam3DLUT(grid_size=17, seam_period=8) if self.tier in ("L", "S") else None
         self.trust_clamp = QPAdaptiveTrustClamp(use_prior=self.use_prior)
 
     def _tiled_phase_bias(self, h: int, w: int, d4_op: int | torch.Tensor | None = None, batch_size: int = 1, qat_fp16: bool = False) -> torch.Tensor:

@@ -288,8 +288,16 @@ class UpperBoundMultiFrameNet(nn.Module):
         h_bwd = torch.zeros_like(feats[0])
         for i in range(t - 1, -1, -1):
             if i < t - 1 and flows_to_prev is not None:
+                fl_step = flows_to_prev[:, i]
                 mk_next = valid_masks[:, i] if valid_masks is not None else None
-                flow_inv, mk_inv = invert_flow_soft_splat(flows_to_prev[:, i], mk_next)
+                if fl_step.shape[-2] != h or fl_step.shape[-1] != w:
+                    sx = float(w) / max(1, fl_step.shape[-1])
+                    sy = float(h) / max(1, fl_step.shape[-2])
+                    fl_lr = F.interpolate(fl_step.float(), size=(h, w), mode="bilinear", align_corners=False)
+                    fl_step = torch.stack([fl_lr[:, 0] * sx, fl_lr[:, 1] * sy], dim=1).to(dtype=fl_step.dtype)
+                    if mk_next is not None:
+                        mk_next = F.interpolate(mk_next.float(), size=(h, w), mode="nearest").to(dtype=mk_next.dtype)
+                flow_inv, mk_inv = invert_flow_soft_splat(fl_step, mk_next)
                 h_aligned = self._align_hidden(h_bwd, feats[i], flow_inv, mk_inv)
             else:
                 h_aligned = h_bwd

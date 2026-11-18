@@ -36,6 +36,7 @@ fi
 GDRIVE_ROOT="${GDRIVE_BASE}/colab/${PROJECT_NAME}"
 SYNC_DAEMON_TAG="${PROJECT_NAME}_gdrive_sync_daemon"
 KEEPALIVE_PATTERN="^python3 .*src/keepalive\.py.*--project ${PROJECT_NAME}"
+WS_KEEPALIVE_PATTERN="^python3 .*src/jupyter_ws_keepalive\.py"
 SHARD_SYNC_PATTERN="^python3 .*compact_shard_sync_daemon\.py"
 
 sync_root_files() {
@@ -163,19 +164,29 @@ EOS
 start_keepalive_daemon() {
     if pgrep -f "${KEEPALIVE_PATTERN}" >/dev/null 2>&1; then
         echo "[Keepalive] 服务器保活守护进程已在运行 (PID: $(pgrep -f "${KEEPALIVE_PATTERN}" | tr '\n' ' '))."
-        return 0
-    fi
-    if [ ! -f "${LOCAL_ROOT}/src/keepalive.py" ]; then
+    elif [ ! -f "${LOCAL_ROOT}/src/keepalive.py" ]; then
         echo "[WARN] 未找到 ${LOCAL_ROOT}/src/keepalive.py，跳过启动保活守护进程。"
         return 1
+    else
+        mkdir -p "${LOCAL_ROOT}/logs"
+        setsid -f python3 -u "${LOCAL_ROOT}/src/keepalive.py" \
+            --project "${PROJECT_NAME}" \
+            --local-root "${LOCAL_ROOT}" \
+            --interval 45 </dev/null >/dev/null 2>&1 || true
+        sleep 0.5
+        echo "[Keepalive] 已启动服务器保活 & 看门狗守护进程 (PID: $(pgrep -f "${KEEPALIVE_PATTERN}" | tr '\n' ' '))."
     fi
-    mkdir -p "${LOCAL_ROOT}/logs"
-    setsid -f python3 -u "${LOCAL_ROOT}/src/keepalive.py" \
-        --project "${PROJECT_NAME}" \
-        --local-root "${LOCAL_ROOT}" \
-        --interval 45 </dev/null >/dev/null 2>&1 || true
-    sleep 0.5
-    echo "[Keepalive] 已启动服务器保活 & 看门狗守护进程 (PID: $(pgrep -f "${KEEPALIVE_PATTERN}" | tr '\n' ' '))."
+
+    if [ -f "${LOCAL_ROOT}/src/jupyter_ws_keepalive.py" ]; then
+        if pgrep -f "${WS_KEEPALIVE_PATTERN}" >/dev/null 2>&1; then
+            echo "[WS-Keepalive] WebSocket 保活客户端已在运行 (PID: $(pgrep -f "${WS_KEEPALIVE_PATTERN}" | tr '\n' ' '))."
+        else
+            mkdir -p "${LOCAL_ROOT}/logs"
+            setsid -f bash -c "cd '${LOCAL_ROOT}' && python3 -u '${LOCAL_ROOT}/src/jupyter_ws_keepalive.py' >> '${LOCAL_ROOT}/logs/jupyter_ws_keepalive.log' 2>&1" </dev/null >/dev/null 2>&1 || true
+            sleep 0.5
+            echo "[WS-Keepalive] 已启动 WebSocket 保活客户端 (PID: $(pgrep -f "${WS_KEEPALIVE_PATTERN}" | tr '\n' ' '))."
+        fi
+    fi
 }
 
 start_shard_sync_daemon() {
@@ -197,8 +208,9 @@ stop_daemons() {
     echo "[Stop] 正在停止后台同步与保活守护进程..."
     pkill -f "${SYNC_DAEMON_TAG}" 2>/dev/null || true
     pkill -f "${KEEPALIVE_PATTERN}" 2>/dev/null || true
+    pkill -f "${WS_KEEPALIVE_PATTERN}" 2>/dev/null || true
     pkill -f "${SHARD_SYNC_PATTERN}" 2>/dev/null || true
-    rm -f "${LOCAL_ROOT}/logs/keepalive.pid" "${LOCAL_ROOT}/logs/compact_shard_sync.pid"
+    rm -f "${LOCAL_ROOT}/logs/keepalive.pid" "${LOCAL_ROOT}/logs/jupyter_ws_keepalive.pid" "${LOCAL_ROOT}/logs/compact_shard_sync.pid"
     echo "[Stop] 完成。"
 }
 

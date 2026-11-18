@@ -95,9 +95,23 @@ def pack_npu_int8_weights(deploy_ckpt: Path, out_int8_bin: Path) -> dict:
                 reduce_dims = tuple(range(1, t_f.ndim))
                 scale_shape = (t_f.shape[0],)
             max_abs = t_f.abs().amax(dim=reduce_dims, keepdim=True).clamp(min=1e-7)
-            ch_scale = (max_abs / 127.0).to(torch.float16)
-            q_i8 = torch.round(t_f / ch_scale.float()).clamp(-127, 127).to(torch.int8)
-            deq_sd[name] = (q_i8.float() * ch_scale.float()).to(dtype=tensor.dtype)
+            best_scale = (max_abs / 127.0).clamp(min=1e-7).to(torch.float16)
+            best_mse = None
+            for clip_r in (1.0, 0.995, 0.99, 0.985, 0.98, 0.97, 0.96, 0.94, 0.92):
+                cand_s = (max_abs * clip_r / 127.0).clamp(min=1e-7).to(torch.float16)
+                cand_sf = cand_s.float().clamp(min=1e-7)
+                cand_q = torch.round(t_f / cand_sf).clamp(-127, 127).to(torch.int8)
+                mse = (t_f - cand_q.float() * cand_sf).square().mean(dim=reduce_dims, keepdim=True)
+                if best_mse is None:
+                    best_mse = mse
+                    best_scale = cand_s
+                else:
+                    better = mse < best_mse
+                    best_mse = torch.where(better, mse, best_mse)
+                    best_scale = torch.where(better, cand_s, best_scale)
+            ch_scale = best_scale
+            q_i8 = torch.round(t_f / ch_scale.float().clamp(min=1e-7)).clamp(-127, 127).to(torch.int8)
+            deq_sd[name] = (q_i8.float() * ch_scale.float().clamp(min=1e-7)).to(dtype=tensor.dtype)
 
             scale_view = ch_scale.reshape(scale_shape)
             raw_q = q_i8.numpy().copy().tobytes()

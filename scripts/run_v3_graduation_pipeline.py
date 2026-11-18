@@ -209,8 +209,8 @@ def main() -> None:
                 py, "-u", "research_core/train_multi_client_gpu.py",
                 "--res", res,
                 "--arch-version", "v3",
-                "--epochs", "4" if is_pilot else "150",
-                "--qat-epochs", "2" if is_pilot else "12",
+                "--epochs", "4" if is_pilot else "108",
+                "--qat-epochs", "2" if is_pilot else "10",
                 "--batch-size", "32" if is_pilot else "192",
                 "--p-micro-batch", "16" if is_pilot else "96",
                 "--lr-patch", "192",
@@ -333,7 +333,7 @@ def main() -> None:
             py, "-u", "scripts/eval_protocol/eval_models_bdrate_and_badcases.py",
             "--ckpt-dir", str(ckpt_dir),
             "--res", "720p",
-            "--max-frames", "10" if is_pilot else "30",
+            "--max-frames", "10" if is_pilot else "120",
             "--baked-fp16",
             "--report-out", str(rep_720),
             "--ladder-out", str(rep_dir / "ladder_720p_tmp.json"),
@@ -346,7 +346,7 @@ def main() -> None:
             py, "-u", "scripts/eval_protocol/eval_models_bdrate_and_badcases.py",
             "--ckpt-dir", str(ckpt_dir),
             "--res", "540p",
-            "--max-frames", "10" if is_pilot else "30",
+            "--max-frames", "10" if is_pilot else "120",
             "--baked-fp16",
             "--companion-720p-report", str(rep_720),
             "--report-out", str(rep_540),
@@ -366,6 +366,20 @@ def main() -> None:
             # Leave default 88.0 so Easy bucket triggers savings even on 4-epoch pilot, reporting honest savings!
             pass
         _run(cmd7c, "Stage 7c: 3-Bucket x L/S/P ABR Traffic Simulation")
+
+        for test_res in ("720p", "540p"):
+            cmd7d = [
+                py, "-u", "scripts/eval_protocol/eval_models_bdrate_and_badcases.py",
+                "--ckpt-dir", str(ckpt_dir),
+                "--res", test_res,
+                "--split", "test",
+                "--max-frames", "10" if is_pilot else "120",
+                "--baked-fp16",
+                "--report-out", str(rep_dir / f"eval_test_{test_res}_bdrate.json"),
+            ]
+            if is_pilot:
+                cmd7d.extend(["--max-streams", "8"])
+            _run(cmd7d, f"Stage 7d: Blind Test-Split ({test_res}) V3 Evaluation (UVG)")
         if not is_pilot:
             _git_commit_and_sync(
                 ["reports/v3"],

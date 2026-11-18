@@ -197,109 +197,140 @@ def search_recipes(
     out_path: Path,
     codec: str = "libx264",
     quick_smoke: bool = False,
+    clip_paths: list[Path] | None = None,
 ) -> dict[str, Any]:
+    clips = list(clip_paths) if clip_paths else [clip_path]
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    if clip_path.suffix == ".pt":
-        gt_u8 = torch.load(clip_path, map_location="cpu", weights_only=True)[:max_frames].numpy()
-    else:
-        gt_u8 = decode_y_planes_uint8(clip_path, max_frames=max_frames, threads=2).numpy()
-
-    h, w = int(gt_u8.shape[1]), int(gt_u8.shape[2])
     sr_name, scale, sr_fn = _load_sr_evaluator(sr_ckpt, scale=2.0, device=device)
-    tw = int(round(w / scale))
-    th = int(round(h / scale))
-
     codecs_to_run = ["libx264", "libx265"] if codec == "both" else [codec]
-    by_codec_rows: dict[str, list[dict[str, Any]]] = {}
 
-    with tempfile.TemporaryDirectory() as tmpd:
-        tmp = Path(tmpd)
-        for cur_codec in codecs_to_run:
-            pool = CANDIDATE_RECIPES_X264 if cur_codec == "libx264" else CANDIDATE_RECIPES_X265
-            recipes = pool[:2] if quick_smoke else pool
-            recipe_results: dict[str, list[dict[str, Any]]] = {}
+    # Collect per-clip results across all clips
+    per_clip_by_codec: dict[str, dict[str, list[dict[str, Any]]]] = {c: {} for c in codecs_to_run}
+    first_frames = 0
+    for cp in clips:
+        if cp.suffix == ".pt":
+            gt_u8 = torch.load(cp, map_location="cpu", weights_only=True)[:max_frames].numpy()
+        else:
+            gt_u8 = decode_y_planes_uint8(cp, max_frames=max_frames, threads=2).numpy()
+        if first_frames == 0:
+            first_frames = int(gt_u8.shape[0])
 
-            for rec in recipes:
-                pts = []
-                for crf in crfs:
-                    mp4_p = tmp / f"{cur_codec}_{rec['name']}_crf{crf}.mp4"
-                    kbps, qp_mean = _encode_lr_stream(gt_u8, mp4_p, crf=crf, recipe=rec, tw=tw, th=th, fps=30.0)
-                    dec_u8 = decode_y_planes_uint8(mp4_p, max_frames=gt_u8.shape[0], threads=2)
-                    lr_t = dec_u8.unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
+        h, w = int(gt_u8.shape[1]), int(gt_u8.shape[2])
+        tw = int(round(w / scale))
+        th = int(round(h / scale))
 
-                    s_meta = {
-                        "codec": cur_codec,
-                        "codec_id": 0 if cur_codec == "libx264" else 1,
-                        "mode": "vod",
-                        "crf": crf,
-                        "segment_qp_mean": qp_mean,
-                        "width": tw,
-                        "height": th,
-                        "native_fps": 30.0,
-                        "es_bitrate_kbps": kbps,
-                        "res_label": "540p" if abs(scale - 2.0) < 1e-4 else "720p",
-                    }
-                    with torch.no_grad():
-                        lanc_u8 = (lanczos3_upscale(lr_t, scale)[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
-                        sr_u8 = (sr_fn(lr_t, s_meta)[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+        with tempfile.TemporaryDirectory() as tmpd:
+            tmp = Path(tmpd)
+            for cur_codec in codecs_to_run:
+                pool = CANDIDATE_RECIPES_X264 if cur_codec == "libx264" else CANDIDATE_RECIPES_X265
+                recipes = pool[:2] if quick_smoke else pool
+                recipe_results: dict[str, list[dict[str, Any]]] = {}
 
-                    v_lanc = run_vmaf_y4m(gt_u8, lanc_u8, w, h, threads=4)["vmaf_neg"]
-                    v_sr = run_vmaf_y4m(gt_u8, sr_u8, w, h, threads=4)["vmaf_neg"]
-                    p_lanc = compute_psnr(lanc_u8, gt_u8)
-                    p_sr = compute_psnr(sr_u8, gt_u8)
-                    pts.append({
-                        "crf": crf,
-                        "qp_mean": round(qp_mean, 3),
-                        "kbps": round(kbps, 2),
-                        "lanc_vmaf_neg": round(v_lanc, 3),
-                        "sr_vmaf_neg": round(v_sr, 3),
-                        "lanc_psnr": round(p_lanc, 4),
-                        "sr_psnr": round(p_sr, 4),
+                for rec in recipes:
+                    pts = []
+                    for crf in crfs:
+                        mp4_p = tmp / f"{cur_codec}_{rec['name']}_crf{crf}.mp4"
+                        kbps, qp_mean = _encode_lr_stream(gt_u8, mp4_p, crf=crf, recipe=rec, tw=tw, th=th, fps=30.0)
+                        dec_u8 = decode_y_planes_uint8(mp4_p, max_frames=gt_u8.shape[0], threads=2)
+                        lr_t = dec_u8.unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
+
+                        s_meta = {
+                            "codec": cur_codec,
+                            "codec_id": 0 if cur_codec == "libx264" else 1,
+                            "mode": "vod",
+                            "crf": crf,
+                            "segment_qp_mean": qp_mean,
+                            "width": tw,
+                            "height": th,
+                            "native_fps": 30.0,
+                            "es_bitrate_kbps": kbps,
+                            "res_label": "540p" if abs(scale - 2.0) < 1e-4 else "720p",
+                        }
+                        with torch.no_grad():
+                            lanc_u8 = (lanczos3_upscale(lr_t, scale)[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+                            sr_u8 = (sr_fn(lr_t, s_meta)[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+
+                        v_lanc = run_vmaf_y4m(gt_u8, lanc_u8, w, h, threads=4)["vmaf_neg"]
+                        v_sr = run_vmaf_y4m(gt_u8, sr_u8, w, h, threads=4)["vmaf_neg"]
+                        p_lanc = compute_psnr(lanc_u8, gt_u8)
+                        p_sr = compute_psnr(sr_u8, gt_u8)
+                        pts.append({
+                            "crf": crf,
+                            "qp_mean": round(qp_mean, 3),
+                            "kbps": round(kbps, 2),
+                            "lanc_vmaf_neg": round(v_lanc, 3),
+                            "sr_vmaf_neg": round(v_sr, 3),
+                            "lanc_psnr": round(p_lanc, 4),
+                            "sr_psnr": round(p_sr, 4),
+                        })
+                    recipe_results[rec["name"]] = pts
+
+                anchor_pts = recipe_results[recipes[0]["name"]]
+                for rec in recipes:
+                    rname = rec["name"]
+                    pts = recipe_results[rname]
+                    bd_legacy = compute_pchip_bdrate(
+                        [p["kbps"] for p in anchor_pts],
+                        [p["lanc_vmaf_neg"] for p in anchor_pts],
+                        [p["kbps"] for p in pts],
+                        [p["lanc_vmaf_neg"] for p in pts],
+                    )
+                    bd_sr = compute_pchip_bdrate(
+                        [p["kbps"] for p in anchor_pts],
+                        [p["sr_vmaf_neg"] for p in anchor_pts],
+                        [p["kbps"] for p in pts],
+                        [p["sr_vmaf_neg"] for p in pts],
+                    )
+                    per_clip_by_codec[cur_codec].setdefault(rname, []).append({
+                        "clip": cp.name,
+                        "points": pts,
+                        "legacy_bdrate": bd_legacy.get("bd_rate_pct") if bd_legacy.get("valid") else None,
+                        "sr_bdrate": bd_sr.get("bd_rate_pct") if bd_sr.get("valid") else None,
                     })
-                recipe_results[rec["name"]] = pts
 
-            anchor_pts = recipe_results[recipes[0]["name"]]
-            pareto_rows = []
-            for rec in recipes:
-                rname = rec["name"]
-                pts = recipe_results[rname]
-                bd_legacy = compute_pchip_bdrate(
-                    [p["kbps"] for p in anchor_pts],
-                    [p["lanc_vmaf_neg"] for p in anchor_pts],
-                    [p["kbps"] for p in pts],
-                    [p["lanc_vmaf_neg"] for p in pts],
-                )
-                bd_sr = compute_pchip_bdrate(
-                    [p["kbps"] for p in anchor_pts],
-                    [p["sr_vmaf_neg"] for p in anchor_pts],
-                    [p["kbps"] for p in pts],
-                    [p["sr_vmaf_neg"] for p in pts],
-                )
-                leg_val = bd_legacy.get("bd_rate_pct")
-                non_degrading = True if rname == recipes[0]["name"] else (bool(bd_legacy.get("valid")) and leg_val is not None and leg_val <= 0.2)
-                pareto_rows.append({
-                    "recipe": rec,
-                    "points": pts,
-                    "legacy_lanczos_bdrate_vmaf_neg_pct": leg_val,
-                    "sr_bdrate_vmaf_neg_pct": bd_sr.get("bd_rate_pct"),
-                    "passes_dual_non_degradation_gate": non_degrading,
-                })
-            by_codec_rows[cur_codec] = pareto_rows
+    by_codec_rows: dict[str, list[dict[str, Any]]] = {}
+    for cur_codec in codecs_to_run:
+        pool = CANDIDATE_RECIPES_X264 if cur_codec == "libx264" else CANDIDATE_RECIPES_X265
+        recipes = pool[:2] if quick_smoke else pool
+        pareto_rows = []
+        for rec in recipes:
+            rname = rec["name"]
+            c_rows = per_clip_by_codec[cur_codec][rname]
+            leg_vals = [r["legacy_bdrate"] for r in c_rows if r["legacy_bdrate"] is not None]
+            sr_vals = [r["sr_bdrate"] for r in c_rows if r["sr_bdrate"] is not None]
+            leg_val = round(float(np.mean(leg_vals)), 3) if leg_vals else None
+            sr_val = round(float(np.mean(sr_vals)), 3) if sr_vals else None
+            non_degrading = True if rname == recipes[0]["name"] else (len(leg_vals) == len(clips) and all(v <= 0.2 for v in leg_vals))
+            row = {
+                "recipe": rec,
+                "points": c_rows[0]["points"],
+                "legacy_lanczos_bdrate_vmaf_neg_pct": leg_val,
+                "sr_bdrate_vmaf_neg_pct": sr_val,
+                "passes_dual_non_degradation_gate": non_degrading,
+            }
+            if len(clips) > 1:
+                row["per_clip_bdrate"] = [
+                    {"clip": r["clip"], "legacy_bdrate": r["legacy_bdrate"], "sr_bdrate": r["sr_bdrate"]}
+                    for r in c_rows
+                ]
+            pareto_rows.append(row)
+        by_codec_rows[cur_codec] = pareto_rows
 
     primary_codec = codecs_to_run[0]
     out_payload = {
-        "clip_path": str(clip_path),
+        "clip_path": str(clips[0]),
+        "clip_paths": [str(c) for c in clips],
         "sr_evaluator": sr_name,
         "scale": scale,
         "crfs": crfs,
-        "frames": int(gt_u8.shape[0]),
+        "frames": first_frames,
         "codec": codec,
         "candidates": by_codec_rows[primary_codec],
         "candidates_by_codec": by_codec_rows,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(out_payload, indent=2), encoding="utf-8")
-    print(f"[SenderOpt] Saved Pareto search results -> {out_path}", flush=True)
+    print(f"[SenderOpt] Saved Pareto search results ({len(clips)} clip(s)) -> {out_path}", flush=True)
     return out_payload
 
 
@@ -313,28 +344,33 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=ROOT / "reports" / "sender_opt_pareto.json")
     args = parser.parse_args()
 
-    clip = args.clip
-    if clip is None:
-        for cand in [
+    clips: list[Path] = []
+    if args.clip is not None:
+        clips = [args.clip]
+    else:
+        cands = [
             ROOT / "dataset" / "y_cache" / "gt_synth_screen_val_120.pt",
+            ROOT / "dataset" / "y_cache" / "gt_xiph_life_120.pt",
             ROOT / "dataset" / "y_cache" / "gt_xiph_tractor_120.pt",
+            ROOT / "dataset" / "y_cache" / "gt_xiph_park_joy_120.pt",
             ROOT / "dataset" / "raw_y4m" / "synth_screen_barrage_val_1080p30.y4m",
-        ]:
-            if cand.exists():
-                clip = cand
-                break
-    if clip is None:
+        ]
+        avail = [c for c in cands if c.is_file()]
+        if avail:
+            clips = [avail[0]] if args.quick_smoke else [c for c in avail if c.suffix == ".pt"] or [avail[0]]
+    if not clips:
         raise FileNotFoundError("No validation clip found for sender optimization search")
 
     crfs = [22, 26, 30, 34] if args.quick_smoke else [22, 26, 30, 34, 38]
     search_recipes(
-        clip_path=clip,
+        clip_path=clips[0],
         sr_ckpt=args.sr_ckpt,
         crfs=crfs,
         max_frames=min(10, args.max_frames) if args.quick_smoke else args.max_frames,
         out_path=args.out,
         codec=args.codec,
         quick_smoke=args.quick_smoke,
+        clip_paths=clips,
     )
 
 

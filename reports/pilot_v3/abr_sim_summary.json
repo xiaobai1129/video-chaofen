@@ -10,7 +10,7 @@
   },
   "sr_aware_abr": {
     "mb_per_min": 14.634,
-    "avg_vmaf_neg": 78.45,
+    "avg_vmaf_neg": 78.46,
     "rebuf_ratio_pct": 1.024
   },
   "cdn_bytes_saving_pct": 0.0,
@@ -25,7 +25,7 @@
       "tiers": {
         "L": {
           "mb_per_min": 14.634,
-          "avg_vmaf_neg": 81.94,
+          "avg_vmaf_neg": 81.88,
           "saving_vs_std_pct": 0.0
         },
         "S": {
@@ -35,7 +35,7 @@
         },
         "P": {
           "mb_per_min": 14.634,
-          "avg_vmaf_neg": 81.95,
+          "avg_vmaf_neg": 82.06,
           "saving_vs_std_pct": 0.0
         }
       }
@@ -45,7 +45,7 @@
       "std_mb_per_min": 14.634,
       "sr_mb_per_min": 14.634,
       "std_avg_vmaf_neg": 78.26,
-      "sr_avg_vmaf_neg": 78.28,
+      "sr_avg_vmaf_neg": 78.31,
       "cdn_bytes_saving_pct": 0.0,
       "tiers": {
         "L": {
@@ -55,12 +55,12 @@
         },
         "S": {
           "mb_per_min": 14.634,
-          "avg_vmaf_neg": 78.26,
+          "avg_vmaf_neg": 78.27,
           "saving_vs_std_pct": 0.0
         },
         "P": {
           "mb_per_min": 14.634,
-          "avg_vmaf_neg": 78.37,
+          "avg_vmaf_neg": 78.51,
           "saving_vs_std_pct": 0.0
         }
       }
@@ -70,22 +70,22 @@
       "std_mb_per_min": 14.634,
       "sr_mb_per_min": 14.634,
       "std_avg_vmaf_neg": 72.58,
-      "sr_avg_vmaf_neg": 72.79,
+      "sr_avg_vmaf_neg": 72.77,
       "cdn_bytes_saving_pct": 0.0,
       "tiers": {
         "L": {
           "mb_per_min": 14.634,
-          "avg_vmaf_neg": 72.62,
+          "avg_vmaf_neg": 72.58,
           "saving_vs_std_pct": 0.0
         },
         "S": {
           "mb_per_min": 14.634,
-          "avg_vmaf_neg": 72.9,
+          "avg_vmaf_neg": 72.8,
           "saving_vs_std_pct": 0.0
         },
         "P": {
           "mb_per_min": 14.634,
-          "avg_vmaf_neg": 72.72,
+          "avg_vmaf_neg": 72.91,
           "saving_vs_std_pct": 0.0
         }
       }
@@ -95,19 +95,19 @@
     "L": {
       "device_weight": 0.25,
       "mb_per_min": 14.634,
-      "avg_vmaf_neg": 78.42,
+      "avg_vmaf_neg": 78.39,
       "cdn_bytes_saving_pct": 0.0
     },
     "S": {
       "device_weight": 0.55,
       "mb_per_min": 14.634,
-      "avg_vmaf_neg": 78.45,
+      "avg_vmaf_neg": 78.44,
       "cdn_bytes_saving_pct": 0.0
     },
     "P": {
       "device_weight": 0.2,
       "mb_per_min": 14.634,
-      "avg_vmaf_neg": 78.49,
+      "avg_vmaf_neg": 78.63,
       "cdn_bytes_saving_pct": 0.0
     }
   }

@@ -621,9 +621,10 @@ class GPUResidentDataEngine:
         compact_fq: list[torch.Tensor] = []
         compact_fs: list[torch.Tensor] = []
         compact_mp: list[torch.Tensor] = []
-        compact_coords: list[tuple[int, int]] = []
+        compact_coords: list[tuple[int, int, int]] = []
         d4_ops: list[int] = []
 
+        bw_bytes_cap = (fw + 14) // 8
         for b_idx, meta in enumerate(raft_meta):
             cid, t0, hy0, hx0 = meta[0], int(meta[1]), int(meta[2]), int(meta[3])
             d4_op = int(meta[4]) if len(meta) >= 5 else 0
@@ -636,7 +637,11 @@ class GPUResidentDataEngine:
                 compact_indices.append(b_idx)
                 fq_s = r["flow_q"][t0 : t0 + self.num_pairs]
                 fs_s = r["flow_scale"][t0 : t0 + self.num_pairs]
-                mp_s = r["mask_packed"][t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, :]
+                mp_full = r["mask_packed"]
+                mp_w_bytes = int(mp_full.shape[-1])
+                bw_bytes = min(mp_w_bytes, bw_bytes_cap)
+                bx0_s = min(fx0 // 8, max(0, mp_w_bytes - bw_bytes))
+                mp_s = mp_full[t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, bx0_s : bx0_s + bw_bytes]
                 if not self.raft_on_gpu:
                     fq_s = fq_s.to(self.device, non_blocking=True)
                     fs_s = fs_s.to(self.device, non_blocking=True)
@@ -644,7 +649,7 @@ class GPUResidentDataEngine:
                 compact_fq.append(fq_s)
                 compact_fs.append(fs_s)
                 compact_mp.append(mp_s)
-                compact_coords.append((fy0, fx0))
+                compact_coords.append((fy0, fx0, fx0 - bx0_s * 8))
             else:
                 fl_s = r["flow"][t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, fx0 : fx0 + fw].to(self.device).float()
                 mk_s = r["valid_mask"][t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, fx0 : fx0 + fw].to(self.device).float()
@@ -656,11 +661,26 @@ class GPUResidentDataEngine:
             fq_cat = torch.stack(compact_fq, dim=0).float()
             fs_cat = torch.stack(compact_fs, dim=0).float()
             f270 = (fq_cat * fs_cat).flatten(0, 1)
-            f540 = F.interpolate(f270, size=(540, 960), mode="bilinear", align_corners=False).view(
-                n_v, self.num_pairs, 2, 540, 960
+            f270_pad = F.pad(f270, (1, 2, 1, 2), mode="replicate").view(
+                n_v, self.num_pairs, 2, f270.shape[-2] + 3, f270.shape[-1] + 3
             )
+            ch270 = (fh + 3) // 2 + 1
+            cw270 = (fw + 3) // 2 + 1
+            f270_crops = torch.stack(
+                [
+                    f270_pad[i, :, :, fy0 // 2 : fy0 // 2 + ch270, fx0 // 2 : fx0 // 2 + cw270]
+                    for i, (fy0, fx0, _) in enumerate(compact_coords)
+                ],
+                dim=0,
+            )
+            f540_crops = F.interpolate(
+                f270_crops.flatten(0, 1), scale_factor=2.0, mode="bilinear", align_corners=False
+            ).view(n_v, self.num_pairs, 2, ch270 * 2, cw270 * 2)
             f_crops = torch.stack(
-                [f540[i, :, :, fy0 : fy0 + fh, fx0 : fx0 + fw] for i, (fy0, fx0) in enumerate(compact_coords)],
+                [
+                    f540_crops[i, :, :, 2 + (fy0 & 1) : 2 + (fy0 & 1) + fh, 2 + (fx0 & 1) : 2 + (fx0 & 1) + fw]
+                    for i, (fy0, fx0, _) in enumerate(compact_coords)
+                ],
                 dim=0,
             )
             f_up = (
@@ -672,7 +692,7 @@ class GPUResidentDataEngine:
             mp_cat = torch.stack(compact_mp, dim=0)
             m_unpacked = ((mp_cat.unsqueeze(-1) >> self._bit_shifts) & 1).flatten(-2, -1)
             m_crops = torch.stack(
-                [m_unpacked[i, :, :, :, fx0 : fx0 + fw] for i, (_, fx0) in enumerate(compact_coords)],
+                [m_unpacked[i, :, :, :, bit_off : bit_off + fw] for i, (_, _, bit_off) in enumerate(compact_coords)],
                 dim=0,
             ).float()
             m_up = F.interpolate(m_crops.flatten(0, 1), size=(out_h, out_w), mode="nearest").view(
@@ -683,10 +703,12 @@ class GPUResidentDataEngine:
             flow_hr.index_copy_(0, idx_t, f_up)
             mask_hr.index_copy_(0, idx_t, m_up)
 
-        for b_idx, d4_op in enumerate(d4_ops):
-            if d4_op != 0:
-                flow_hr[b_idx] = apply_d4_flow(flow_hr[b_idx], d4_op).clone()
-                mask_hr[b_idx] = apply_d4_tensor(mask_hr[b_idx], d4_op).clone()
+        d4_t = torch.tensor(d4_ops, dtype=torch.long, device=self.device)
+        for op_id in range(1, 8):
+            sel = torch.nonzero(d4_t == op_id, as_tuple=False).squeeze(-1)
+            if sel.numel() > 0:
+                flow_hr[sel] = apply_d4_flow(flow_hr[sel], op_id)
+                mask_hr[sel] = apply_d4_tensor(mask_hr[sel], op_id)
 
         return flow_hr, mask_hr
 
@@ -1164,12 +1186,12 @@ def main() -> None:
     parser.add_argument("--res", default="540p", choices=["540p", "720p"])
     parser.add_argument("--arch-version", default="v3", choices=["v2", "v3"])
     parser.add_argument("--students", default="L:prior,L:noprior,S:noprior,S:prior,P:prior")
-    parser.add_argument("--epochs", type=int, default=150)
+    parser.add_argument("--epochs", type=int, default=108)
     parser.add_argument("--stop-after-epoch", type=int, default=0)
     parser.add_argument("--clip-len", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=192)
     parser.add_argument("--p-micro-batch", type=int, default=96)
-    parser.add_argument("--grad-accum-chunk", type=int, default=32, help="Max clips per forward/backward sub-chunk within each student optimizer step")
+    parser.add_argument("--grad-accum-chunk", type=int, default=64, help="Max clips per forward/backward sub-chunk within each student optimizer step")
     parser.add_argument("--lr-patch", type=int, default=192)
     parser.add_argument("--phase-c-patch", type=int, default=0, help="0 = auto (192 for v3, 256 for v2)")
     parser.add_argument("--phase-b-start", type=int, default=0, help="0 = auto (~30% of epochs)")
@@ -1493,7 +1515,8 @@ def main() -> None:
                     for s_off in range(0, b_cur, mb):
                         e_off = min(b_cur, s_off + mb)
                         b_sub = e_off - s_off
-                        sub_mb = min(b_sub, max(1, args.grad_accum_chunk))
+                        eff_chunk = min(args.grad_accum_chunk, 48) if phase in ("B", "C") else args.grad_accum_chunk
+                        sub_mb = min(b_sub, max(1, eff_chunk))
 
                         stu.optimizer.zero_grad(set_to_none=True)
                         # QP-adaptive perceptual annealing weight (Idea #307.2)
@@ -1543,7 +1566,7 @@ def main() -> None:
 
                                 if arch_v == "v3" and stu.proj_loss is not None and t_feat is not None and stu_feat is not None:
                                     tf_flat = t_feat[c_off:c_end].flatten(0, 1)
-                                    chunk_loss = chunk_loss + (0.12 if phase == "A" else 0.06) * stu.proj_loss(stu_feat, tf_flat)
+                                    chunk_loss = chunk_loss + (0.03 if phase == "A" else 0.015) * stu.proj_loss(stu_feat, tf_flat)
 
                                 if phase in ("B", "C") and flow is not None and mask is not None:
                                     edge_w = 0.06 if (arch_v == "v3" and phase == "C") else (0.10 * w_perc)

@@ -8,15 +8,15 @@
   "bitrate_accounting": "total_kbps = es_bitrate_kbps + (sidecar_bytes * 8 / seg_dur_s / 1000)",
   "bdrate_sidecar_vs_zeroshot_vmaf_neg": {
     "valid": true,
-    "bd_rate_pct": 2.901,
-    "q_min": 65.015,
-    "q_max": 80.705
+    "bd_rate_pct": -2.023,
+    "q_min": 65.089,
+    "q_max": 80.798
   },
   "bdrate_sidecar_vs_lanczos_vmaf_neg": {
     "valid": true,
-    "bd_rate_pct": 4.078,
-    "q_min": 65.01,
-    "q_max": 80.705
+    "bd_rate_pct": 0.881,
+    "q_min": 65.089,
+    "q_max": 81.42
   },
   "points": [
     {
@@ -26,11 +26,11 @@
       "sidecar_kbps": 0.872,
       "total_kbps": 868.92,
       "lanc_psnr": 32.6682,
-      "zero_shot_psnr": 31.083,
-      "sidecar_psnr": 30.8309,
+      "zero_shot_psnr": 30.175,
+      "sidecar_psnr": 31.5671,
       "lanc_vmaf_neg": 81.804,
-      "zero_shot_vmaf_neg": 81.204,
-      "sidecar_vmaf_neg": 80.705
+      "zero_shot_vmaf_neg": 80.798,
+      "sidecar_vmaf_neg": 81.42
     },
     {
       "crf": 26,
@@ -39,11 +39,11 @@
       "sidecar_kbps": 0.872,
       "total_kbps": 661.62,
       "lanc_psnr": 32.3867,
-      "zero_shot_psnr": 30.5829,
-      "sidecar_psnr": 30.0765,
+      "zero_shot_psnr": 29.4504,
+      "sidecar_psnr": 31.8552,
       "lanc_vmaf_neg": 78.977,
-      "zero_shot_vmaf_neg": 78.349,
-      "sidecar_vmaf_neg": 77.478
+      "zero_shot_vmaf_neg": 78.143,
+      "sidecar_vmaf_neg": 78.698
     },
     {
       "crf": 30,
@@ -52,11 +52,11 @@
       "sidecar_kbps": 0.872,
       "total_kbps": 479.34,
       "lanc_psnr": 31.7903,
-      "zero_shot_psnr": 29.523,
-      "sidecar_psnr": 29.506,
+      "zero_shot_psnr": 28.2345,
+      "sidecar_psnr": 31.502,
       "lanc_vmaf_neg": 73.764,
-      "zero_shot_vmaf_neg": 73.759,
-      "sidecar_vmaf_neg": 73.426
+      "zero_shot_vmaf_neg": 73.436,
+      "sidecar_vmaf_neg": 73.737
     },
     {
       "crf": 34,
@@ -65,11 +65,11 @@
       "sidecar_kbps": 0.872,
       "total_kbps": 350.31,
       "lanc_psnr": 30.7614,
-      "zero_shot_psnr": 28.3753,
-      "sidecar_psnr": 30.2931,
+      "zero_shot_psnr": 27.4574,
+      "sidecar_psnr": 30.6154,
       "lanc_vmaf_neg": 65.01,
-      "zero_shot_vmaf_neg": 65.015,
-      "sidecar_vmaf_neg": 64.969
+      "zero_shot_vmaf_neg": 64.812,
+      "sidecar_vmaf_neg": 65.089
     }
   ]
 }

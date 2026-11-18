@@ -2,10 +2,10 @@
   "source_report": "/root/workspace/video-chaofen/reports/pilot_v3/eval_540p_bdrate.json",
   "companion_720p_report": "/root/workspace/video-chaofen/reports/pilot_v3/eval_720p_bdrate.json",
   "primary_model_540p": "client_S_540p_prior",
-  "measured_540p_vmaf_neg_all": 67.844,
-  "measured_540p_delta_vs_lanczos_all": -0.159,
-  "measured_540p_crf22_vmaf_neg": 81.659,
-  "measured_540p_crf26_vmaf_neg": 73.935,
+  "measured_540p_vmaf_neg_all": 67.062,
+  "measured_540p_delta_vs_lanczos_all": -0.941,
+  "measured_540p_crf22_vmaf_neg": 80.367,
+  "measured_540p_crf26_vmaf_neg": 73.056,
   "std_ladder": [
     {
       "name": "360p",
@@ -42,7 +42,7 @@
     {
       "name": "720p+SR",
       "bitrate_kbps": 2200.0,
-      "eff_vmaf_neg": 83.77
+      "eff_vmaf_neg": 83.5
     },
     {
       "name": "1080p",
@@ -93,7 +93,7 @@
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 86.7
+            "eff_vmaf_neg": 86.5
           },
           {
             "name": "1080p",
@@ -132,7 +132,7 @@
           {
             "name": "540p+SR",
             "bitrate_kbps": 1100.0,
-            "eff_vmaf_neg": 79.26
+            "eff_vmaf_neg": 79.67
           },
           {
             "name": "720p+SR",
@@ -212,7 +212,7 @@
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 83.5
+            "eff_vmaf_neg": 83.53
           },
           {
             "name": "1080p",
@@ -229,12 +229,12 @@
           {
             "name": "540p+SR",
             "bitrate_kbps": 1100.0,
-            "eff_vmaf_neg": 74.44
+            "eff_vmaf_neg": 74.79
           },
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 83.5
+            "eff_vmaf_neg": 83.63
           },
           {
             "name": "1080p",
@@ -286,7 +286,7 @@
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 78.12
+            "eff_vmaf_neg": 78.0
           },
           {
             "name": "1080p",
@@ -303,12 +303,12 @@
           {
             "name": "540p+SR",
             "bitrate_kbps": 1100.0,
-            "eff_vmaf_neg": 67.39
+            "eff_vmaf_neg": 67.31
           },
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 78.67
+            "eff_vmaf_neg": 78.44
           },
           {
             "name": "1080p",
@@ -325,12 +325,12 @@
           {
             "name": "540p+SR",
             "bitrate_kbps": 1100.0,
-            "eff_vmaf_neg": 67.54
+            "eff_vmaf_neg": 67.79
           },
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 78.0
+            "eff_vmaf_neg": 78.38
           },
           {
             "name": "1080p",

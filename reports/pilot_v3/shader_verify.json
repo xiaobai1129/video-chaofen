@@ -14,8 +14,8 @@
         128,
         128
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 74.37,
-      "max_abs_err": 0.000739
+      "gles_vs_pytorch_fp16_psnr_db": 74.29,
+      "max_abs_err": 0.000751
     },
     {
       "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_L_540p_prior.bin",
@@ -27,8 +27,8 @@
         128,
         128
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 74.91,
-      "max_abs_err": 0.000728
+      "gles_vs_pytorch_fp16_psnr_db": 74.35,
+      "max_abs_err": 0.000723
     },
     {
       "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_L_720p_noprior.bin",
@@ -40,8 +40,8 @@
         96,
         96
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 73.76,
-      "max_abs_err": 0.000745
+      "gles_vs_pytorch_fp16_psnr_db": 73.68,
+      "max_abs_err": 0.000802
     },
     {
       "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_L_720p_prior.bin",
@@ -53,8 +53,8 @@
         96,
         96
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 73.83,
-      "max_abs_err": 0.000781
+      "gles_vs_pytorch_fp16_psnr_db": 73.76,
+      "max_abs_err": 0.000778
     },
     {
       "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_P_540p_prior.bin",
@@ -66,8 +66,8 @@
         128,
         128
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 74.28,
-      "max_abs_err": 0.000756
+      "gles_vs_pytorch_fp16_psnr_db": 74.29,
+      "max_abs_err": 0.000762
     },
     {
       "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_P_720p_prior.bin",
@@ -79,8 +79,8 @@
         96,
         96
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 75.29,
-      "max_abs_err": 0.000789
+      "gles_vs_pytorch_fp16_psnr_db": 73.67,
+      "max_abs_err": 0.000774
     },
     {
       "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_S_540p_noprior.bin",
@@ -92,8 +92,8 @@
         128,
         128
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 74.35,
-      "max_abs_err": 0.000742
+      "gles_vs_pytorch_fp16_psnr_db": 74.34,
+      "max_abs_err": 0.000744
     },
     {
       "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_S_540p_prior.bin",
@@ -105,8 +105,8 @@
         128,
         128
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 74.48,
-      "max_abs_err": 0.000785
+      "gles_vs_pytorch_fp16_psnr_db": 74.79,
+      "max_abs_err": 0.00075
     },
     {
       "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_S_720p_noprior.bin",
@@ -118,8 +118,8 @@
         96,
         96
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 73.71,
-      "max_abs_err": 0.000762
+      "gles_vs_pytorch_fp16_psnr_db": 73.83,
+      "max_abs_err": 0.000818
     },
     {
       "bin": "/root/workspace/video-chaofen/outputs/pilot_v3/shaders/client_S_720p_prior.bin",
@@ -131,8 +131,8 @@
         96,
         96
       ],
-      "gles_vs_pytorch_fp16_psnr_db": 73.9,
-      "max_abs_err": 0.000752
+      "gles_vs_pytorch_fp16_psnr_db": 73.72,
+      "max_abs_err": 0.000764
     }
   ]
 }

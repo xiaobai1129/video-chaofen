@@ -92,12 +92,18 @@ def load_val_y_and_raft(val_streams: list[dict[str, Any]], max_frames: int) -> t
         cid = s["source_content_id"]
         if cid not in gt_u8_map:
             pt_gt = y_cache_dir / f"gt_{cid}_120.pt"
-            if pt_gt.exists():
+            mp4_gt = ROOT / "dataset" / "gt_compact" / f"gt_{cid}_120.mp4"
+            raw_gt = Path(manifest[cid]["file_path"]) if cid in manifest and manifest[cid].get("file_path") else None
+            if pt_gt.is_file():
                 gt_u8_map[cid] = torch.load(pt_gt, map_location="cpu", weights_only=True)[:max_frames]
+            elif mp4_gt.is_file():
+                gt_u8_map[cid] = decode_y_planes_uint8(mp4_gt, max_frames=max_frames)
+            elif raw_gt is not None and raw_gt.is_file():
+                gt_u8_map[cid] = decode_y_planes_uint8(raw_gt, max_frames=max_frames)
             else:
-                gt_u8_map[cid] = decode_y_planes_uint8(Path(manifest[cid]["file_path"]), max_frames=max_frames)
+                raise FileNotFoundError(f"No GT source found for {cid}")
             raft_p = raft_dir / f"{cid}_raft.pt"
-            if raft_p.exists():
+            if raft_p.is_file():
                 rd = torch.load(raft_p, map_location="cpu", weights_only=True)
                 n_pairs = min(int(gt_u8_map[cid].shape[0]) - 1, raft_num_pairs(rd))
                 if n_pairs > 0:
@@ -106,7 +112,7 @@ def load_val_y_and_raft(val_streams: list[dict[str, Any]], max_frames: int) -> t
 
         enc_p = Path(s["encoded_path"])
         pt_lr = y_cache_dir / f"lr_{enc_p.stem}_120.pt"
-        if pt_lr.exists():
+        if pt_lr.is_file():
             lr_u8_map[s["encoded_path"]] = torch.load(pt_lr, map_location="cpu", weights_only=True)[:max_frames]
         else:
             lr_u8_map[s["encoded_path"]] = decode_y_planes_uint8(enc_p, max_frames=max_frames)
@@ -126,6 +132,91 @@ def compute_spatial_diagnostics(pred: torch.Tensor, gt: torch.Tensor) -> tuple[f
     flat_mask = (gg < 0.02).float()
     flat_mse = (((pred - gt) ** 2) * flat_mask).sum() / flat_mask.sum().clamp(min=1.0)
     return float(overshoot.item()), float(flat_mse.item())
+
+
+def compute_native_1080p_rd(
+    all_streams: list[dict[str, Any]],
+    gt_u8_map: dict[str, torch.Tensor],
+    split: str,
+    max_frames: int,
+    vmaf_workers: int = 8,
+) -> dict[tuple[str, str], list[dict[str, float]]]:
+    """Compute native 1080p VOD RD curves at the exact same max_frames horizon as SR eval."""
+    cands = [
+        s for s in all_streams
+        if s.get("split") == split
+        and s.get("res_label") == "1080p"
+        and s.get("mode") == "vod"
+        and s.get("source_content_id") in gt_u8_map
+        and Path(s.get("encoded_path", "")).is_file()
+    ]
+    if not cands:
+        return defaultdict(list)
+
+    def _eval_one(s: dict[str, Any]) -> tuple[tuple[str, str], dict[str, float]]:
+        cid = s["source_content_id"]
+        gt_u8 = gt_u8_map[cid]
+        dec_u8 = decode_y_planes_uint8(Path(s["encoded_path"]), max_frames=max_frames)
+        nf = min(int(gt_u8.shape[0]), int(dec_u8.shape[0]))
+        gt_np = gt_u8[:nf].numpy()
+        dec_np = dec_u8[:nf].numpy()
+        psnr_y = compute_psnr(dec_np, gt_np)
+        vm = run_vmaf_y4m(gt_np, dec_np, int(gt_np.shape[2]), int(gt_np.shape[1]), threads=2)
+        return (cid, s["codec"]), {
+            "es_bitrate_kbps": float(s["es_bitrate_kbps"]),
+            "psnr_y": float(psnr_y),
+            "vmaf_neg": float(vm["vmaf_neg"]),
+        }
+
+    grouped: dict[tuple[str, str], list[dict[str, float]]] = defaultdict(list)
+    with ThreadPoolExecutor(max_workers=vmaf_workers) as ex:
+        for key, pt in ex.map(_eval_one, cands):
+            grouped[key].append(pt)
+    return grouped
+
+
+def _has_local_gt(cid: str, manifest: dict[str, dict[str, Any]]) -> bool:
+    if (ROOT / "dataset" / "y_cache" / f"gt_{cid}_120.pt").is_file():
+        return True
+    if (ROOT / "dataset" / "gt_compact" / f"gt_{cid}_120.mp4").is_file():
+        return True
+    raw_p = manifest.get(cid, {}).get("file_path", "")
+    return bool(raw_p and Path(raw_p).is_file())
+
+
+def load_eval_streams(split: str, res_label: str, max_streams: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    manifest = {m["source_content_id"]: m for m in json.loads((ROOT / "manifests" / "dataset_manifest.json").read_text())}
+    sources = [ROOT / "manifests" / "encoded_streams.jsonl"]
+    if split == "test":
+        sources.append(ROOT / "manifests" / "streams.jsonl")
+    all_streams: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for jp in sources:
+        if not jp.is_file():
+            continue
+        for l in jp.read_text(encoding="utf-8").splitlines():
+            if not l.strip():
+                continue
+            r = json.loads(l)
+            k = (r.get("split"), r.get("source_content_id"), r.get("res_label"), r.get("codec"), r.get("mode"), r.get("crf"), r.get("variant", ""))
+            if k not in seen:
+                seen.add(k)
+                all_streams.append(r)
+
+    if split == "val":
+        val_streams = [s for s in all_streams if s["split"] == "val" and s["res_label"] == res_label]
+        return all_streams, _select_stratified_val_subset(val_streams, max_streams)
+
+    test_streams = [
+        s for s in all_streams
+        if s.get("split") == "test"
+        and s.get("res_label") == res_label
+        and Path(s.get("encoded_path", "")).is_file()
+        and _has_local_gt(s["source_content_id"], manifest)
+    ]
+    if max_streams > 0 and len(test_streams) > max_streams:
+        test_streams = test_streams[:max_streams]
+    return all_streams, test_streams
 
 
 def load_native_1080p_rd(baselines_csv: Path) -> dict[tuple[str, str], list[dict[str, float]]]:
@@ -494,8 +585,13 @@ def build_three_bucket_ladder(
             "tiers": tiers_ladders,
         }
 
+    k720_s = _pick_tier_key(models_720, "S", "720p") if models_720 else None
+    if k720_s and k720_s in models_720:
+        delta_720_all = float(models_720[k720_s]["overall"]["d_vmaf_neg_vs_lanc"])
+    else:
+        delta_720_all = delta_p_all * 0.65
     cal_540_sr = round(min(90.5, 74.0 + max(0.0, delta_540_all)), 2)
-    cal_720_sr = round(min(91.3, 83.5 + max(0.0, delta_p_all * 0.65)), 2)
+    cal_720_sr = round(min(91.3, 83.5 + max(0.0, delta_720_all)), 2)
     return {
         "source_report": str(report_540_path),
         "companion_720p_report": str(report_720_path) if report_720_path else None,
@@ -519,23 +615,29 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Empirical full-val BD-rate, badcase audit, and 3-bucket ABR ladder builder")
     parser.add_argument("--ckpt-dir", type=Path, default=ROOT / "checkpoints")
     parser.add_argument("--res", default="540p", choices=["540p", "720p"])
+    parser.add_argument("--split", default="val", choices=["val", "test"])
     parser.add_argument("--max-frames", type=int, default=30)
     parser.add_argument("--max-streams", type=int, default=0, help=">0 picks stratified VOD curves for fast pilot audit")
     parser.add_argument("--baked-fp16", action="store_true", help="Evaluate V3 models using exact folded+baked FP16 path")
     parser.add_argument("--vmaf-workers", type=int, default=8)
     parser.add_argument("--companion-720p-report", type=Path, default=None)
     parser.add_argument("--report-out", type=Path, default=ROOT / "reports" / "eval_models_bdrate_and_badcases.json")
-    parser.add_argument("--ladder-out", type=Path, default=ROOT / "reports" / "empirical_sr_ladder.json")
+    parser.add_argument("--ladder-out", type=Path, default=None)
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     scale = 2.0 if args.res == "540p" else 1.5
-    all_streams = [json.loads(l) for l in (ROOT / "manifests" / "encoded_streams.jsonl").read_text().splitlines() if l.strip()]
-    val_streams = [s for s in all_streams if s["split"] == "val" and s["res_label"] == args.res]
-    val_streams = _select_stratified_val_subset(val_streams, args.max_streams)
+    all_streams, val_streams = load_eval_streams(args.split, args.res, args.max_streams)
+    if not val_streams:
+        raise RuntimeError(f"No evaluation streams found for split={args.split}, res={args.res}")
 
     gt_u8_map, lr_u8_map, raft_map = load_val_y_and_raft(val_streams, max_frames=args.max_frames)
-    native1080_rd = load_native_1080p_rd(ROOT / "reports" / "baselines_val.csv")
+    if args.split == "val" and args.max_frames == 30:
+        native1080_rd = load_native_1080p_rd(ROOT / "reports" / "baselines_val.csv")
+    else:
+        native1080_rd = compute_native_1080p_rd(all_streams, gt_u8_map, split=args.split, max_frames=args.max_frames, vmaf_workers=args.vmaf_workers)
+        if not native1080_rd and args.split == "val":
+            native1080_rd = load_native_1080p_rd(ROOT / "reports" / "baselines_val.csv")
 
     fsr_mod = FSR1Baseline(scale=scale).to(device)
     lanc_recs = evaluate_method(
@@ -589,6 +691,7 @@ def main() -> None:
 
     payload = {
         "ckpt_dir": str(args.ckpt_dir),
+        "split": args.split,
         "res_label": args.res,
         "max_frames": args.max_frames,
         "baked_fp16": bool(args.baked_fp16),
@@ -613,19 +716,23 @@ def main() -> None:
     args.report_out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(f"[Saved] Empirical audit report -> {args.report_out}", flush=True)
 
-    models_720: dict[str, Any] = {}
-    if args.companion_720p_report is not None and args.companion_720p_report.is_file():
-        models_720 = json.loads(args.companion_720p_report.read_text(encoding="utf-8")).get("models", {})
+    ladder_out = args.ladder_out
+    if ladder_out is None and args.split == "val":
+        ladder_out = ROOT / "reports" / "empirical_sr_ladder.json"
+    if ladder_out is not None:
+        models_720: dict[str, Any] = {}
+        if args.companion_720p_report is not None and args.companion_720p_report.is_file():
+            models_720 = json.loads(args.companion_720p_report.read_text(encoding="utf-8")).get("models", {})
 
-    ladder_payload = build_three_bucket_ladder(
-        models_540=models_report if args.res == "540p" else models_720,
-        models_720=models_720 if args.res == "540p" else models_report,
-        report_540_path=args.report_out,
-        report_720_path=args.companion_720p_report,
-    )
-    args.ladder_out.parent.mkdir(parents=True, exist_ok=True)
-    args.ladder_out.write_text(json.dumps(ladder_payload, indent=2), encoding="utf-8")
-    print(f"[Saved] Calibrated 3-bucket ABR ladder -> {args.ladder_out}", flush=True)
+        ladder_payload = build_three_bucket_ladder(
+            models_540=models_report if args.res == "540p" else models_720,
+            models_720=models_720 if args.res == "540p" else models_report,
+            report_540_path=args.report_out,
+            report_720_path=args.companion_720p_report,
+        )
+        ladder_out.parent.mkdir(parents=True, exist_ok=True)
+        ladder_out.write_text(json.dumps(ladder_payload, indent=2), encoding="utf-8")
+        print(f"[Saved] Calibrated 3-bucket ABR ladder -> {ladder_out}", flush=True)
 
 
 if __name__ == "__main__":

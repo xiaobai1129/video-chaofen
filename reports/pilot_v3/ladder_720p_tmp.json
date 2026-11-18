@@ -2,10 +2,10 @@
   "source_report": "/root/workspace/video-chaofen/reports/pilot_v3/eval_720p_bdrate.json",
   "companion_720p_report": null,
   "primary_model_540p": "client_S_720p_noprior",
-  "measured_540p_vmaf_neg_all": 76.448,
-  "measured_540p_delta_vs_lanczos_all": 0.153,
-  "measured_540p_crf22_vmaf_neg": 89.205,
-  "measured_540p_crf26_vmaf_neg": 82.526,
+  "measured_540p_vmaf_neg_all": 76.088,
+  "measured_540p_delta_vs_lanczos_all": -0.207,
+  "measured_540p_crf22_vmaf_neg": 88.717,
+  "measured_540p_crf26_vmaf_neg": 82.121,
   "std_ladder": [
     {
       "name": "360p",
@@ -37,7 +37,7 @@
     {
       "name": "540p+SR",
       "bitrate_kbps": 1100.0,
-      "eff_vmaf_neg": 74.15
+      "eff_vmaf_neg": 74.0
     },
     {
       "name": "720p+SR",
@@ -93,7 +93,7 @@
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 86.7
+            "eff_vmaf_neg": 86.5
           },
           {
             "name": "1080p",
@@ -212,7 +212,7 @@
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 83.5
+            "eff_vmaf_neg": 83.53
           },
           {
             "name": "1080p",
@@ -234,7 +234,7 @@
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 83.5
+            "eff_vmaf_neg": 83.63
           },
           {
             "name": "1080p",
@@ -286,7 +286,7 @@
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 78.12
+            "eff_vmaf_neg": 78.0
           },
           {
             "name": "1080p",
@@ -308,7 +308,7 @@
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 78.67
+            "eff_vmaf_neg": 78.44
           },
           {
             "name": "1080p",
@@ -330,7 +330,7 @@
           {
             "name": "720p+SR",
             "bitrate_kbps": 2200.0,
-            "eff_vmaf_neg": 78.0
+            "eff_vmaf_neg": 78.38
           },
           {
             "name": "1080p",

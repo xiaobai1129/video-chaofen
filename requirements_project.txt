@@ -3,3 +3,4 @@
 imagehash
 bjontegaard
 av
+websocket-client

@@ -1,5 +1,8 @@
 {
   "clip_path": "/root/workspace/video-chaofen/dataset/y_cache/gt_synth_screen_val_120.pt",
+  "clip_paths": [
+    "/root/workspace/video-chaofen/dataset/y_cache/gt_synth_screen_val_120.pt"
+  ],
   "sr_evaluator": "SR(client_S_540p_prior_best.pt,v3)",
   "scale": 2.0,
   "crfs": [
@@ -26,36 +29,36 @@
           "qp_mean": 27.001,
           "kbps": 795.79,
           "lanc_vmaf_neg": 82.208,
-          "sr_vmaf_neg": 81.506,
+          "sr_vmaf_neg": 81.147,
           "lanc_psnr": 32.672,
-          "sr_psnr": 31.3568
+          "sr_psnr": 30.6903
         },
         {
           "crf": 26,
           "qp_mean": 31.236,
           "kbps": 603.29,
           "lanc_vmaf_neg": 79.024,
-          "sr_vmaf_neg": 78.634,
+          "sr_vmaf_neg": 78.385,
           "lanc_psnr": 32.3667,
-          "sr_psnr": 30.5635
+          "sr_psnr": 29.4398
         },
         {
           "crf": 30,
           "qp_mean": 35.648,
           "kbps": 437.81,
           "lanc_vmaf_neg": 74.368,
-          "sr_vmaf_neg": 74.289,
+          "sr_vmaf_neg": 74.068,
           "lanc_psnr": 31.8235,
-          "sr_psnr": 29.5454
+          "sr_psnr": 28.256
         },
         {
           "crf": 34,
           "qp_mean": 38.772,
           "kbps": 329.64,
           "lanc_vmaf_neg": 65.677,
-          "sr_vmaf_neg": 65.83,
+          "sr_vmaf_neg": 65.55,
           "lanc_psnr": 30.8461,
-          "sr_psnr": 28.5829
+          "sr_psnr": 27.5302
         }
       ],
       "legacy_lanczos_bdrate_vmaf_neg_pct": 0.0,
@@ -77,40 +80,40 @@
           "qp_mean": 25.469,
           "kbps": 810.41,
           "lanc_vmaf_neg": 82.032,
-          "sr_vmaf_neg": 81.345,
+          "sr_vmaf_neg": 80.953,
           "lanc_psnr": 32.6622,
-          "sr_psnr": 31.3506
+          "sr_psnr": 30.6844
         },
         {
           "crf": 26,
           "qp_mean": 29.399,
           "kbps": 614.38,
           "lanc_vmaf_neg": 78.821,
-          "sr_vmaf_neg": 78.436,
+          "sr_vmaf_neg": 78.167,
           "lanc_psnr": 32.3412,
-          "sr_psnr": 30.8152
+          "sr_psnr": 29.9284
         },
         {
           "crf": 30,
           "qp_mean": 32.649,
           "kbps": 456.58,
           "lanc_vmaf_neg": 73.65,
-          "sr_vmaf_neg": 73.431,
+          "sr_vmaf_neg": 73.058,
           "lanc_psnr": 31.7654,
-          "sr_psnr": 29.9369
+          "sr_psnr": 28.7375
         },
         {
           "crf": 34,
           "qp_mean": 35.416,
           "kbps": 332.11,
           "lanc_vmaf_neg": 64.904,
-          "sr_vmaf_neg": 64.825,
+          "sr_vmaf_neg": 64.757,
           "lanc_psnr": 30.7172,
-          "sr_psnr": 29.0157
+          "sr_psnr": 27.9041
         }
       ],
       "legacy_lanczos_bdrate_vmaf_neg_pct": 5.727,
-      "sr_bdrate_vmaf_neg_pct": 6.43,
+      "sr_bdrate_vmaf_neg_pct": 6.877,
       "passes_dual_non_degradation_gate": false
     }
   ],
@@ -131,36 +134,36 @@
             "qp_mean": 27.001,
             "kbps": 795.79,
             "lanc_vmaf_neg": 82.208,
-            "sr_vmaf_neg": 81.506,
+            "sr_vmaf_neg": 81.147,
             "lanc_psnr": 32.672,
-            "sr_psnr": 31.3568
+            "sr_psnr": 30.6903
           },
           {
             "crf": 26,
             "qp_mean": 31.236,
             "kbps": 603.29,
             "lanc_vmaf_neg": 79.024,
-            "sr_vmaf_neg": 78.634,
+            "sr_vmaf_neg": 78.385,
             "lanc_psnr": 32.3667,
-            "sr_psnr": 30.5635
+            "sr_psnr": 29.4398
           },
           {
             "crf": 30,
             "qp_mean": 35.648,
             "kbps": 437.81,
             "lanc_vmaf_neg": 74.368,
-            "sr_vmaf_neg": 74.289,
+            "sr_vmaf_neg": 74.068,
             "lanc_psnr": 31.8235,
-            "sr_psnr": 29.5454
+            "sr_psnr": 28.256
           },
           {
             "crf": 34,
             "qp_mean": 38.772,
             "kbps": 329.64,
             "lanc_vmaf_neg": 65.677,
-            "sr_vmaf_neg": 65.83,
+            "sr_vmaf_neg": 65.55,
             "lanc_psnr": 30.8461,
-            "sr_psnr": 28.5829
+            "sr_psnr": 27.5302
           }
         ],
         "legacy_lanczos_bdrate_vmaf_neg_pct": 0.0,
@@ -182,40 +185,40 @@
             "qp_mean": 25.469,
             "kbps": 810.41,
             "lanc_vmaf_neg": 82.032,
-            "sr_vmaf_neg": 81.345,
+            "sr_vmaf_neg": 80.953,
             "lanc_psnr": 32.6622,
-            "sr_psnr": 31.3506
+            "sr_psnr": 30.6844
           },
           {
             "crf": 26,
             "qp_mean": 29.399,
             "kbps": 614.38,
             "lanc_vmaf_neg": 78.821,
-            "sr_vmaf_neg": 78.436,
+            "sr_vmaf_neg": 78.167,
             "lanc_psnr": 32.3412,
-            "sr_psnr": 30.8152
+            "sr_psnr": 29.9284
           },
           {
             "crf": 30,
             "qp_mean": 32.649,
             "kbps": 456.58,
             "lanc_vmaf_neg": 73.65,
-            "sr_vmaf_neg": 73.431,
+            "sr_vmaf_neg": 73.058,
             "lanc_psnr": 31.7654,
-            "sr_psnr": 29.9369
+            "sr_psnr": 28.7375
           },
           {
             "crf": 34,
             "qp_mean": 35.416,
             "kbps": 332.11,
             "lanc_vmaf_neg": 64.904,
-            "sr_vmaf_neg": 64.825,
+            "sr_vmaf_neg": 64.757,
             "lanc_psnr": 30.7172,
-            "sr_psnr": 29.0157
+            "sr_psnr": 27.9041
           }
         ],
         "legacy_lanczos_bdrate_vmaf_neg_pct": 5.727,
-        "sr_bdrate_vmaf_neg_pct": 6.43,
+        "sr_bdrate_vmaf_neg_pct": 6.877,
         "passes_dual_non_degradation_gate": false
       }
     ],
@@ -238,36 +241,36 @@
             "qp_mean": 27.171,
             "kbps": 948.41,
             "lanc_vmaf_neg": 83.267,
-            "sr_vmaf_neg": 82.407,
+            "sr_vmaf_neg": 81.885,
             "lanc_psnr": 32.7569,
-            "sr_psnr": 31.1262
+            "sr_psnr": 30.2033
           },
           {
             "crf": 26,
             "qp_mean": 31.192,
             "kbps": 725.64,
             "lanc_vmaf_neg": 81.329,
-            "sr_vmaf_neg": 80.706,
+            "sr_vmaf_neg": 80.316,
             "lanc_psnr": 32.59,
-            "sr_psnr": 30.7204
+            "sr_psnr": 29.5572
           },
           {
             "crf": 30,
             "qp_mean": 35.243,
             "kbps": 534.55,
             "lanc_vmaf_neg": 77.845,
-            "sr_vmaf_neg": 77.541,
+            "sr_vmaf_neg": 77.109,
             "lanc_psnr": 32.2533,
-            "sr_psnr": 30.0208
+            "sr_psnr": 28.6476
           },
           {
             "crf": 34,
             "qp_mean": 39.263,
             "kbps": 377.54,
             "lanc_vmaf_neg": 71.644,
-            "sr_vmaf_neg": 71.649,
+            "sr_vmaf_neg": 71.222,
             "lanc_psnr": 31.5928,
-            "sr_psnr": 28.8356
+            "sr_psnr": 27.7977
           }
         ],
         "legacy_lanczos_bdrate_vmaf_neg_pct": 0.0,
@@ -292,40 +295,40 @@
             "qp_mean": 25.927,
             "kbps": 1080.67,
             "lanc_vmaf_neg": 83.598,
-            "sr_vmaf_neg": 82.721,
+            "sr_vmaf_neg": 82.202,
             "lanc_psnr": 32.7806,
-            "sr_psnr": 31.4364
+            "sr_psnr": 30.7706
           },
           {
             "crf": 26,
             "qp_mean": 29.989,
             "kbps": 840.24,
             "lanc_vmaf_neg": 82.013,
-            "sr_vmaf_neg": 81.294,
+            "sr_vmaf_neg": 80.976,
             "lanc_psnr": 32.6428,
-            "sr_psnr": 31.0263
+            "sr_psnr": 30.1142
           },
           {
             "crf": 30,
             "qp_mean": 34.086,
             "kbps": 631.78,
             "lanc_vmaf_neg": 79.347,
-            "sr_vmaf_neg": 78.882,
+            "sr_vmaf_neg": 78.654,
             "lanc_psnr": 32.3645,
-            "sr_psnr": 30.086
+            "sr_psnr": 28.6992
           },
           {
             "crf": 34,
             "qp_mean": 38.056,
             "kbps": 463.54,
             "lanc_vmaf_neg": 74.298,
-            "sr_vmaf_neg": 74.178,
+            "sr_vmaf_neg": 73.927,
             "lanc_psnr": 31.8264,
-            "sr_psnr": 29.1522
+            "sr_psnr": 27.9444
           }
         ],
         "legacy_lanczos_bdrate_vmaf_neg_pct": 6.01,
-        "sr_bdrate_vmaf_neg_pct": 6.273,
+        "sr_bdrate_vmaf_neg_pct": 4.58,
         "passes_dual_non_degradation_gate": false
       }
     ]
