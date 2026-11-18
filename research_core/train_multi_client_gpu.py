@@ -20,6 +20,7 @@ import argparse
 from collections import deque
 import copy
 import csv
+import io
 import math
 import queue
 import random
@@ -31,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import av
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -214,11 +216,9 @@ def parse_student_specs(spec_str: str, batch_size: int, p_micro_batch: int) -> l
         tier_raw, prior_raw = token.split(":", 1)
         tier = tier_raw.strip().upper()
         use_prior = prior_raw.strip().lower() == "prior"
-        # Idea #354: tiered large micro-batches -> L:192 (1 fwd), S:96 (2 blocks), P:48 (4 blocks)
+        # Idea #354: tiered large micro-batches -> L:192 (1 fwd), S:192 (1 fwd), P:p_micro_batch (default 96)
         if tier == "P":
             mb = min(batch_size, max(1, p_micro_batch))
-        elif tier == "S":
-            mb = min(batch_size, max(1, batch_size // 2))
         else:
             mb = batch_size
         specs.append((tier, use_prior, mb))
@@ -333,6 +333,7 @@ class GPUResidentDataEngine:
 
         self.mp4_ram: dict[str, bytes] = {}
         self.pt_mmap_cache: dict[str, torch.Tensor] = {}
+        self.u8_ram_cache: dict[str, torch.Tensor] = {}
         self._preload_hot_pt_and_mp4_ram(preload_workers=preload_workers)
 
         self.raft_on_gpu = False
@@ -342,6 +343,8 @@ class GPUResidentDataEngine:
         self.val_on_gpu = False
         self.val_tensors: dict[str, torch.Tensor] = {}
         self._preload_val_set()
+
+        self._populate_hot_u8_cache(preload_workers=preload_workers)
 
     def _build_pkt_ratio_table(self, preload_workers: int = 16) -> tuple[torch.Tensor, dict[str, int]]:
         """Scan every training stream's display-ordered packet sizes ONCE at startup (Idea #353.1)."""
@@ -507,16 +510,32 @@ class GPUResidentDataEngine:
                 flush=True,
             )
         else:
-            for cid, p in raft_items:
-                d = torch.load(p, map_location="cpu", weights_only=True, mmap=True)
-                d_wrap = dict(d)
-                d_wrap["num_pairs"] = raft_num_pairs(d)
-                d_wrap["mask_w"] = int(d.get("mask_shape", (0, 1, 540, 960))[-1])
-                self.raft_pool[cid] = d_wrap
+            avail_gb = _read_host_mem_available_gb()
+            load_to_ram = avail_gb >= (total_raft_gb + 80.0)
+            if load_to_ram:
+                def _load_ram(item: tuple[str, Path]) -> tuple[str, dict[str, Any]]:
+                    cid, p = item
+                    d = torch.load(p, map_location="cpu", weights_only=True)
+                    d_wrap = dict(d)
+                    d_wrap["num_pairs"] = raft_num_pairs(d)
+                    d_wrap["mask_w"] = int(d.get("mask_shape", (0, 1, 540, 960))[-1])
+                    return cid, d_wrap
+
+                with ThreadPoolExecutor(max_workers=preload_workers) as ex:
+                    for cid, d_wrap in ex.map(_load_ram, raft_items):
+                        self.raft_pool[cid] = d_wrap
+            else:
+                for cid, p in raft_items:
+                    d = torch.load(p, map_location="cpu", weights_only=True, mmap=True)
+                    d_wrap = dict(d)
+                    d_wrap["num_pairs"] = raft_num_pairs(d)
+                    d_wrap["mask_w"] = int(d.get("mask_shape", (0, 1, 540, 960))[-1])
+                    self.raft_pool[cid] = d_wrap
             dt = time.perf_counter() - t0
+            mode_str = "Host RAM" if load_to_ram else "CPU mmap"
             print(
-                f"[GPUPool] Mapped {len(self.raft_pool)} RAFT dicts ({total_raft_gb:.2f} GiB) in CPU mmap "
-                f"(GPU interpolation enabled) in {dt:.1f}s.",
+                f"[GPUPool] Loaded {len(self.raft_pool)} RAFT dicts ({total_raft_gb:.2f} GiB) in {mode_str} "
+                f"(small-crop GPU interpolation enabled) in {dt:.1f}s.",
                 flush=True,
             )
 
@@ -568,8 +587,113 @@ class GPUResidentDataEngine:
             flush=True,
         )
 
+    def _populate_hot_u8_cache(self, preload_workers: int = 16) -> None:
+        """Idea #355: decode highest-priority GT & screen/endpoint LR streams into Host uint8 tensors."""
+        avail_gb = _read_host_mem_available_gb()
+        budget_gb = min(40.0, max(0.0, avail_gb - 55.0))
+        if budget_gb < 0.5:
+            print(f"[HotU8Pool] Skipped (Host MemAvailable={avail_gb:.1f}GB <= 55.5GB safety floor).", flush=True)
+            return
+
+        t0 = time.perf_counter()
+        gt_scores: dict[str, float] = {}
+        gt_frames: dict[str, int] = {}
+        lr_scores: dict[str, float] = {}
+        lr_meta: dict[str, tuple[int, int, int]] = {}
+
+        for s, w in zip(self.streams, self.stratified_weights):
+            cid = s["source_content_id"]
+            enc_key = s["encoded_path"]
+            is_scr = bool(s.get("is_screen_content", False))
+            crf = int(s.get("crf", 26))
+            nf = int(self.stream_max_frames.get(enc_key, self.max_frames))
+
+            gt_scores[cid] = gt_scores.get(cid, 0.0) + w * (1.5 if is_scr else 1.0)
+            gt_frames[cid] = max(gt_frames.get(cid, 0), nf)
+
+            lr_mult = 2.0 if (is_scr or crf <= 20 or crf >= 36) else 1.0
+            lr_scores[enc_key] = lr_scores.get(enc_key, 0.0) + w * lr_mult
+            lr_meta[enc_key] = (nf, int(s.get("width", 960)), int(s.get("height", 540)))
+
+        candidates: list[tuple[float, Path, int]] = []
+        seen_paths: set[str] = set()
+        for cid, sc in gt_scores.items():
+            kind, p = self.gt_sources[cid]
+            k = str(p)
+            if kind == "pt" or k in self.pt_mmap_cache or k in seen_paths:
+                continue
+            seen_paths.add(k)
+            est_bytes = max(1, gt_frames.get(cid, self.max_frames)) * 1080 * 1920
+            candidates.append((sc / max(est_bytes / (1024.0**3), 0.05), p, est_bytes))
+
+        for enc_key, sc in lr_scores.items():
+            kind, p = self.lr_sources[enc_key]
+            k = str(p)
+            if kind == "pt" or k in self.pt_mmap_cache or k in seen_paths:
+                continue
+            seen_paths.add(k)
+            nf, w_px, h_px = lr_meta[enc_key]
+            est_bytes = max(1, nf) * w_px * h_px
+            candidates.append((sc / max(est_bytes / (1024.0**3), 0.02), p, est_bytes))
+
+        candidates.sort(key=lambda x: -x[0])
+        budget_bytes = int(budget_gb * (1024.0**3))
+        to_decode: list[Path] = []
+        used_est = 0
+        for _prio, p, est_b in candidates:
+            if used_est + est_b > budget_bytes:
+                continue
+            to_decode.append(p)
+            used_est += est_b
+
+        if not to_decode:
+            return
+
+        def _dec_one(p: Path) -> tuple[str, torch.Tensor | None]:
+            k = str(p)
+            raw = self.mp4_ram.get(k)
+            try:
+                src = io.BytesIO(raw) if raw is not None else str(p)
+                frames: list[torch.Tensor] = []
+                with av.open(src) as container:
+                    stream = container.streams.video[0]
+                    stream.thread_type = "AUTO"
+                    stream.thread_count = 1
+                    for idx, frame in enumerate(container.decode(stream)):
+                        if idx >= self.max_frames:
+                            break
+                        frames.append(torch.from_numpy(frame.to_ndarray(format="gray").copy()))
+                if not frames:
+                    return k, None
+                return k, torch.stack(frames, dim=0).contiguous()
+            except Exception:
+                return k, None
+
+        actual_bytes = 0
+        with ThreadPoolExecutor(max_workers=max(1, preload_workers)) as ex:
+            for k, ten in ex.map(_dec_one, to_decode):
+                if ten is not None:
+                    self.u8_ram_cache[k] = ten
+                    actual_bytes += int(ten.numel() * ten.element_size())
+
+        dt = time.perf_counter() - t0
+        print(
+            f"[HotU8Pool] Decoded {len(self.u8_ram_cache)} hot GT/LR streams "
+            f"({actual_bytes / (1024.0**3):.2f} GiB uint8) into Host RAM in {dt:.1f}s "
+            f"(budget={budget_gb:.1f}GB, reserve>=55GB free).",
+            flush=True,
+        )
+
     def read_window_u8(self, path: Path, t0: int) -> torch.Tensor:
         k = str(path)
+        if k in self.u8_ram_cache:
+            vid = self.u8_ram_cache[k]
+            eff_t0 = min(t0, max(0, int(vid.shape[0]) - self.clip_len))
+            win = vid[eff_t0 : eff_t0 + self.clip_len]
+            if win.shape[0] < self.clip_len:
+                pad = win[-1:].repeat(self.clip_len - win.shape[0], 1, 1)
+                win = torch.cat([win, pad], dim=0)
+            return win
         if k in self.pt_mmap_cache:
             vid = self.pt_mmap_cache[k]
             eff_t0 = min(t0, max(0, int(vid.shape[0]) - self.clip_len))
@@ -641,23 +765,24 @@ class GPUResidentDataEngine:
 
         return (cid, t0, hy0, hx0, d4_op, enc_key)
 
-    @torch.no_grad()
-    def extract_raft_batch_gpu(self, raft_meta: list[tuple[Any, ...]]) -> tuple[torch.Tensor, torch.Tensor]:
-        bsz = len(raft_meta)
+    def prepare_raft_batch_cpu(self, raft_meta: list[tuple[Any, ...]]) -> dict[str, Any] | None:
+        """Crop & pack compact RAFT slices on CPU for 13x smaller PCIe transfer (#353/#355)."""
+        if self.raft_on_gpu:
+            return None
         out_h, out_w = self.hr_patch, self.hr_patch
         fh, fw = out_h // 2, out_w // 2
-
-        flow_hr = torch.zeros((bsz, self.num_pairs, 2, out_h, out_w), dtype=torch.float32, device=self.device)
-        mask_hr = torch.ones((bsz, self.num_pairs, 1, out_h, out_w), dtype=torch.float32, device=self.device)
+        ch270 = (fh + 3) // 2 + 1
+        cw270 = (fw + 3) // 2 + 1
+        bw_bytes_cap = (fw + 14) // 8
 
         compact_indices: list[int] = []
         compact_fq: list[torch.Tensor] = []
         compact_fs: list[torch.Tensor] = []
         compact_mp: list[torch.Tensor] = []
         compact_coords: list[tuple[int, int, int]] = []
+        legacy_items: list[tuple[int, torch.Tensor, torch.Tensor]] = []
         d4_ops: list[int] = []
 
-        bw_bytes_cap = (fw + 14) // 8
         for b_idx, meta in enumerate(raft_meta):
             cid, t0, hy0, hx0 = meta[0], int(meta[1]), int(meta[2]), int(meta[3])
             d4_op = int(meta[4]) if len(meta) >= 5 else 0
@@ -667,45 +792,149 @@ class GPUResidentDataEngine:
                 continue
             fy0, fx0 = hy0 // 2, hx0 // 2
             if r.get("format") == RAFT_COMPACT_FORMAT:
-                compact_indices.append(b_idx)
-                fq_s = r["flow_q"][t0 : t0 + self.num_pairs]
+                fq_full = r["flow_q"]
+                h270, w270 = int(fq_full.shape[-2]), int(fq_full.shape[-1])
+                ys, xs = fy0 // 2 - 1, fx0 // 2 - 1
+                if ys >= 0 and ys + ch270 <= h270 and xs >= 0 and xs + cw270 <= w270:
+                    fq_crop = fq_full[t0 : t0 + self.num_pairs, :, ys : ys + ch270, xs : xs + cw270]
+                else:
+                    y0_c, y1_c = max(0, ys), min(h270, ys + ch270)
+                    x0_c, x1_c = max(0, xs), min(w270, xs + cw270)
+                    fq_sub = fq_full[t0 : t0 + self.num_pairs, :, y0_c:y1_c, x0_c:x1_c]
+                    fq_crop = F.pad(
+                        fq_sub,
+                        (max(0, -xs), max(0, xs + cw270 - w270), max(0, -ys), max(0, ys + ch270 - h270)),
+                        mode="replicate",
+                    )
                 fs_s = r["flow_scale"][t0 : t0 + self.num_pairs]
                 mp_full = r["mask_packed"]
                 mp_w_bytes = int(mp_full.shape[-1])
                 bw_bytes = min(mp_w_bytes, bw_bytes_cap)
                 bx0_s = min(fx0 // 8, max(0, mp_w_bytes - bw_bytes))
                 mp_s = mp_full[t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, bx0_s : bx0_s + bw_bytes]
-                if not self.raft_on_gpu:
-                    fq_s = fq_s.to(self.device, non_blocking=True)
-                    fs_s = fs_s.to(self.device, non_blocking=True)
-                    mp_s = mp_s.to(self.device, non_blocking=True)
-                compact_fq.append(fq_s)
+                if mp_s.shape[-1] < bw_bytes_cap:
+                    mp_s = F.pad(mp_s, (0, bw_bytes_cap - mp_s.shape[-1]))
+                compact_indices.append(b_idx)
+                compact_fq.append(fq_crop)
                 compact_fs.append(fs_s)
                 compact_mp.append(mp_s)
                 compact_coords.append((fy0, fx0, fx0 - bx0_s * 8))
             else:
-                fl_s = r["flow"][t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, fx0 : fx0 + fw].to(self.device).float()
-                mk_s = r["valid_mask"][t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, fx0 : fx0 + fw].to(self.device).float()
-                flow_hr[b_idx] = F.interpolate(fl_s, size=(out_h, out_w), mode="bilinear", align_corners=False) * 2.0
-                mask_hr[b_idx] = F.interpolate(mk_s, size=(out_h, out_w), mode="nearest")
+                fl_s = r["flow"][t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, fx0 : fx0 + fw].float()
+                mk_s = r["valid_mask"][t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, fx0 : fx0 + fw].float()
+                legacy_items.append((b_idx, fl_s, mk_s))
+
+        fq_cpu = torch.stack(compact_fq, dim=0) if compact_fq else None
+        fs_cpu = torch.stack(compact_fs, dim=0) if compact_fs else None
+        mp_cpu = torch.stack(compact_mp, dim=0) if compact_mp else None
+        if self.device.type == "cuda" and fq_cpu is not None and fs_cpu is not None and mp_cpu is not None:
+            fq_cpu = fq_cpu.pin_memory()
+            fs_cpu = fs_cpu.pin_memory()
+            mp_cpu = mp_cpu.pin_memory()
+
+        return {
+            "bsz": len(raft_meta),
+            "out_hw": (out_h, out_w),
+            "fh_fw": (fh, fw),
+            "ch_cw_270": (ch270, cw270),
+            "compact_indices": compact_indices,
+            "fq_cpu": fq_cpu,
+            "fs_cpu": fs_cpu,
+            "mp_cpu": mp_cpu,
+            "compact_coords": compact_coords,
+            "legacy_items": legacy_items,
+            "d4_ops": d4_ops,
+        }
+
+    @torch.no_grad()
+    def extract_raft_batch_gpu(
+        self,
+        raft_meta: list[tuple[Any, ...]],
+        prepacked_raft: dict[str, Any] | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        bsz = len(raft_meta)
+        out_h, out_w = self.hr_patch, self.hr_patch
+        fh, fw = out_h // 2, out_w // 2
+        ch270 = (fh + 3) // 2 + 1
+        cw270 = (fw + 3) // 2 + 1
+
+        flow_hr = torch.zeros((bsz, self.num_pairs, 2, out_h, out_w), dtype=torch.float32, device=self.device)
+        mask_hr = torch.ones((bsz, self.num_pairs, 1, out_h, out_w), dtype=torch.float32, device=self.device)
+
+        if prepacked_raft is None and not self.raft_on_gpu:
+            prepacked_raft = self.prepare_raft_batch_cpu(raft_meta)
+
+        if prepacked_raft is not None:
+            compact_indices = prepacked_raft["compact_indices"]
+            compact_coords = prepacked_raft["compact_coords"]
+            d4_ops = prepacked_raft["d4_ops"]
+            for b_idx, fl_s, mk_s in prepacked_raft["legacy_items"]:
+                fl_g = fl_s.to(self.device, non_blocking=True)
+                mk_g = mk_s.to(self.device, non_blocking=True)
+                flow_hr[b_idx] = F.interpolate(fl_g, size=(out_h, out_w), mode="bilinear", align_corners=False) * 2.0
+                mask_hr[b_idx] = F.interpolate(mk_g, size=(out_h, out_w), mode="nearest")
+            if compact_indices:
+                fq_cat = prepacked_raft["fq_cpu"].to(self.device, non_blocking=True).float()
+                fs_cat = prepacked_raft["fs_cpu"].to(self.device, non_blocking=True).float()
+                mp_cat = prepacked_raft["mp_cpu"].to(self.device, non_blocking=True)
+                f270_crops = fq_cat * fs_cat
+        else:
+            compact_indices = []
+            compact_fq: list[torch.Tensor] = []
+            compact_fs: list[torch.Tensor] = []
+            compact_mp: list[torch.Tensor] = []
+            compact_coords = []
+            d4_ops = []
+
+            bw_bytes_cap = (fw + 14) // 8
+            for b_idx, meta in enumerate(raft_meta):
+                cid, t0, hy0, hx0 = meta[0], int(meta[1]), int(meta[2]), int(meta[3])
+                d4_op = int(meta[4]) if len(meta) >= 5 else 0
+                d4_ops.append(d4_op)
+                r = self.raft_pool.get(cid)
+                if r is None or t0 + self.num_pairs > r["num_pairs"]:
+                    continue
+                fy0, fx0 = hy0 // 2, hx0 // 2
+                if r.get("format") == RAFT_COMPACT_FORMAT:
+                    fq_full = r["flow_q"]
+                    h270, w270 = int(fq_full.shape[-2]), int(fq_full.shape[-1])
+                    ys, xs = fy0 // 2 - 1, fx0 // 2 - 1
+                    if ys >= 0 and ys + ch270 <= h270 and xs >= 0 and xs + cw270 <= w270:
+                        fq_crop = fq_full[t0 : t0 + self.num_pairs, :, ys : ys + ch270, xs : xs + cw270]
+                    else:
+                        y0_c, y1_c = max(0, ys), min(h270, ys + ch270)
+                        x0_c, x1_c = max(0, xs), min(w270, xs + cw270)
+                        fq_sub = fq_full[t0 : t0 + self.num_pairs, :, y0_c:y1_c, x0_c:x1_c]
+                        fq_crop = F.pad(
+                            fq_sub,
+                            (max(0, -xs), max(0, xs + cw270 - w270), max(0, -ys), max(0, ys + ch270 - h270)),
+                            mode="replicate",
+                        )
+                    fs_s = r["flow_scale"][t0 : t0 + self.num_pairs]
+                    mp_full = r["mask_packed"]
+                    mp_w_bytes = int(mp_full.shape[-1])
+                    bw_bytes = min(mp_w_bytes, bw_bytes_cap)
+                    bx0_s = min(fx0 // 8, max(0, mp_w_bytes - bw_bytes))
+                    mp_s = mp_full[t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, bx0_s : bx0_s + bw_bytes]
+                    if mp_s.shape[-1] < bw_bytes_cap:
+                        mp_s = F.pad(mp_s, (0, bw_bytes_cap - mp_s.shape[-1]))
+                    compact_indices.append(b_idx)
+                    compact_fq.append(fq_crop)
+                    compact_fs.append(fs_s)
+                    compact_mp.append(mp_s)
+                    compact_coords.append((fy0, fx0, fx0 - bx0_s * 8))
+                else:
+                    fl_s = r["flow"][t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, fx0 : fx0 + fw].to(self.device).float()
+                    mk_s = r["valid_mask"][t0 : t0 + self.num_pairs, :, fy0 : fy0 + fh, fx0 : fx0 + fw].to(self.device).float()
+                    flow_hr[b_idx] = F.interpolate(fl_s, size=(out_h, out_w), mode="bilinear", align_corners=False) * 2.0
+                    mask_hr[b_idx] = F.interpolate(mk_s, size=(out_h, out_w), mode="nearest")
+
+            if compact_indices:
+                f270_crops = torch.stack(compact_fq, dim=0).float() * torch.stack(compact_fs, dim=0).float()
+                mp_cat = torch.stack(compact_mp, dim=0)
 
         if compact_indices:
             n_v = len(compact_indices)
-            fq_cat = torch.stack(compact_fq, dim=0).float()
-            fs_cat = torch.stack(compact_fs, dim=0).float()
-            f270 = (fq_cat * fs_cat).flatten(0, 1)
-            f270_pad = F.pad(f270, (1, 2, 1, 2), mode="replicate").view(
-                n_v, self.num_pairs, 2, f270.shape[-2] + 3, f270.shape[-1] + 3
-            )
-            ch270 = (fh + 3) // 2 + 1
-            cw270 = (fw + 3) // 2 + 1
-            f270_crops = torch.stack(
-                [
-                    f270_pad[i, :, :, fy0 // 2 : fy0 // 2 + ch270, fx0 // 2 : fx0 // 2 + cw270]
-                    for i, (fy0, fx0, _) in enumerate(compact_coords)
-                ],
-                dim=0,
-            )
             f540_crops = F.interpolate(
                 f270_crops.flatten(0, 1), scale_factor=2.0, mode="bilinear", align_corners=False
             ).view(n_v, self.num_pairs, 2, ch270 * 2, cw270 * 2)
@@ -722,7 +951,6 @@ class GPUResidentDataEngine:
                 .view(n_v, self.num_pairs, 2, out_h, out_w)
             )
 
-            mp_cat = torch.stack(compact_mp, dim=0)
             m_unpacked = ((mp_cat.unsqueeze(-1) >> self._bit_shifts) & 1).flatten(-2, -1)
             m_crops = torch.stack(
                 [m_unpacked[i, :, :, :, bit_off : bit_off + fw] for i, (_, _, bit_off) in enumerate(compact_coords)],
@@ -772,16 +1000,18 @@ class GPUResidentDataEngine:
             max_gt_diff = max(max_gt_diff, int((ref_gt.int() - fast_gt.int()).abs().max().item()))
 
             cpu_raft = torch.load(self.raft_paths[cid], map_location="cpu", weights_only=True)
-            ref_fl, ref_mk = extract_raft_window(
-                cpu_raft,
-                t0=t0,
-                num_pairs=self.num_pairs,
-                out_size=(self.hr_patch, self.hr_patch),
-                crop_540=(hy0 // 2, hx0 // 2, self.hr_patch // 2, self.hr_patch // 2),
-            )
-            gpu_fl, gpu_mk = self.extract_raft_batch_gpu([(cid, t0, hy0, hx0)])
-            max_flow_diff = max(max_flow_diff, float((ref_fl - gpu_fl[0].cpu()).abs().max().item()))
-            max_mask_diff = max(max_mask_diff, float((ref_mk - gpu_mk[0].cpu()).abs().max().item()))
+            for y0_c, x0_c in ((y0, x0), (0, 0)):
+                hy0_c, hx0_c = int(round(y0_c * self.scale)), int(round(x0_c * self.scale))
+                ref_fl, ref_mk = extract_raft_window(
+                    cpu_raft,
+                    t0=t0,
+                    num_pairs=self.num_pairs,
+                    out_size=(self.hr_patch, self.hr_patch),
+                    crop_540=(hy0_c // 2, hx0_c // 2, self.hr_patch // 2, self.hr_patch // 2),
+                )
+                gpu_fl, gpu_mk = self.extract_raft_batch_gpu([(cid, t0, hy0_c, hx0_c)])
+                max_flow_diff = max(max_flow_diff, float((ref_fl - gpu_fl[0].cpu()).abs().max().item()))
+                max_mask_diff = max(max_mask_diff, float((ref_mk - gpu_mk[0].cpu()).abs().max().item()))
 
             checked += 1
             if checked >= 2:
@@ -813,6 +1043,7 @@ class AsyncBatchPrefetcher:
         batch_size: int,
         skip_steps: int = 0,
         use_importance: bool = True,
+        prepare_raft: bool = False,
     ):
         num_steps = max(1, total_samples // batch_size)
         n_streams = len(self.engine.streams)
@@ -858,7 +1089,12 @@ class AsyncBatchPrefetcher:
                         return self.engine.decode_crop_into(slot_i, stream_i, lr_u8, gt_u8, prior)
 
                     raft_meta = list(self.executor.map(_task, enumerate(batch_indices)))
-                    q.put((step, lr_u8, gt_u8, prior, raft_meta))
+                    prepacked_raft = (
+                        self.engine.prepare_raft_batch_cpu(raft_meta)
+                        if (prepare_raft and not self.engine.raft_on_gpu)
+                        else None
+                    )
+                    q.put((step, lr_u8, gt_u8, prior, raft_meta, prepacked_raft))
             except BaseException as exc:
                 q.put(exc)
             finally:
@@ -1229,22 +1465,30 @@ def _run_multiframe_teacher(
     rbits: torch.Tensor,
     trim_halo: int = 1,
     tta: bool = False,
-) -> tuple[torch.Tensor, torch.Tensor]:
+    return_feat: bool = True,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
     """B*T vectorized multi-frame teacher forward with optional 2x horizontal-flip TTA (Idea #363)."""
 
-    def _one(lr_in: torch.Tensor, fl_in: torch.Tensor, mk_in: torch.Tensor, flip: bool) -> tuple[torch.Tensor, torch.Tensor]:
-        ts, tf = teacher(
+    def _one(
+        lr_in: torch.Tensor, fl_in: torch.Tensor, mk_in: torch.Tensor, flip: bool
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        res = teacher(
             lr_in,
             flows_to_prev=fl_in,
             valid_masks=mk_in,
             prior=prior,
             frame_rel_bits=rbits,
-            return_feat=True,
+            return_feat=return_feat,
             trim_halo=trim_halo,
         )
+        if return_feat:
+            ts, tf = res
+        else:
+            ts, tf = res, None
         if flip:
             ts = torch.flip(ts, dims=[-1])
-            tf = torch.flip(tf, dims=[-1])
+            if tf is not None:
+                tf = torch.flip(tf, dims=[-1])
         return ts, tf
 
     ts, tf = _one(lr_seq, flows, masks, False)
@@ -1255,8 +1499,30 @@ def _run_multiframe_teacher(
         mk_f = torch.flip(masks, dims=[-1])
         ts2, tf2 = _one(lr_f, fl_f, mk_f, True)
         ts = 0.5 * (ts + ts2)
-        tf = 0.5 * (tf + tf2)
+        if tf is not None and tf2 is not None:
+            tf = 0.5 * (tf + tf2)
     return ts, tf
+
+
+def _compute_reg_loss(
+    raw_stu: torch.nn.Module,
+    arch_v: str,
+    phase: str,
+    use_prior: bool,
+    prior_sub: torch.Tensor,
+    precomputed_wbs: list[tuple[torch.Tensor, torch.Tensor] | None] | None,
+) -> torch.Tensor | None:
+    """Compute equivalent-kernel L2, basis orthogonality, and diversity regularizers."""
+    reg_loss: torch.Tensor | None = None
+    if arch_v == "v3" or phase in ("B", "C"):
+        reg_loss = 1e-5 * raw_stu.equivalent_kernel_l2_reg(precomputed_wbs=precomputed_wbs)
+    if arch_v == "v3" and use_prior:
+        ortho = 1e-3 * raw_stu.basis_orthogonality_loss()
+        reg_loss = ortho if reg_loss is None else (reg_loss + ortho)
+        lp = raw_stu.prior_mod.predict_layer_params(prior_sub) if raw_stu.prior_mod is not None else None
+        if lp is not None:
+            reg_loss = reg_loss + 1e-3 * raw_stu.basis_diversity_loss(lp)
+    return reg_loss
 
 
 def _load_shared_teacher(teacher_ckpt: Path | None, scale: float, device: torch.device):
@@ -1319,7 +1585,7 @@ def main() -> None:
     parser.add_argument("--stop-after-epoch", type=int, default=0)
     parser.add_argument("--clip-len", type=int, default=0, help="0 = auto (7 for v3 T=7->center-5 halo, 5 otherwise)")
     parser.add_argument("--batch-size", type=int, default=192)
-    parser.add_argument("--p-micro-batch", type=int, default=48)
+    parser.add_argument("--p-micro-batch", type=int, default=96)
     parser.add_argument("--grad-accum-chunk", type=int, default=0, help="0 = no mid-student split (tiered micro-batch only)")
     parser.add_argument("--lr-patch", type=int, default=192)
     parser.add_argument("--phase-c-patch", type=int, default=0, help="0 = auto (192 for v3, 256 for v2)")
@@ -1342,6 +1608,7 @@ def main() -> None:
     parser.add_argument("--no-gdrive-sync", action="store_true")
     parser.add_argument("--include-gdrive-cache", action="store_true")
     parser.add_argument("--teacher-tta", action="store_true", help="2x hflip self-ensemble teacher in Phase B/C (Idea #363)")
+    parser.add_argument("--teacher-tta-prob", type=float, default=0.50, help="Per-step probability for 2x TTA in Phase B/C (#363)")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
@@ -1389,18 +1656,23 @@ def main() -> None:
         ema_qat = copy.deepcopy(raw_model).eval()
         stats = count_params_and_macs(raw_model, 540 if args.res == "540p" else 720, 960 if args.res == "540p" else 1280)
 
-        proj_loss = (
+        raw_proj_loss = (
             FeatureProjectorDistillLoss(raw_model.channels, teacher_feat_ch).to(device)
             if (arch_v == "v3" and teacher_feat_ch > 0)
             else None
         )
         if arch_v == "v3":
-            optimizer = _build_v3_optimizer(raw_model, proj_loss, args.lr, device)
+            optimizer = _build_v3_optimizer(raw_model, raw_proj_loss, args.lr, device)
         else:
             optimizer = torch.optim.AdamW(raw_model.parameters(), lr=args.lr, weight_decay=1e-4)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
 
         train_model = torch.compile(raw_model, mode="default") if (args.compile and hasattr(torch, "compile")) else raw_model
+        train_proj_loss = (
+            torch.compile(raw_proj_loss, mode="default")
+            if (args.compile and raw_proj_loss is not None and hasattr(torch, "compile"))
+            else raw_proj_loss
+        )
 
         slot = StudentSlot(
             tier=tier,
@@ -1417,7 +1689,7 @@ def main() -> None:
             latest_ckpt=ckpt_dir / f"{tag}_latest.pt",
             best_ckpt=ckpt_dir / f"{tag}_best.pt",
             csv_path=logs_dir / f"{tag}_metrics.csv",
-            proj_loss=proj_loss,
+            proj_loss=train_proj_loss,
         )
 
         resumed = False
@@ -1434,14 +1706,16 @@ def main() -> None:
                 slot.ema_slow.load_state_dict(state.get("ema_slow", state["ema"]))
                 slot.ema_qat.load_state_dict(state.get("ema_qat", state["ema"]))
                 if slot.proj_loss is not None and "proj_loss" in state:
-                    slot.proj_loss.load_state_dict(state["proj_loss"])
+                    _unwrap_mod(slot.proj_loss).load_state_dict(state["proj_loss"])
                 slot.optimizer.load_state_dict(state["optimizer"])
                 slot.scheduler.load_state_dict(state["scheduler"])
+                slot.phase_c_restarted = bool(state.get("phase_c_restarted", False))
+                if (not slot.phase_c_restarted) and getattr(slot.scheduler, "T_max", args.epochs) != args.epochs:
+                    slot.scheduler.T_max = args.epochs
                 slot.best_psnr = float(state.get("best_psnr", -1.0))
                 slot.best_utility = float(state.get("best_utility", -1e9))
                 slot.best_qat_utility = float(state.get("best_qat_utility", -1e9))
                 slot.qat_forked = bool(state.get("qat_forked", False))
-                slot.phase_c_restarted = bool(state.get("phase_c_restarted", False))
                 slot.global_step = int(state.get("global_step", 0))
                 slot.qat_step = int(state.get("qat_step", 0))
                 if state.get("epoch_completed", True):
@@ -1517,6 +1791,18 @@ def main() -> None:
         if arch_v == "v3"
         else MultiHopTemporalLoss(hop2_weight=0.5, accel_weight=0.25)
     )
+    if args.compile and hasattr(torch, "compile"):
+        l_char_fn = torch.compile(l_char, mode="default")
+        l_whf_fn = torch.compile(l_whf, mode="default")
+        l_edge_fn = torch.compile(l_edge, mode="default")
+        l_perc_fn = torch.compile(l_perc, mode="default")
+        l_bic_fn = torch.compile(l_bic_hinge, mode="default")
+        l_mht_fn = torch.compile(l_mhtemp, mode="default")
+    else:
+        l_char_fn, l_whf_fn, l_edge_fn, l_perc_fn, l_bic_fn, l_mht_fn = (
+            l_char, l_whf, l_edge, l_perc, l_bic_hinge, l_mhtemp
+        )
+    l_fft_fn = l_fft  # keep complex rfft2 eager to avoid inductor complex-op overhead
 
     prefetcher = AsyncBatchPrefetcher(engine, decode_threads=args.decode_threads)
     last_save_time = time.time()
@@ -1576,11 +1862,13 @@ def main() -> None:
             gpu_compute_sec = 0.0
             t_wait_start = time.perf_counter()
 
-            for step, lr_u8, gt_u8, prior_cpu, raft_meta in prefetcher.iter_epoch(
+            need_raft_ep = teacher_is_mf or (phase in ("B", "C"))
+            for step, lr_u8, gt_u8, prior_cpu, raft_meta, prepacked_raft in prefetcher.iter_epoch(
                 args.samples_per_epoch,
                 batch_size=eff_bs,
                 skip_steps=skip_steps,
                 use_importance=(arch_v == "v3" or phase in ("B", "C")),
+                prepare_raft=need_raft_ep,
             ):
                 data_wait_sec += time.perf_counter() - t_wait_start
                 t_gpu_start = time.perf_counter()
@@ -1594,7 +1882,7 @@ def main() -> None:
 
                 need_raft = teacher_is_mf or (phase in ("B", "C"))
                 if need_raft:
-                    flow, mask = engine.extract_raft_batch_gpu(raft_meta)
+                    flow, mask = engine.extract_raft_batch_gpu(raft_meta, prepacked_raft=prepacked_raft)
                 else:
                     flow, mask = None, None
 
@@ -1608,17 +1896,23 @@ def main() -> None:
                 mask_stu = mask[:, t_trim : t_trim + t_stu - 1] if mask is not None else None
                 d4_batch = torch.tensor([int(m[4]) for m in raft_meta], dtype=torch.long, device=device) if arch_v == "v3" else None
 
-                # Single Shared Teacher Forward (B*T vectorized, optional 2x hflip TTA in Phase B/C)
+                # Single Shared Teacher Forward (B*T vectorized, 50% prob 2x hflip TTA in Phase B/C)
                 _t0 = time.perf_counter()
                 t_seq: torch.Tensor | None = None
                 t_feat: torch.Tensor | None = None
                 if teacher is not None:
-                    use_tta = bool(args.teacher_tta and arch_v == "v3" and phase in ("B", "C"))
+                    use_tta = bool(
+                        args.teacher_tta
+                        and arch_v == "v3"
+                        and phase in ("B", "C")
+                        and (random.random() < args.teacher_tta_prob)
+                    )
+                    need_t_feat = (arch_v != "v3") or (phase == "A")
                     with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16):
                         if teacher_is_mf:
                             rbits = engine.get_frame_rel_bits_batch(raft_meta)
                             t_chunks, f_chunks = [], []
-                            t_clip_mb = 48
+                            t_clip_mb = 96
                             for c0 in range(0, b_cur, t_clip_mb):
                                 c1 = min(b_cur, c0 + t_clip_mb)
                                 ts, tf = _run_multiframe_teacher(
@@ -1630,15 +1924,17 @@ def main() -> None:
                                     rbits[c0:c1],
                                     trim_halo=t_trim,
                                     tta=use_tta,
+                                    return_feat=need_t_feat,
                                 )
-                                if arch_v == "v3" and tf.shape[-2] % 2 == 0 and tf.shape[-1] % 2 == 0:
-                                    tf = F.avg_pool2d(tf.flatten(0, 1), kernel_size=2, stride=2).view(
-                                        c1 - c0, t_stu, -1, tf.shape[-2] // 2, tf.shape[-1] // 2
-                                    )
                                 t_chunks.append(ts.to(torch.bfloat16))
-                                f_chunks.append(tf.to(torch.bfloat16))
+                                if tf is not None:
+                                    if arch_v == "v3" and tf.shape[-2] % 2 == 0 and tf.shape[-1] % 2 == 0:
+                                        tf = F.avg_pool2d(tf.flatten(0, 1), kernel_size=2, stride=2).view(
+                                            c1 - c0, t_stu, -1, tf.shape[-2] // 2, tf.shape[-1] // 2
+                                        )
+                                    f_chunks.append(tf.to(torch.bfloat16))
                             t_seq = torch.cat(t_chunks, dim=0)
-                            t_feat = torch.cat(f_chunks, dim=0)
+                            t_feat = torch.cat(f_chunks, dim=0) if f_chunks else None
                         else:
                             lr_t_flat = lr.flatten(0, 1)
                             pr_t_flat = prior_full.unsqueeze(1).expand(-1, t_in, -1).reshape(b_cur * t_in, -1)
@@ -1659,6 +1955,7 @@ def main() -> None:
                 # Idea #352: ONE shared GT/teacher/flow/bicubic/DWT/FFT context per step (all 5 students reuse)
                 ctx: dict[str, Any] = {}
                 focal_w: torch.Tensor | None = None
+                bic_flat: torch.Tensor | None = None
                 if arch_v == "v3":
                     with torch.no_grad(), torch.amp.autocast("cuda", enabled=False):
                         gt_f32 = gt_stu.float()
@@ -1668,22 +1965,22 @@ def main() -> None:
                         )
                         if phase in ("A", "B"):
                             focal_w = compute_spatial_focal_weight(gt_f32)
-                        ctx["fft"] = l_fft.precompute_target_ctx(gt_f32)
+                        ctx["fft"] = l_fft_fn.precompute_target_ctx(gt_f32)
                         if phase == "A":
-                            ctx["whf"] = l_whf.precompute_target_ctx(t_seq.float(), gt_f32, bic_flat) if t_seq is not None else None
+                            ctx["whf"] = l_whf_fn.precompute_target_ctx(t_seq.float(), gt_f32, bic_flat) if t_seq is not None else None
                         elif phase == "B":
-                            ctx["vif"] = l_perc.precompute_target_ctx(gt_f32)
-                            ctx["edge"] = l_edge.precompute_target_ctx(gt_f32)
-                            ctx["bic"] = l_bic_hinge.precompute_target_ctx(bic_flat, gt_f32)
+                            ctx["vif"] = l_perc_fn.precompute_target_ctx(gt_f32)
+                            ctx["edge"] = l_edge_fn.precompute_target_ctx(gt_f32)
+                            ctx["bic"] = l_bic_fn.precompute_target_ctx(bic_flat, gt_f32)
                             ctx["mht"] = (
-                                l_mhtemp.precompute_target_ctx(gt_f32, flow_stu, mask_stu, teacher_seq=t_seq, prior=prior_full)
+                                l_mht_fn.precompute_target_ctx(gt_f32, flow_stu, mask_stu, teacher_seq=t_seq, prior=prior_full)
                                 if flow_stu is not None
                                 else None
                             )
                         else:
-                            ctx["vif"] = l_perc.precompute_target_ctx(gt_f32)
-                            ctx["bic"] = l_bic_hinge.precompute_target_ctx(bic_flat, gt_f32)
-                            ctx["whf"] = l_whf.precompute_target_ctx(t_seq.float(), gt_f32, bic_flat) if t_seq is not None else None
+                            ctx["vif"] = l_perc_fn.precompute_target_ctx(gt_f32)
+                            ctx["bic"] = l_bic_fn.precompute_target_ctx(bic_flat, gt_f32)
+                            ctx["whf"] = l_whf_fn.precompute_target_ctx(t_seq.float(), gt_f32, bic_flat) if t_seq is not None else None
                     prof_ctx = time.perf_counter() - _t0
 
                 _t0 = time.perf_counter()
@@ -1699,16 +1996,33 @@ def main() -> None:
                         b_sub = e_off - s_off
                         # Idea #354: tiered microbatch already bounds VRAM; no extra mid-batch split by default.
                         sub_mb = min(b_sub, max(1, args.grad_accum_chunk)) if args.grad_accum_chunk > 0 else b_sub
+                        num_chunks = (b_sub + sub_mb - 1) // sub_mb
 
                         stu.optimizer.zero_grad(set_to_none=True)
-                        # QP-adaptive perceptual annealing weight (Idea #307.2)
+                        # QP-adaptive perceptual annealing weight as 0-D GPU tensor (zero CUDA sync)
                         if arch_v == "v3":
                             qp_mean = prior_full[s_off:e_off, 0].float() * 51.0
-                            w_perc = float(((qp_mean - 18.0) / 14.0).clamp(0.20, 1.25).mean().item())
+                            w_perc_t = ((qp_mean - 18.0) / 14.0).clamp(0.20, 1.25).mean().detach()
                         else:
-                            w_perc = 1.0
+                            w_perc_t = 1.0
 
-                        accum_loss_val = 0.0
+                        step_wbs = raw_stu.precompute_step_wb() if arch_v == "v3" else None
+                        if step_wbs is not None and num_chunks > 1:
+                            wb_proxies = [
+                                (wb[0].detach().requires_grad_(True), wb[1].detach().requires_grad_(True))
+                                if wb is not None
+                                else None
+                                for wb in step_wbs
+                            ]
+                            wb_use = wb_proxies
+                        else:
+                            wb_proxies = None
+                            wb_use = step_wbs
+
+                        need_stu_feat = (arch_v == "v3") and (phase == "A") and (stu.proj_loss is not None) and (t_feat is not None)
+                        accum_loss_t = torch.zeros((), dtype=torch.float32, device=device)
+                        loss_total_t = accum_loss_t
+
                         for c_off in range(s_off, e_off, sub_mb):
                             c_end = min(e_off, c_off + sub_mb)
                             b_c = c_end - c_off
@@ -1721,12 +2035,23 @@ def main() -> None:
                             lr_flat = lr_c.flatten(0, 1)
                             pr_flat = pr_c.unsqueeze(1).expand(-1, t_stu, -1).reshape(b_c * t_stu, -1) if pr_c is not None else None
                             d4_flat = d4_batch[c_off:c_end].unsqueeze(1).expand(-1, t_stu).reshape(b_c * t_stu) if d4_batch is not None else None
+                            base_c = bic_flat[frame_slice[0] : frame_slice[1]] if bic_flat is not None else None
 
                             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                                 if arch_v == "v3":
-                                    pred_flat, stu_feat = stu.model(
-                                        lr_flat, pr_flat, qat_fp16=use_qat, d4_op=d4_flat, return_feat=True
+                                    out_stu = stu.model(
+                                        lr_flat,
+                                        pr_flat,
+                                        qat_fp16=use_qat,
+                                        d4_op=d4_flat,
+                                        return_feat=need_stu_feat,
+                                        precomputed_base=base_c,
+                                        precomputed_wbs=wb_use,
                                     )
+                                    if need_stu_feat:
+                                        pred_flat, stu_feat = out_stu
+                                    else:
+                                        pred_flat, stu_feat = out_stu, None
                                 else:
                                     pred_flat = stu.model(lr_flat, pr_flat)
                                     stu_feat = None
@@ -1740,69 +2065,79 @@ def main() -> None:
                                     if phase == "C":
                                         # Idea #362.3: anti-blur Phase C -> Pure L2 + FastVIF + Hinge + wavelet/FFT anchors
                                         chunk_loss = 10.0 * F.mse_loss(pred_seq.float(), gt_c.float())
-                                        chunk_loss = chunk_loss + 0.12 * l_perc(pred_seq, target_ctx=ctx["vif"], frame_slice=frame_slice)
-                                        chunk_loss = chunk_loss + 0.50 * l_bic_hinge(
+                                        chunk_loss = chunk_loss + 0.12 * l_perc_fn(pred_seq, target_ctx=ctx["vif"], frame_slice=frame_slice)
+                                        chunk_loss = chunk_loss + 0.50 * l_bic_fn(
                                             pred_flat, target=gt_flat, mse_b_ctx=ctx["bic"], frame_slice=frame_slice
                                         )
                                         if ctx.get("whf") is not None:
-                                            chunk_loss = chunk_loss + 0.10 * l_whf(pred_seq, target_ctx=ctx["whf"], frame_slice=frame_slice)
-                                        chunk_loss = chunk_loss + 0.03 * w_perc * l_fft(pred_flat, target_ctx=ctx["fft"], frame_slice=frame_slice)
+                                            chunk_loss = chunk_loss + 0.10 * l_whf_fn(pred_seq, target_ctx=ctx["whf"], frame_slice=frame_slice)
+                                        chunk_loss = chunk_loss + 0.03 * w_perc_t * l_fft_fn(pred_flat, target_ctx=ctx["fft"], frame_slice=frame_slice)
                                     else:
-                                        chunk_loss = l_char(pred_seq, gt_c, spatial_weight=focal_w[c_off:c_end])
-                                        chunk_loss = chunk_loss + 0.05 * w_perc * l_fft(pred_flat, target_ctx=ctx["fft"], frame_slice=frame_slice)
+                                        chunk_loss = l_char_fn(pred_seq, gt_c, spatial_weight=focal_w[c_off:c_end])
+                                        chunk_loss = chunk_loss + 0.05 * w_perc_t * l_fft_fn(pred_flat, target_ctx=ctx["fft"], frame_slice=frame_slice)
                                         if phase == "A":
                                             if ctx.get("whf") is not None:
-                                                chunk_loss = chunk_loss + 0.35 * l_whf(pred_seq, target_ctx=ctx["whf"], frame_slice=frame_slice)
+                                                chunk_loss = chunk_loss + 0.35 * l_whf_fn(pred_seq, target_ctx=ctx["whf"], frame_slice=frame_slice)
                                             if stu.proj_loss is not None and t_feat is not None and stu_feat is not None:
                                                 tf_flat = t_feat[c_off:c_end].flatten(0, 1)
                                                 chunk_loss = chunk_loss + 0.04 * stu.proj_loss(stu_feat, tf_flat)
                                         else:  # Phase B: perceptual structure + cross-period temporal + TTA soft labels
-                                            chunk_loss = chunk_loss + 0.08 * l_perc(pred_seq, target_ctx=ctx["vif"], frame_slice=frame_slice)
-                                            chunk_loss = chunk_loss + 0.10 * w_perc * l_edge(pred_flat, target_ctx=ctx["edge"], frame_slice=frame_slice)
-                                            chunk_loss = chunk_loss + 0.50 * l_bic_hinge(
+                                            chunk_loss = chunk_loss + 0.08 * l_perc_fn(pred_seq, target_ctx=ctx["vif"], frame_slice=frame_slice)
+                                            chunk_loss = chunk_loss + 0.10 * w_perc_t * l_edge_fn(pred_flat, target_ctx=ctx["edge"], frame_slice=frame_slice)
+                                            chunk_loss = chunk_loss + 0.50 * l_bic_fn(
                                                 pred_flat, target=gt_flat, mse_b_ctx=ctx["bic"], frame_slice=frame_slice
                                             )
                                             if ctx.get("mht") is not None:
-                                                chunk_loss = chunk_loss + 0.25 * l_mhtemp(
+                                                chunk_loss = chunk_loss + 0.25 * l_mht_fn(
                                                     pred_seq, target_ctx=ctx["mht"], clip_slice=(c_off, c_end)
                                                 )
                                 else:
-                                    chunk_loss = l_char(pred_seq, gt_c)
-                                    chunk_loss = chunk_loss + 0.05 * w_perc * l_fft(pred_flat, gt_flat)
+                                    chunk_loss = l_char_fn(pred_seq, gt_c)
+                                    chunk_loss = chunk_loss + 0.05 * w_perc_t * l_fft_fn(pred_flat, gt_flat)
                                     if t_seq is not None:
-                                        chunk_loss = chunk_loss + (0.35 if phase == "A" else 0.25) * l_whf(pred_seq, t_seq[c_off:c_end], gt_c)
+                                        chunk_loss = chunk_loss + (0.35 if phase == "A" else 0.25) * l_whf_fn(pred_seq, t_seq[c_off:c_end], gt_c)
                                     if stu.proj_loss is not None and t_feat is not None and stu_feat is not None:
                                         tf_flat = t_feat[c_off:c_end].flatten(0, 1)
                                         chunk_loss = chunk_loss + (0.03 if phase == "A" else 0.015) * stu.proj_loss(stu_feat, tf_flat)
                                     if phase in ("B", "C") and flow_stu is not None:
-                                        chunk_loss = chunk_loss + (0.10 * w_perc) * l_edge(pred_flat, gt_flat)
-                                        chunk_loss = chunk_loss + 0.06 * l_perc(pred_seq, gt_c)
+                                        chunk_loss = chunk_loss + (0.10 * w_perc_t) * l_edge_fn(pred_flat, gt_flat)
+                                        chunk_loss = chunk_loss + 0.06 * l_perc_fn(pred_seq, gt_c)
                                         preds_list = [pred_seq[:, i] for i in range(t_stu)]
-                                        chunk_loss = chunk_loss + 0.25 * l_mhtemp(
+                                        chunk_loss = chunk_loss + 0.25 * l_mht_fn(
                                             preds_list, gt_c, flow_stu[c_off:c_end], mask_stu[c_off:c_end]
                                         )
 
-                            (chunk_loss * chunk_w).backward()
-                            accum_loss_val += float(chunk_loss.detach().item()) * chunk_w
+                                accum_loss_t = accum_loss_t + chunk_loss.detach().float() * chunk_w
+                                bwd_loss = chunk_loss * chunk_w
+                                if c_end == e_off:
+                                    reg_loss = _compute_reg_loss(
+                                        raw_stu, arch_v, phase, stu.use_prior, prior_full[s_off:e_off], wb_use
+                                    )
+                                    if reg_loss is not None:
+                                        loss_total_t = accum_loss_t + reg_loss.detach().float()
+                                        bwd_loss = bwd_loss + reg_loss
+                                    else:
+                                        loss_total_t = accum_loss_t
 
-                        reg_loss: torch.Tensor | None = None
-                        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                            if arch_v == "v3" or phase in ("B", "C"):
-                                reg_loss = 1e-5 * raw_stu.equivalent_kernel_l2_reg()
-                            if arch_v == "v3" and stu.use_prior:
-                                ortho = 1e-3 * raw_stu.basis_orthogonality_loss()
-                                reg_loss = ortho if reg_loss is None else (reg_loss + ortho)
-                                lp = raw_stu.prior_mod.predict_layer_params(prior_full[s_off:e_off]) if raw_stu.prior_mod is not None else None
-                                if lp is not None:
-                                    reg_loss = reg_loss + 1e-3 * raw_stu.basis_diversity_loss(lp)
-                        if reg_loss is not None:
-                            reg_loss.backward()
-                            loss_val = accum_loss_val + float(reg_loss.detach().item())
-                        else:
-                            loss_val = accum_loss_val
+                            bwd_loss.backward()
 
-                        all_params = list(raw_stu.parameters()) + (list(stu.proj_loss.parameters()) if stu.proj_loss is not None else [])
-                        grad_norm = float(torch.nn.utils.clip_grad_norm_(all_params, 1.0).item())
+                        if wb_proxies is not None and step_wbs is not None:
+                            surr_terms: list[torch.Tensor] = []
+                            for wb, wp in zip(step_wbs, wb_proxies):
+                                if wb is not None and wp is not None:
+                                    if wp[0].grad is not None:
+                                        surr_terms.append((wb[0] * wp[0].grad.detach()).sum())
+                                    if wp[1].grad is not None:
+                                        surr_terms.append((wb[1] * wp[1].grad.detach()).sum())
+                            if surr_terms:
+                                sum(surr_terms).backward()
+
+                        all_params = list(raw_stu.parameters()) + (
+                            list(_unwrap_mod(stu.proj_loss).parameters()) if stu.proj_loss is not None else []
+                        )
+                        grad_norm_t = torch.nn.utils.clip_grad_norm_(all_params, 1.0)
+                        vals = torch.stack([loss_total_t.float(), grad_norm_t.float()]).tolist()
+                        loss_val, grad_norm = float(vals[0]), float(vals[1])
 
                         if arch_v == "v3" and not stu.spike_guard.check_and_record(loss_val, grad_norm):
                             stu.optimizer.zero_grad(set_to_none=True)
@@ -1869,7 +2204,7 @@ def main() -> None:
                             "rng_state": rng_snap,
                         }
                         if stu.proj_loss is not None:
-                            mid_payload["proj_loss"] = stu.proj_loss.state_dict()
+                            mid_payload["proj_loss"] = _unwrap_mod(stu.proj_loss).state_dict()
                         atomic_torch_save(mid_payload, stu.latest_ckpt)
                         mid_sync.append(_rel_to_project(stu.latest_ckpt))
                     _safe_sync_gdrive(mid_sync, enabled=sync_enabled)
@@ -1990,7 +2325,7 @@ def main() -> None:
                     "rng_state": rng_snap,
                 }
                 if stu.proj_loss is not None:
-                    ckpt_payload["proj_loss"] = stu.proj_loss.state_dict()
+                    ckpt_payload["proj_loss"] = _unwrap_mod(stu.proj_loss).state_dict()
 
                 atomic_torch_save(ckpt_payload, stu.latest_ckpt)
                 extra_sync.extend([_rel_to_project(stu.latest_ckpt), _rel_to_project(stu.csv_path)])

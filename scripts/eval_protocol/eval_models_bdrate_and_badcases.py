@@ -287,6 +287,21 @@ def discover_anchor_crf_streams(
                 found_specs[spec_key].add(cid)
                 continue
 
+            meta_p = path.with_name(path.name + ".meta.json")
+            qp_p = path.with_suffix(".qp.json")
+            meta_rec: dict[str, Any] = {}
+            if meta_p.is_file():
+                try:
+                    meta_rec = json.loads(meta_p.read_text(encoding="utf-8"))
+                except Exception:
+                    meta_rec = {}
+            qp_rec: dict[str, Any] = {}
+            if not meta_rec and qp_p.is_file():
+                try:
+                    qp_rec = json.loads(qp_p.read_text(encoding="utf-8"))
+                except Exception:
+                    qp_rec = {}
+
             sibling = next(
                 (
                     s for s in rows_by_cid.get(cid, [])
@@ -294,7 +309,9 @@ def discover_anchor_crf_streams(
                 ),
                 None,
             )
-            duration = float(sibling.get("duration_sec", 0.0)) if sibling else 0.0
+            duration = float(meta_rec.get("duration_sec", 0.0)) if meta_rec else 0.0
+            if duration <= 0.0:
+                duration = float(sibling.get("duration_sec", 0.0)) if sibling else 0.0
             if duration <= 0.0:
                 probed = _ffprobe_duration_s(path)
                 duration = float(probed) if probed else 0.0
@@ -302,9 +319,23 @@ def discover_anchor_crf_streams(
                 info["skipped_no_duration"].append(str(path))
                 continue
 
-            size_bytes = int(path.stat().st_size)
-            es_kbps = round(size_bytes * 8.0 / duration / 1000.0, 3)
-            fps = float((sibling or {}).get("native_fps", 30.0)) or 30.0
+            if meta_rec and float(meta_rec.get("es_bitrate_kbps", 0.0)) > 0.0:
+                size_bytes = int(meta_rec.get("es_bytes", path.stat().st_size))
+                es_kbps = float(meta_rec["es_bitrate_kbps"])
+                seg_qp = float(meta_rec.get("segment_qp_mean", float(crf) + (4.0 if codec == "libx264" else 2.0)))
+                slice_qp = float(meta_rec.get("slice_qp_proxy", float(crf)))
+                frame_cnt = int(meta_rec.get("frame_count", round(duration * float((sibling or {}).get("native_fps", 30.0) or 30.0))))
+                fps = float(meta_rec.get("native_fps", (sibling or {}).get("native_fps", 30.0))) or 30.0
+                bitrate_src = "es_packet_bytes_meta"
+            else:
+                size_bytes = int(path.stat().st_size)
+                es_kbps = round(size_bytes * 8.0 / duration / 1000.0, 3)
+                fps = float((sibling or {}).get("native_fps", 30.0)) or 30.0
+                frame_cnt = int(round(duration * fps))
+                seg_qp = float(qp_rec.get("segment_qp_mean", float(crf) + (4.0 if codec == "libx264" else 2.0)))
+                slice_qp = float(qp_rec.get("slice_qp_proxy", float(crf)))
+                bitrate_src = "container_bytes_over_duration"
+
             width, height = _RES_DIMS.get(res_label, (1920, 1080))
             rec: dict[str, Any] = {
                 "source_content_id": cid,
@@ -318,7 +349,7 @@ def discover_anchor_crf_streams(
                 "width": width,
                 "height": height,
                 "native_fps": fps,
-                "frame_count": int(round(duration * fps)),
+                "frame_count": frame_cnt,
                 "duration_sec": duration,
                 "codec": codec,
                 "codec_id": 0 if codec == "libx264" else 1,
@@ -326,12 +357,11 @@ def discover_anchor_crf_streams(
                 "crf": crf,
                 "es_bytes": size_bytes,
                 "es_bitrate_kbps": es_kbps,
-                # QP proxy is estimated from CRF; the anchor files carry no QP sidecar yet.
-                "segment_qp_mean": float(crf) + (4.0 if codec == "libx264" else 2.0),
-                "slice_qp_proxy": float(crf),
+                "segment_qp_mean": seg_qp,
+                "slice_qp_proxy": slice_qp,
                 "variant": "",
                 "anchor_discovered": True,
-                "bitrate_source": "container_bytes_over_duration",
+                "bitrate_source": bitrate_src,
             }
             all_streams.append(rec)
             existing.add(key)

@@ -136,7 +136,12 @@ def main() -> None:
     parser.add_argument(
         "--teacher-tta",
         action="store_true",
-        help="Enable 2x hflip self-ensemble teacher in Phase B/C (Idea #363; costs ~1.6x teacher time)",
+        help="Explicitly enable 2x hflip self-ensemble teacher in Phase B/C (Idea #363; default on in formal mode)",
+    )
+    parser.add_argument(
+        "--no-teacher-tta",
+        action="store_true",
+        help="Disable default 50%%-prob 2x hflip teacher TTA in formal Phase B/C (Idea #363)",
     )
     parser.add_argument(
         "--run-final-blind-test",
@@ -222,7 +227,7 @@ def main() -> None:
                 "--epochs", "4" if is_pilot else "60",
                 "--qat-epochs", "2" if is_pilot else "6",
                 "--batch-size", "32" if is_pilot else "192",
-                "--p-micro-batch", "16" if is_pilot else "48",
+                "--p-micro-batch", "16" if is_pilot else "96",
                 "--lr-patch", "192",
                 "--samples-per-epoch", "64" if is_pilot else "17856",
                 "--teacher-ckpt", str(teacher_ckpt),
@@ -235,8 +240,9 @@ def main() -> None:
                 "--save-every-sec", "120",
                 "--resume",
             ]
-            if args.teacher_tta and not is_pilot:
-                cmd3.append("--teacher-tta")
+            use_teacher_tta = (not is_pilot and not args.no_teacher_tta) or args.teacher_tta
+            if use_teacher_tta and not is_pilot:
+                cmd3.extend(["--teacher-tta", "--teacher-tta-prob", "0.50"])
             if is_pilot:
                 cmd3.extend(["--pilot-max-streams", "48", "--no-gdrive-sync"])
             else:
@@ -336,6 +342,11 @@ def main() -> None:
 
     # Stage 7: Evaluation (720p -> 540p) + 3-Bucket ABR Traffic Simulation
     if args.from_stage <= 7:
+        if not is_pilot:
+            _run(
+                [py, "-u", "scripts/data_governance/build_v35_val_anchors.py", "--split", "val", "--workers", "12"],
+                "Stage 7.0: Ensure V3.5 Val CRF18/42 Anchor Endpoints",
+            )
         rep_720 = rep_dir / "eval_720p_bdrate.json"
         rep_540 = rep_dir / "eval_540p_bdrate.json"
         ladder_out = rep_dir / "empirical_sr_ladder.json"
@@ -379,20 +390,29 @@ def main() -> None:
             pass
         _run(cmd7c, "Stage 7c: 3-Bucket x L/S/P ABR Traffic Simulation")
 
-        for test_res in (("720p", "540p") if args.run_final_blind_test else ()):
-            cmd7d = [
-                py, "-u", "scripts/eval_protocol/eval_models_bdrate_and_badcases.py",
-                "--ckpt-dir", str(ckpt_dir),
-                "--res", test_res,
-                "--split", "test",
-                "--max-frames", "10" if is_pilot else "120",
-                "--baked-fp16",
-                "--report-out", str(rep_dir / f"eval_test_{test_res}_bdrate.json"),
-            ]
-            if is_pilot:
-                cmd7d.extend(["--max-streams", "8"])
-            _run(cmd7d, f"Stage 7d: Blind Test-Split ({test_res}) V3 Evaluation (UVG)")
-        if not is_pilot:
+        if args.run_final_blind_test:
+            if not is_pilot:
+                _run(
+                    [
+                        py, "-u", "scripts/data_governance/build_v35_val_anchors.py",
+                        "--split", "test", "--allow-blind-test", "--workers", "12",
+                    ],
+                    "Stage 7d.0: Ensure Test CRF18/42 Anchor Endpoints",
+                )
+            for test_res in ("720p", "540p"):
+                cmd7d = [
+                    py, "-u", "scripts/eval_protocol/eval_models_bdrate_and_badcases.py",
+                    "--ckpt-dir", str(ckpt_dir),
+                    "--res", test_res,
+                    "--split", "test",
+                    "--max-frames", "10" if is_pilot else "120",
+                    "--baked-fp16",
+                    "--report-out", str(rep_dir / f"eval_test_{test_res}_bdrate.json"),
+                ]
+                if is_pilot:
+                    cmd7d.extend(["--max-streams", "8"])
+                _run(cmd7d, f"Stage 7d: Blind Test-Split ({test_res}) V3 Evaluation (UVG)")
+        elif not is_pilot:
             print(
                 "[Stage 7d] Test-split blind eval locked (Idea #368). "
                 "Pass --run-final-blind-test only after freezing checkpoint SHA256.",

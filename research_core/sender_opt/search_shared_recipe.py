@@ -26,11 +26,13 @@ Filtering is strict:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import inspect
 import json
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -266,7 +268,7 @@ def _encode_lr_stream(
         "-color_trc", "bt709",
         "-colorspace", "bt709",
         "-color_range", "tv",
-        "-threads", "4",
+        "-threads", "2",
         "-f", "mp4", str(out_mp4),
     ])
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -426,55 +428,63 @@ def search_recipes(
 
         with tempfile.TemporaryDirectory() as tmpd:
             tmp = Path(tmpd)
+            gpu_lock = threading.Lock()
+            crf_order = {c_val: idx for idx, c_val in enumerate(crfs)}
             for cur_codec in codecs_to_run:
                 recipes = _select_recipe_pool(cur_codec, quick_smoke, max_candidates)
+                anchor_rec = ANCHOR_RECIPES[cur_codec]
+                all_recs = [anchor_rec, *recipes]
 
-                def _collect_points(rec: dict[str, Any]) -> list[dict[str, Any]]:
-                    """Encode/decode/upscale one recipe over all CRFs and score VMAF-NEG."""
-                    pts = []
-                    for crf in crfs:
-                        mp4_p = tmp / f"{cur_codec}_{rec['name']}_crf{crf}.mp4"
-                        kbps, qp_mean = _encode_lr_stream(gt_u8, mp4_p, crf=crf, recipe=rec, tw=tw, th=th, fps=30.0)
-                        dec_u8 = decode_y_planes_uint8(mp4_p, max_frames=gt_u8.shape[0], threads=2)
-                        lr_t = dec_u8.unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
+                def _eval_point(task: tuple[dict[str, Any], int]) -> tuple[str, dict[str, Any]]:
+                    rec, crf = task
+                    mp4_p = tmp / f"{cur_codec}_{rec['name']}_crf{crf}.mp4"
+                    kbps, qp_mean = _encode_lr_stream(gt_u8, mp4_p, crf=crf, recipe=rec, tw=tw, th=th, fps=30.0)
+                    dec_u8 = decode_y_planes_uint8(mp4_p, max_frames=gt_u8.shape[0], threads=2)
+                    lr_t = dec_u8.unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
 
-                        s_meta = {
-                            "codec": cur_codec,
-                            "codec_id": 0 if cur_codec == "libx264" else 1,
-                            "mode": "vod",
-                            "crf": crf,
-                            "segment_qp_mean": qp_mean,
-                            "width": tw,
-                            "height": th,
-                            "native_fps": 30.0,
-                            "es_bitrate_kbps": kbps,
-                            "res_label": "540p" if abs(scale - 2.0) < 1e-4 else "720p",
-                        }
-                        with torch.no_grad():
-                            lanc_u8 = (lanczos3_upscale(lr_t, scale)[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
-                            sr_u8 = (sr_fn(lr_t, s_meta)[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+                    s_meta = {
+                        "codec": cur_codec,
+                        "codec_id": 0 if cur_codec == "libx264" else 1,
+                        "mode": "vod",
+                        "crf": crf,
+                        "segment_qp_mean": qp_mean,
+                        "width": tw,
+                        "height": th,
+                        "native_fps": 30.0,
+                        "es_bitrate_kbps": kbps,
+                        "res_label": "540p" if abs(scale - 2.0) < 1e-4 else "720p",
+                    }
+                    with gpu_lock, torch.no_grad():
+                        lanc_u8 = (lanczos3_upscale(lr_t, scale)[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+                        sr_u8 = (sr_fn(lr_t, s_meta)[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
 
-                        v_lanc = run_vmaf_y4m(gt_u8, lanc_u8, w, h, threads=4)["vmaf_neg"]
-                        v_sr = run_vmaf_y4m(gt_u8, sr_u8, w, h, threads=4)["vmaf_neg"]
-                        p_lanc = compute_psnr(lanc_u8, gt_u8)
-                        p_sr = compute_psnr(sr_u8, gt_u8)
-                        pts.append({
-                            "crf": crf,
-                            "qp_mean": round(qp_mean, 3),
-                            "kbps": round(kbps, 2),
-                            "lanc_vmaf_neg": round(v_lanc, 3),
-                            "sr_vmaf_neg": round(v_sr, 3),
-                            "lanc_psnr": round(p_lanc, 4),
-                            "sr_psnr": round(p_sr, 4),
-                        })
-                    return pts
+                    v_lanc = run_vmaf_y4m(gt_u8, lanc_u8, w, h, threads=2)["vmaf_neg"]
+                    v_sr = run_vmaf_y4m(gt_u8, sr_u8, w, h, threads=2)["vmaf_neg"]
+                    p_lanc = compute_psnr(lanc_u8, gt_u8)
+                    p_sr = compute_psnr(sr_u8, gt_u8)
+                    return rec["name"], {
+                        "crf": crf,
+                        "qp_mean": round(qp_mean, 3),
+                        "kbps": round(kbps, 2),
+                        "lanc_vmaf_neg": round(v_lanc, 3),
+                        "sr_vmaf_neg": round(v_sr, 3),
+                        "lanc_psnr": round(p_lanc, 4),
+                        "sr_psnr": round(p_sr, 4),
+                    }
 
-                # BD-rate reference: legacy production baseline (NOT a grid candidate).
-                anchor_pts = _collect_points(ANCHOR_RECIPES[cur_codec])
+                tasks = [(rec, crf) for rec in all_recs for crf in crfs]
+                pts_by_name: dict[str, list[dict[str, Any]]] = {rec["name"]: [] for rec in all_recs}
+                with ThreadPoolExecutor(max_workers=12) as ex:
+                    for rname, pt in ex.map(_eval_point, tasks):
+                        pts_by_name[rname].append(pt)
+                for rname in pts_by_name:
+                    pts_by_name[rname].sort(key=lambda p: crf_order[int(p["crf"])])
+
+                anchor_pts = pts_by_name[anchor_rec["name"]]
                 anchor_points_by_codec[cur_codec].append({"clip": cp.name, "points": anchor_pts})
-                recipe_results: dict[str, list[dict[str, Any]]] = {}
-                for rec in recipes:
-                    recipe_results[rec["name"]] = _collect_points(rec)
+                recipe_results: dict[str, list[dict[str, Any]]] = {
+                    rec["name"]: pts_by_name[rec["name"]] for rec in recipes
+                }
 
                 for rec in recipes:
                     rname = rec["name"]

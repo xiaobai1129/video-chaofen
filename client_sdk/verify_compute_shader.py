@@ -503,6 +503,20 @@ def run_gles_shader_for_baked_model(
                 _conv("tail", None, stem_ch, 4, lr_h, lr_w, ping_ssbo, pong_ssbo, has_pb=False)
                 _dispatch(op=4, in_c=4, in_h=lr_h, in_w=lr_w, out_c=1, oh=out_h, ow=out_w, buf_a=pong_ssbo, buf_b=x_ssbo, dst=res_ssbo, scale_r=2, add_b=0)
             else:
+                if getattr(baked, "hg_has_hr_skip", False):
+                    _dispatch(
+                        op=1,
+                        in_c=stem_ch, in_h=lr_h, in_w=lr_w,
+                        out_c=4 * stem_ch, oh=uh, ow=uw,
+                        buf_a=s2_ssbo, buf_b=x_ssbo, dst=cur_out,
+                    )
+                    _dispatch(
+                        op=3,
+                        in_c=mid_ch, in_h=uh, in_w=uw,
+                        out_c=mid_ch, oh=uh, ow=uw,
+                        buf_a=cur_out, buf_b=cur_out, dst=cur_in,
+                        alpha=float(baked.skip_hr.item()), beta=0.0,
+                    )
                 _conv("tail", None, mid_ch, 9, uh, uw, cur_in, cur_out, has_pb=False)
                 _dispatch(op=4, in_c=9, in_h=uh, in_w=uw, out_c=1, oh=out_h, ow=out_w, buf_a=cur_out, buf_b=x_ssbo, dst=res_ssbo, scale_r=3, add_b=0)
         else:

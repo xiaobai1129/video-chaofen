@@ -393,8 +393,14 @@ class HyperBasisConv3x3(nn.Module):
             self.basis_bias = nn.Parameter(torch.zeros(self.num_bases, self.out_ch))
             nn.init.normal_(self.basis_weight, mean=0.0, std=2e-3)
 
-    def equivalent_weight_l2(self) -> torch.Tensor:
-        reg = self.base.equivalent_weight_l2()
+    def equivalent_weight_l2(
+        self, precomputed_wb: tuple[torch.Tensor, torch.Tensor] | None = None
+    ) -> torch.Tensor:
+        if precomputed_wb is not None:
+            w, _ = precomputed_wb
+            reg = (w * w).mean()
+        else:
+            reg = self.base.equivalent_weight_l2()
         if self.num_bases > 0 and hasattr(self, "basis_weight"):
             reg = reg + 0.1 * (self.basis_weight * self.basis_weight).mean()
         return reg
@@ -415,8 +421,9 @@ class HyperBasisConv3x3(nn.Module):
         gamma: torch.Tensor | None = None,
         beta: torch.Tensor | None = None,
         qat_fp16: bool = False,
+        precomputed_wb: tuple[torch.Tensor, torch.Tensor] | None = None,
     ) -> torch.Tensor:
-        y = self.base(x, qat_fp16=qat_fp16)
+        y = self.base(x, qat_fp16=qat_fp16, precomputed_wb=precomputed_wb)
         if self.num_bases > 0 and alphas is not None and hasattr(self, "basis_weight"):
             # Idea #356: unit-Frobenius spectral normalization per basis kernel removes the
             # bilinear scale deadlock between W_basis (std 2e-3) and the prior MLP (0.1*std 1e-2).
@@ -508,6 +515,15 @@ class V3HyperPriorModulator(nn.Module):
         # Small non-zero init breaks gradient saddle point while keeping initial perturbation tiny
         nn.init.normal_(self.mlp[-1].weight, mean=0.0, std=1e-2)
         nn.init.zeros_(self.mlp[-1].bias)
+        # Idea #356: break bilinear saddle on alpha rows specifically while keeping FiLM (gamma, beta) tiny
+        if self.num_bases > 0:
+            with torch.no_grad():
+                off = 0
+                alpha_bias = torch.linspace(-0.08, 0.08, self.num_bases)
+                for ch in self.layer_channels:
+                    nn.init.normal_(self.mlp[-1].weight[off : off + self.num_bases], mean=0.0, std=0.12)
+                    self.mlp[-1].bias[off : off + self.num_bases].copy_(alpha_bias)
+                    off += self.num_bases + 2 * ch
         # Idea #358: extra light segment-wise Seam-3DLUT gain head, g_lut(p) = 2*sigmoid(raw)
         # Initialized to exactly zero -> g_lut = 1.0 (no-op), then learns high-QP deblock strength.
         self.lut_head = nn.Linear(self.prior_dim, 1)
@@ -583,8 +599,9 @@ class Seam3DLUT(nn.Module):
 
         grid_h = torch.stack([2.0 * dh_r - 1.0, 2.0 * dh_l - 1.0, 2.0 * x - 1.0], dim=-1).squeeze(1).unsqueeze(1).to(dtype=tbl_b.dtype)
         grid_v = torch.stack([2.0 * dv_d - 1.0, 2.0 * dv_u - 1.0, 2.0 * x - 1.0], dim=-1).squeeze(1).unsqueeze(1).to(dtype=tbl_b.dtype)
-        lut_h = F.grid_sample(tbl_b, grid_h, mode="bilinear", padding_mode="border", align_corners=True).squeeze(2)
-        lut_v = F.grid_sample(tbl_b, grid_v, mode="bilinear", padding_mode="border", align_corners=True).squeeze(2)
+        grid_hv = torch.cat([grid_h, grid_v], dim=1)
+        lut_hv = F.grid_sample(tbl_b, grid_hv, mode="bilinear", padding_mode="border", align_corners=True)
+        lut_avg = 0.5 * (lut_hv[:, :, 0] + lut_hv[:, :, 1])
 
         if d4_op is None or isinstance(d4_op, int):
             p = self.seam_period
@@ -597,7 +614,7 @@ class Seam3DLUT(nn.Module):
             sm_all = torch.stack([apply_d4_tensor(sm.squeeze(0), op_id) for op_id in range(8)], dim=0)
             mask_full = sm_all[(d4_op.long() & 7)].repeat(1, 1, rep_h, rep_w)[:, :, :h, :w]
 
-        delta_lr = 0.5 * (lut_h + lut_v) * mask_full
+        delta_lr = lut_avg * mask_full
         if lut_gain is not None:
             # Idea #358: prior-gated strength; deployment bakes g(p) into seam_mask on CPU.
             delta_lr = delta_lr * lut_gain.to(dtype=delta_lr.dtype).view(-1, 1, 1, 1)
@@ -969,6 +986,15 @@ class ClientSRNet(nn.Module):
             return layers
         return [self.head, *list(self.body), self.tail]
 
+    def precompute_step_wb(self) -> list[tuple[torch.Tensor, torch.Tensor] | None]:
+        """Fold each V3 HyperBasisConv3x3 base SeqECB once per step for reuse across grad_accum chunks (#354)."""
+        if self.arch_version != "v3":
+            return []
+        return [
+            None if ly.base.deploy else ly.base._compute_equivalent_weight_bias()
+            for ly in self._all_v3_hyper_layers()
+        ]
+
     def forward(
         self,
         x: torch.Tensor,
@@ -976,6 +1002,8 @@ class ClientSRNet(nn.Module):
         qat_fp16: bool = False,
         d4_op: int | torch.Tensor | None = None,
         return_feat: bool = False,
+        precomputed_base: torch.Tensor | None = None,
+        precomputed_wbs: list[tuple[torch.Tensor, torch.Tensor] | None] | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
         out_h = int(round(x.shape[-2] * self.scale))
         out_w = int(round(x.shape[-1] * self.scale))
@@ -1015,18 +1043,26 @@ class ClientSRNet(nn.Module):
             return (out, feat) if return_feat else out
 
         # === V3 Forward ===
-        base = F.interpolate(x, size=(out_h, out_w), mode="bicubic", align_corners=False)
+        if precomputed_base is not None:
+            base = precomputed_base.to(dtype=x.dtype)
+        else:
+            base = F.interpolate(x, size=(out_h, out_w), mode="bicubic", align_corners=False)
         layer_params = None
         if self.prior_mod is not None and prior is not None:
             layer_params = self.prior_mod.predict_layer_params(prior)
+
+        def _wb(i: int) -> tuple[torch.Tensor, torch.Tensor] | None:
+            if precomputed_wbs is not None and i < len(precomputed_wbs):
+                return precomputed_wbs[i]
+            return None
 
         if self.is_hourglass:
             def _lp(i: int):
                 return layer_params[i] if layer_params is not None else (None, None, None)
 
-            s1 = self._prelu_qat(self.act_stem1, self.stem1(x, *_lp(0), qat_fp16=qat_fp16), qat_fp16)
-            s2 = self._prelu_qat(self.act_stem2, self.stem2(s1, *_lp(1), qat_fp16=qat_fp16), qat_fp16)
-            f_down = self.down(self.hg_unshuffle(s2), *_lp(2), qat_fp16=qat_fp16)
+            s1 = self._prelu_qat(self.act_stem1, self.stem1(x, *_lp(0), qat_fp16=qat_fp16, precomputed_wb=_wb(0)), qat_fp16)
+            s2 = self._prelu_qat(self.act_stem2, self.stem2(s1, *_lp(1), qat_fp16=qat_fp16, precomputed_wb=_wb(1)), qat_fp16)
+            f_down = self.down(self.hg_unshuffle(s2), *_lp(2), qat_fp16=qat_fp16, precomputed_wb=_wb(2))
             f_down = f_down + self._tiled_phase_bias(f_down.shape[-2], f_down.shape[-1], d4_op=d4_op, batch_size=x.shape[0], qat_fp16=qat_fp16)
             f_head = self._prelu_qat(self.act_down, f_down, qat_fp16)
 
@@ -1034,7 +1070,7 @@ class ClientSRNet(nn.Module):
             f_mid = f_head
             mid_idx = len(self.body) // 2
             for idx, (blk, act) in enumerate(zip(self.body, self.body_acts)):
-                feat = self._prelu_qat(act, blk(feat, *_lp(3 + idx), qat_fp16=qat_fp16), qat_fp16)
+                feat = self._prelu_qat(act, blk(feat, *_lp(3 + idx), qat_fp16=qat_fp16, precomputed_wb=_wb(3 + idx)), qat_fp16)
                 if idx == mid_idx:
                     f_mid = feat
 
@@ -1047,12 +1083,12 @@ class ClientSRNet(nn.Module):
 
             p_off = 3 + len(self.body)
             if self.hg_has_up:
-                f_up = self._prelu_qat(self.act_up, self.up(feat, *_lp(p_off), qat_fp16=qat_fp16), qat_fp16)
+                f_up = self._prelu_qat(self.act_up, self.up(feat, *_lp(p_off), qat_fp16=qat_fp16, precomputed_wb=_wb(p_off)), qat_fp16)
                 f_hi = self.hg_shuffle(f_up) + s2
                 if qat_fp16:
                     f_hi = ste_fp16(f_hi)
-                f_ref = self._prelu_qat(self.act_refine, self.refine(f_hi, *_lp(p_off + 1), qat_fp16=qat_fp16), qat_fp16)
-                res = self.shuffle(self.tail(f_ref, *_lp(p_off + 2), qat_fp16=qat_fp16))
+                f_ref = self._prelu_qat(self.act_refine, self.refine(f_hi, *_lp(p_off + 1), qat_fp16=qat_fp16, precomputed_wb=_wb(p_off + 1)), qat_fp16)
+                res = self.shuffle(self.tail(f_ref, *_lp(p_off + 2), qat_fp16=qat_fp16, precomputed_wb=_wb(p_off + 2)))
             else:
                 if getattr(self, "hg_has_hr_skip", False):
                     # Idea #357: lossless 720p shallow-feature highway, reuses op_span_combine at deploy.
@@ -1060,12 +1096,12 @@ class ClientSRNet(nn.Module):
                     feat = feat + sh.to(feat.dtype) * self.hg_unshuffle(s2)
                     if qat_fp16:
                         feat = ste_fp16(feat)
-                res = self.shuffle(self.tail(feat, *_lp(p_off), qat_fp16=qat_fp16))
+                res = self.shuffle(self.tail(feat, *_lp(p_off), qat_fp16=qat_fp16, precomputed_wb=_wb(p_off)))
         else:
             def _lp(i: int):
                 return layer_params[i] if layer_params is not None else (None, None, None)
 
-            f_h = self.head(self.unshuffle(x), *_lp(0), qat_fp16=qat_fp16)
+            f_h = self.head(self.unshuffle(x), *_lp(0), qat_fp16=qat_fp16, precomputed_wb=_wb(0))
             f_h = f_h + self._tiled_phase_bias(f_h.shape[-2], f_h.shape[-1], d4_op=d4_op, batch_size=x.shape[0], qat_fp16=qat_fp16)
             f_head = self._prelu_qat(self.act_head, f_h, qat_fp16)
 
@@ -1073,7 +1109,7 @@ class ClientSRNet(nn.Module):
             f_mid = f_head
             mid_idx = len(self.body) // 2
             for idx, (blk, act) in enumerate(zip(self.body, self.body_acts)):
-                feat = self._prelu_qat(act, blk(feat, *_lp(1 + idx), qat_fp16=qat_fp16), qat_fp16)
+                feat = self._prelu_qat(act, blk(feat, *_lp(1 + idx), qat_fp16=qat_fp16, precomputed_wb=_wb(1 + idx)), qat_fp16)
                 if idx == mid_idx:
                     f_mid = feat
 
@@ -1083,7 +1119,7 @@ class ClientSRNet(nn.Module):
             if qat_fp16:
                 feat = ste_fp16(feat)
             bottleneck_feat = feat
-            res = self.shuffle(self.tail(feat, *_lp(1 + len(self.body)), qat_fp16=qat_fp16))
+            res = self.shuffle(self.tail(feat, *_lp(1 + len(self.body)), qat_fp16=qat_fp16, precomputed_wb=_wb(1 + len(self.body))))
             if self.seam_lut is not None:
                 lut_gain = (
                     self.prior_mod.predict_lut_gain(prior)
@@ -1096,7 +1132,9 @@ class ClientSRNet(nn.Module):
         out = self.trust_clamp(y_raw, x, prior=prior, qat_fp16=qat_fp16)
         return (out, bottleneck_feat) if return_feat else out
 
-    def equivalent_kernel_l2_reg(self) -> torch.Tensor:
+    def equivalent_kernel_l2_reg(
+        self, precomputed_wbs: list[tuple[torch.Tensor, torch.Tensor] | None] | None = None
+    ) -> torch.Tensor:
         """Compute L2 norm across equivalent deployable Conv2d kernels (Idea #019 / #301)."""
         if self.arch_version == "v1":
             return torch.zeros((), device=next(self.parameters()).device)
@@ -1106,7 +1144,12 @@ class ClientSRNet(nn.Module):
                 if isinstance(blk, SeqECBRepConv2d):
                     regs.append(blk.equivalent_weight_l2())
             return sum(regs) / max(1, len(regs))
-        regs = [ly.equivalent_weight_l2() for ly in self._all_v3_hyper_layers()]
+        regs = [
+            ly.equivalent_weight_l2(
+                precomputed_wb=(precomputed_wbs[i] if precomputed_wbs is not None and i < len(precomputed_wbs) else None)
+            )
+            for i, ly in enumerate(self._all_v3_hyper_layers())
+        ]
         return sum(regs) / max(1, len(regs))
 
     def basis_orthogonality_loss(self) -> torch.Tensor:
@@ -1129,7 +1172,7 @@ class ClientSRNet(nn.Module):
             if alphas.shape[0] < 2 or alphas.shape[1] < 2:
                 continue
             var = alphas.float().var(dim=0)
-            losses.append(F.relu(0.02 - var).mean())
+            losses.append(F.relu(0.004 - var).mean())
         if not losses:
             return torch.zeros((), device=next(self.parameters()).device)
         return sum(losses) / len(losses)

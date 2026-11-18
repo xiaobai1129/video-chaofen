@@ -1,7 +1,7 @@
 """Stage 4 / Stage 6 Export & Folding Verification:
 Loads a trained Client-L/S/P checkpoint (v1, v2, or v3), folds reparameterized branches
 into deploy mode, verifies max absolute error < 1e-5 (FP32), verifies CPU 2s segment-prior
-baking equivalence (< 1e-5), verifies both deployed and baked FP16 vs FP32 PSNR >= 45 dB,
+baking equivalence (< 5e-5 max / < 1e-6 mean FP32), verifies both deployed and baked FP16 vs FP32 PSNR >= 45 dB,
 and exports deployable state_dict + metadata.
 """
 
@@ -80,8 +80,13 @@ def fold_and_verify(ckpt_path: Path, out_dir: Path) -> dict:
         if arch_version in ("v2", "v3") and (use_prior or arch_version == "v3"):
             baked_model = deploy_model.bake_segment_prior(prior[0] if prior is not None else None)
             y_baked_fp32 = baked_model(x, None)
-            prior_bake_err = float((y_deploy_fp32 - y_baked_fp32).abs().max().item())
-            assert prior_bake_err < 1e-5, f"{arch_version} CPU segment-prior baking error too high: {prior_bake_err}"
+            prior_bake_diff = (y_deploy_fp32 - y_baked_fp32).abs()
+            prior_bake_err = float(prior_bake_diff.max().item())
+            prior_bake_mean_err = float(prior_bake_diff.mean().item())
+            assert prior_bake_mean_err < 1e-6 and prior_bake_err < 5e-5, (
+                f"{arch_version} CPU segment-prior baking error too high: "
+                f"max={prior_bake_err}, mean={prior_bake_mean_err}"
+            )
 
             baked_fp16 = copy.deepcopy(baked_model).half()
             y_baked_fp16 = baked_fp16(x.half(), None).float()

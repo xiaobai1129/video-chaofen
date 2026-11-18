@@ -133,7 +133,11 @@ def main() -> None:
 
     manifest_list = json.loads((PROJECT_ROOT / "manifests" / "dataset_manifest.json").read_text(encoding="utf-8"))
     manifest_map = {m["source_content_id"]: m for m in manifest_list}
-    enc_lines = [json.loads(l) for l in (PROJECT_ROOT / "manifests" / "encoded_streams.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    enc_lines = []
+    for m_name in ("encoded_streams.jsonl", "streams.jsonl"):
+        m_path = PROJECT_ROOT / "manifests" / m_name
+        if m_path.is_file():
+            enc_lines.extend(json.loads(l) for l in m_path.read_text(encoding="utf-8").splitlines() if l.strip())
 
     encoded_1080_map: dict[str, Path] = {}
     for r in enc_lines:
@@ -143,15 +147,71 @@ def main() -> None:
                 encoded_1080_map[r["source_content_id"]] = p
 
     def _gather_pairs(split_name: str, limit: int) -> list[dict[str, Any]]:
-        cands = [r for r in enc_lines if r["split"] == split_name and r["res_label"] == args.res and Path(r["encoded_path"]).is_file()]
-        out = []
-        for r in cands:
+        seen_enc: set[str] = set()
+        cands: list[dict[str, Any]] = []
+        for r in enc_lines:
+            ep = str(r.get("encoded_path", ""))
+            if not ep or ep in seen_enc:
+                continue
+            if r.get("split") != split_name or r.get("res_label") != args.res:
+                continue
+            p = Path(ep)
+            if not p.is_file():
+                continue
             gt_p = _find_color_gt_path(r["source_content_id"], manifest_map, encoded_1080_map)
             if gt_p is not None and gt_p.is_file():
-                out.append({**r, "_gt_color_path": gt_p})
-                if len(out) >= limit:
-                    break
-        return out
+                seen_enc.add(ep)
+                cands.append({**r, "_gt_color_path": gt_p})
+
+        if len(cands) <= limit:
+            return cands
+
+        rng = random.Random(42)
+        if split_name == "train":
+            screen_cands = [r for r in cands if bool(r.get("is_screen_content", False))]
+            nat_cands = [r for r in cands if not bool(r.get("is_screen_content", False))]
+            selected = list(screen_cands[: max(1, limit // 2)])
+            rem = max(0, limit - len(selected))
+            if rem > 0 and nat_cands:
+                buckets: dict[tuple[str, int], list[dict[str, Any]]] = {}
+                for r in nat_cands:
+                    buckets.setdefault((str(r.get("codec", "")), int(r.get("crf", 26))), []).append(r)
+                for b_list in buckets.values():
+                    rng.shuffle(b_list)
+                bucket_keys = sorted(buckets.keys())
+                idx = 0
+                while len(selected) < limit:
+                    added = False
+                    for bk in bucket_keys:
+                        if idx < len(buckets[bk]):
+                            selected.append(buckets[bk][idx])
+                            added = True
+                            if len(selected) >= limit:
+                                break
+                    if not added:
+                        break
+                    idx += 1
+            return selected
+
+        # Stratified val coverage across all source_content_ids
+        by_cid: dict[str, list[dict[str, Any]]] = {}
+        for r in cands:
+            by_cid.setdefault(str(r["source_content_id"]), []).append(r)
+        selected_val: list[dict[str, Any]] = []
+        cid_keys = sorted(by_cid.keys())
+        idx = 0
+        while len(selected_val) < limit:
+            added = False
+            for ck in cid_keys:
+                if idx < len(by_cid[ck]):
+                    selected_val.append(by_cid[ck][idx])
+                    added = True
+                    if len(selected_val) >= limit:
+                        break
+            if not added:
+                break
+            idx += 1
+        return selected_val
 
     train_recs = _gather_pairs("train", args.max_train_streams)
     val_recs = _gather_pairs("val", args.max_val_streams)
@@ -159,7 +219,7 @@ def main() -> None:
         raise RuntimeError(f"Insufficient color YUV420 pairs found (train={len(train_recs)}, val={len(val_recs)})")
 
     # Pre-extract frozen luma features + color UV tensors for fast training
-    def _build_cache(recs: list[dict[str, Any]]) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]:
+    def _build_cache(recs: list[dict[str, Any]]) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool]]:
         gt_uv_cache: dict[str, torch.Tensor] = {}
         items = []
         for r in recs:
@@ -172,6 +232,8 @@ def main() -> None:
             y_lr_t = torch.from_numpy(y_lr_np[:nf]).float() / 255.0
             uv_lr_t = torch.from_numpy(uv_lr_np[:nf]).float() / 255.0
             uv_gt_t = gt_uv_cache[cid][:nf].float() / 255.0
+            if float(uv_gt_t.std().item()) < 0.002 or float(uv_lr_t.std().item()) < 0.002:
+                continue
             pr_t = torch.tensor(encode_stream_prior(r, prior_dim, drop=False), dtype=torch.float32) if use_prior else None
 
             feats = []
@@ -183,7 +245,7 @@ def main() -> None:
                     _, yf = luma_net.forward_baked_fp16_feat(yb, pb)
                     feats.append(yf.cpu().to(torch.float16))
             y_feat_t = torch.cat(feats, dim=0)
-            items.append((uv_lr_t, y_feat_t, uv_gt_t, y_lr_t.to(torch.float16)))
+            items.append((uv_lr_t, y_feat_t, uv_gt_t, y_lr_t.to(torch.float16), bool(r.get("is_screen_content", False))))
         return items
 
     t0 = time.time()
@@ -198,7 +260,7 @@ def main() -> None:
         chroma_head.eval()
         u_sr, v_sr, u_bi, v_bi = [], [], [], []
         with torch.no_grad():
-            for uv_lr, yf, uv_gt, _y_lr in val_items:
+            for uv_lr, yf, uv_gt, _y_lr, _is_scr in val_items:
                 uv_lr_d = uv_lr.to(device)
                 yf_d = yf.to(device).float()
                 out_uv = chroma_head(uv_lr_d, yf_d).cpu()
@@ -218,11 +280,13 @@ def main() -> None:
             "bicubic_psnr_v": round(float(np.mean(v_bi)), 4),
         }
 
-    # Build frame-level index
+    # Build frame-level index (2x repeat for screen UI frames to protect crisp colored text edges)
     frame_pairs = []
-    for uv_lr, yf, uv_gt, y_lr in train_items:
+    for uv_lr, yf, uv_gt, y_lr, is_scr in train_items:
+        rep = 2 if is_scr else 1
         for fi in range(len(uv_lr)):
-            frame_pairs.append((uv_lr[fi], yf[fi], uv_gt[fi], y_lr[fi]))
+            for _ in range(rep):
+                frame_pairs.append((uv_lr[fi], yf[fi], uv_gt[fi], y_lr[fi]))
 
     best_uv_psnr = -1.0
     best_metrics: dict[str, float] = {}
@@ -263,7 +327,24 @@ def main() -> None:
 
             optimizer.zero_grad(set_to_none=True)
             pred = chroma_head(uv_b, yf_b)
-            loss = l_char(pred, gt_b, spatial_weight=w_bleed) + 0.10 * l_edge(pred, gt_b)
+            pdx = pred[..., :, 1:] - pred[..., :, :-1]
+            gdx = gt_b[..., :, 1:] - gt_b[..., :, :-1]
+            pdy = pred[..., 1:, :] - pred[..., :-1, :]
+            gdy = gt_b[..., 1:, :] - gt_b[..., :-1, :]
+            ym_x = 0.5 * (g_mag[..., :, 1:] + g_mag[..., :, :-1])
+            ym_y = 0.5 * (g_mag[..., 1:, :] + g_mag[..., :-1, :])
+            wx = torch.where(
+                (ym_x < 0.015) & (pdx.abs() > (gdx.abs() + 0.006)),
+                2.0,
+                torch.where(ym_x > 0.04, 1.5, 1.0),
+            )
+            wy = torch.where(
+                (ym_y < 0.015) & (pdy.abs() > (gdy.abs() + 0.006)),
+                2.0,
+                torch.where(ym_y > 0.04, 1.5, 1.0),
+            )
+            cross_bleed_loss = 0.5 * ((wx * (pdx - gdx).abs()).mean() + (wy * (pdy - gdy).abs()).mean())
+            loss = l_char(pred, gt_b, spatial_weight=w_bleed.expand_as(gt_b)) + 0.10 * l_edge(pred, gt_b) + 0.08 * cross_bleed_loss
             loss.backward()
             optimizer.step()
             ep_loss += float(loss.item())
