@@ -6,7 +6,11 @@ validation streams (VOD + Live VBV, libx264 + libx265, CRF 22..38), reporting:
 - Occlusion-masked E_temporal, halo overshoot, flat MSE
 - Mean, median (P50), and P90 aggregates + subgroup breakdowns
 - Strict PCHIP and Akima BD-rates vs A0_native1080p & A1_lanczos3 (zero extrapolation)
-- 3-bucket (Easy / Medium / Hard) x (Client-L / S / P) calibrated ABR ladder JSON
+- 3-bucket (Easy / Medium / Hard) x (Client-L / S / P) ABR ladder JSON, built from the
+  measured per-VOD (es_bitrate_kbps, vmaf_neg) RD curves with PCHIP interpolation at the
+  540p=1100 / 720p=2200 / 1080p=4500 kbps rungs (Idea #367, no static VMAF base)
+- Idea #368.1: on-disk CRF 18 (540/720/1080p) and 1080p CRF 42 anchor streams are folded into
+  the evaluated grid when the encoded files already exist; missing anchors are skipped.
 """
 
 from __future__ import annotations
@@ -15,6 +19,9 @@ import argparse
 import csv
 import inspect
 import json
+import math
+import re
+import subprocess
 import sys
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +31,11 @@ from typing import Any
 import numpy as np
 import torch
 import torch.nn.functional as F
+
+try:  # PCHIP monotone shape-preserving interpolation is the Idea #367 default.
+    from scipy.interpolate import PchipInterpolator as _PchipInterpolator
+except Exception:  # pragma: no cover - scipy is present in this project env, numpy fallback kept for safety
+    _PchipInterpolator = None
 
 ROOT = Path("/root/workspace/video-chaofen")
 if str(ROOT) not in sys.path:
@@ -53,6 +65,17 @@ CONTENT_BUCKETS = {
     "Hard": ("xiph_park_joy",),
 }
 BUCKET_TRAFFIC_WEIGHTS = {"Easy": 0.35, "Medium": 0.45, "Hard": 0.20}
+
+# --- Idea #367: measured-RD PCHIP ladder constants -------------------------------------------
+RUNG_BITRATES_KBPS = {"360p": 500.0, "540p": 1100.0, "720p": 2200.0, "1080p": 4500.0}
+DIFFICULTY_BUCKETS = ("Easy", "Medium", "Hard")
+# Idea #368.1 anchor grid additions. Files are only consumed when they already exist on disk.
+ANCHOR_CRF_SPECS: dict[int, tuple[str, ...]] = {18: ("540p", "720p", "1080p"), 42: ("1080p",)}
+_RES_DIMS = {"360p": (640, 360), "540p": (960, 540), "720p": (1280, 720), "1080p": (1920, 1080)}
+_ANCHOR_FILE_RE = re.compile(
+    r"^(?P<cid>.+)_(?P<res>360p|540p|720p|1080p)_(?P<codec>libx264|libx265)_"
+    r"(?P<mode>vod|live)_crf(?P<crf>\d+)\.mp4$"
+)
 
 
 def build_prior_tensor(stream: dict[str, Any], prior_dim: int, device: torch.device) -> torch.Tensor:
@@ -184,7 +207,159 @@ def _has_local_gt(cid: str, manifest: dict[str, dict[str, Any]]) -> bool:
     return bool(raw_p and Path(raw_p).is_file())
 
 
-def load_eval_streams(split: str, res_label: str, max_streams: int) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def _stream_dedupe_key(r: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        r.get("split"),
+        r.get("source_content_id"),
+        r.get("res_label"),
+        r.get("codec"),
+        r.get("mode"),
+        r.get("crf"),
+        r.get("variant", ""),
+    )
+
+
+def _ffprobe_duration_s(path: Path) -> float | None:
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=nw=1:nk=1", str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        return float(proc.stdout.strip())
+    except Exception:
+        return None
+
+
+def discover_anchor_crf_streams(
+    all_streams: list[dict[str, Any]], split: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Idea #368.1: extend the evaluated grid with CRF 18 (540/720/1080p) and 1080p CRF 42.
+
+    The grid is *discovered from disk*, so it is a strict no-op until the encoder stage has
+    actually written those anchor files. Missing files are reported and skipped gracefully.
+    """
+    enc_root = ROOT / "dataset" / "encoded" / split
+    info: dict[str, Any] = {
+        "enabled": enc_root.is_dir(),
+        "split": split,
+        "root": str(enc_root),
+        "specs": {f"crf{crf}": list(res) for crf, res in ANCHOR_CRF_SPECS.items()},
+        "discovered_count": 0,
+        "discovered": [],
+        "skipped_existing": 0,
+        "skipped_no_duration": [],
+        "missing_by_spec": {},
+    }
+    if not enc_root.is_dir():
+        info["reason"] = f"encoded dir for split={split} does not exist"
+        return all_streams, info
+
+    existing = {_stream_dedupe_key(r) for r in all_streams}
+    rows_by_cid: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in all_streams:
+        if r.get("split") == split:
+            rows_by_cid[str(r.get("source_content_id"))].append(r)
+    cids = sorted(rows_by_cid)
+    found_specs: dict[str, set[str]] = defaultdict(set)
+
+    for pattern in ("*_crf18.mp4", "*_crf42.mp4"):
+        for path in sorted(enc_root.glob(f"*/{pattern}")):
+            match = _ANCHOR_FILE_RE.match(path.name)
+            if not match:
+                continue
+            crf = int(match.group("crf"))
+            res_label = match.group("res")
+            if crf not in ANCHOR_CRF_SPECS or res_label not in ANCHOR_CRF_SPECS[crf]:
+                continue
+            cid = match.group("cid")
+            codec = match.group("codec")
+            mode = match.group("mode")
+            spec_key = f"crf{crf}_{res_label}"
+            key = (split, cid, res_label, codec, mode, crf, "")
+            if key in existing:
+                info["skipped_existing"] += 1
+                found_specs[spec_key].add(cid)
+                continue
+
+            sibling = next(
+                (
+                    s for s in rows_by_cid.get(cid, [])
+                    if s.get("res_label") == res_label and s.get("mode") == mode
+                ),
+                None,
+            )
+            duration = float(sibling.get("duration_sec", 0.0)) if sibling else 0.0
+            if duration <= 0.0:
+                probed = _ffprobe_duration_s(path)
+                duration = float(probed) if probed else 0.0
+            if duration <= 0.0:
+                info["skipped_no_duration"].append(str(path))
+                continue
+
+            size_bytes = int(path.stat().st_size)
+            es_kbps = round(size_bytes * 8.0 / duration / 1000.0, 3)
+            fps = float((sibling or {}).get("native_fps", 30.0)) or 30.0
+            width, height = _RES_DIMS.get(res_label, (1920, 1080))
+            rec: dict[str, Any] = {
+                "source_content_id": cid,
+                "split": split,
+                "is_screen_content": bool(
+                    (sibling or {}).get("is_screen_content", "screen" in cid.lower())
+                ),
+                "src_path": (sibling or {}).get("src_path", ""),
+                "encoded_path": str(path),
+                "res_label": res_label,
+                "width": width,
+                "height": height,
+                "native_fps": fps,
+                "frame_count": int(round(duration * fps)),
+                "duration_sec": duration,
+                "codec": codec,
+                "codec_id": 0 if codec == "libx264" else 1,
+                "mode": mode,
+                "crf": crf,
+                "es_bytes": size_bytes,
+                "es_bitrate_kbps": es_kbps,
+                # QP proxy is estimated from CRF; the anchor files carry no QP sidecar yet.
+                "segment_qp_mean": float(crf) + (4.0 if codec == "libx264" else 2.0),
+                "slice_qp_proxy": float(crf),
+                "variant": "",
+                "anchor_discovered": True,
+                "bitrate_source": "container_bytes_over_duration",
+            }
+            all_streams.append(rec)
+            existing.add(key)
+            found_specs[spec_key].add(cid)
+            info["discovered"].append(
+                {
+                    "cid": cid,
+                    "res_label": res_label,
+                    "codec": codec,
+                    "mode": mode,
+                    "crf": crf,
+                    "es_bitrate_kbps": es_kbps,
+                    "path": str(path),
+                }
+            )
+
+    info["discovered_count"] = len(info["discovered"])
+    info["missing_by_spec"] = {
+        f"crf{crf}_{res_label}": sorted(set(cids) - found_specs.get(f"crf{crf}_{res_label}", set()))
+        for crf, res_labels in ANCHOR_CRF_SPECS.items()
+        for res_label in res_labels
+    }
+    return all_streams, info
+
+
+def load_eval_streams(
+    split: str, res_label: str, max_streams: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     manifest = {m["source_content_id"]: m for m in json.loads((ROOT / "manifests" / "dataset_manifest.json").read_text())}
     sources = [ROOT / "manifests" / "encoded_streams.jsonl"]
     if split == "test":
@@ -204,9 +379,11 @@ def load_eval_streams(split: str, res_label: str, max_streams: int) -> tuple[lis
                 all_streams.append(r)
 
     if split == "val":
+        all_streams, anchor_info = discover_anchor_crf_streams(all_streams, split)
         val_streams = [s for s in all_streams if s["split"] == "val" and s["res_label"] == res_label]
-        return all_streams, _select_stratified_val_subset(val_streams, max_streams)
+        return all_streams, _select_stratified_val_subset(val_streams, max_streams), anchor_info
 
+    all_streams, anchor_info = discover_anchor_crf_streams(all_streams, split)
     test_streams = [
         s for s in all_streams
         if s.get("split") == "test"
@@ -216,7 +393,7 @@ def load_eval_streams(split: str, res_label: str, max_streams: int) -> tuple[lis
     ]
     if max_streams > 0 and len(test_streams) > max_streams:
         test_streams = test_streams[:max_streams]
-    return all_streams, test_streams
+    return all_streams, test_streams, anchor_info
 
 
 def load_native_1080p_rd(baselines_csv: Path) -> dict[tuple[str, str], list[dict[str, float]]]:
@@ -523,14 +700,441 @@ def _pick_tier_key(models_map: dict[str, Any], tier: str, res_label: str) -> str
     return sorted(models_map)[0] if models_map else None
 
 
-def _bucket_delta_from_summary(summary: dict[str, Any] | None, cids: tuple[str, ...]) -> float:
-    if summary is None:
-        return 0.0
-    by_clip = summary.get("by_clip", {})
-    vals = [float(by_clip[c]["d_vmaf_neg_vs_lanc"]) for c in cids if c in by_clip]
+# ---------------------------------------------------------------------------------------------
+# Idea #367: build the ABR ladder from the measured per-stream RD curves (PCHIP, log-bitrate).
+# There is deliberately NO hardcoded static VMAF base in this path.
+# ---------------------------------------------------------------------------------------------
+
+
+def _serialize_native_rd(native_rd: dict[tuple[str, str], list[dict[str, float]]] | None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not native_rd:
+        return out
+    for (cid, codec), pts in sorted(native_rd.items(), key=lambda kv: (str(kv[0][0]), str(kv[0][1]))):
+        rows = []
+        for p in pts or []:
+            try:
+                rows.append(
+                    {
+                        "es_bitrate_kbps": round(float(p["es_bitrate_kbps"]), 3),
+                        "vmaf_neg": round(float(p["vmaf_neg"]), 3),
+                        "psnr_y": round(float(p.get("psnr_y", 0.0)), 4),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+        if rows:
+            out.append({"cid": cid, "codec": codec, "points": rows})
+    return out
+
+
+def _deserialize_native_rd(payload: Any) -> dict[tuple[str, str], list[dict[str, float]]]:
+    grouped: dict[tuple[str, str], list[dict[str, float]]] = defaultdict(list)
+    if not isinstance(payload, list):
+        return grouped
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        cid = str(item.get("cid", ""))
+        codec = str(item.get("codec", "unknown"))
+        for p in item.get("points", []) or []:
+            try:
+                grouped[(cid, codec)].append(
+                    {
+                        "es_bitrate_kbps": float(p["es_bitrate_kbps"]),
+                        "vmaf_neg": float(p["vmaf_neg"]),
+                        "psnr_y": float(p.get("psnr_y", 0.0)),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+    return grouped
+
+
+def _load_report_context(path: Path | None) -> dict[str, Any]:
+    """Load embedded per-stream records / native RD from an existing evaluation report."""
+    ctx: dict[str, Any] = {"models": {}, "lanczos": None, "lanczos_summary": {}, "native": {}}
+    if not path:
+        return ctx
+    p = Path(path)
+    if not p.is_file():
+        return ctx
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return ctx
+    for tag, m in (data.get("models") or {}).items():
+        if isinstance(m, dict) and isinstance(m.get("per_stream_records"), list):
+            ctx["models"][tag] = m["per_stream_records"]
+    baselines = data.get("baselines") or {}
+    lanc = (baselines.get("A1_lanczos3") or {})
+    if isinstance(lanc.get("per_stream_records"), list):
+        ctx["lanczos"] = lanc["per_stream_records"]
+    ctx["lanczos_summary"] = {
+        k: lanc.get(k) for k in ("vmaf_neg", "psnr_y", "vmaf_phone") if lanc.get(k) is not None
+    }
+    native = _deserialize_native_rd(data.get("native_1080p_rd"))
+    if native:
+        ctx["native"] = native
+    return ctx
+
+
+def _vod_curves(records: list[dict[str, Any]] | None) -> dict[str, dict[str, list[tuple[float, float]]]]:
+    """(cid -> codec -> [(es_bitrate_kbps, vmaf_neg)]) for VOD measured streams only."""
+    curves: dict[str, dict[str, list[tuple[float, float]]]] = defaultdict(lambda: defaultdict(list))
+    for r in records or []:
+        if not isinstance(r, dict) or r.get("mode") != "vod":
+            continue
+        try:
+            bitrate = float(r["es_bitrate_kbps"])
+            vmaf = float(r["vmaf_neg"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (math.isfinite(bitrate) and math.isfinite(vmaf)) or bitrate <= 0.0:
+            continue
+        cid = str(r.get("source_content_id", ""))
+        codec = str(r.get("codec", "unknown"))
+        curves[cid][codec].append((bitrate, vmaf))
+    return {cid: dict(codec_map) for cid, codec_map in curves.items()}
+
+
+def _group_native_rd(
+    native_rd: dict[tuple[str, str], list[dict[str, float]]] | None,
+) -> dict[str, dict[str, list[tuple[float, float]]]]:
+    curves: dict[str, dict[str, list[tuple[float, float]]]] = defaultdict(lambda: defaultdict(list))
+    for (cid, codec), pts in (native_rd or {}).items():
+        for p in pts or []:
+            try:
+                bitrate = float(p["es_bitrate_kbps"])
+                vmaf = float(p["vmaf_neg"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if math.isfinite(bitrate) and math.isfinite(vmaf) and bitrate > 0.0:
+                curves[str(cid)][str(codec)].append((bitrate, vmaf))
+    return {cid: dict(codec_map) for cid, codec_map in curves.items()}
+
+
+def _interp_measured_rd(points: list[tuple[float, float]], target_kbps: float) -> dict[str, Any]:
+    """PCHIP (monotone shape-preserving) interpolation in log2 bitrate.
+
+    Out-of-range rungs are *clamped* to the nearest measured endpoint instead of being
+    extrapolated, so the ladder can never invent quality that was not measured. The rung is
+    flagged ``extrapolated: true`` and keeps its measured bitrate range for auditability.
+    """
+    merged: list[tuple[float, float]] = []
+    for bitrate, vmaf in sorted(points):
+        if merged and abs(math.log2(bitrate) - math.log2(merged[-1][0])) < 1e-9:
+            prev_b, prev_v = merged[-1]
+            merged[-1] = ((prev_b + bitrate) / 2.0, (prev_v + vmaf) / 2.0)
+        else:
+            merged.append((bitrate, vmaf))
+
+    xs = np.log2(np.asarray([b for b, _ in merged], dtype=np.float64))
+    ys = np.asarray([v for _, v in merged], dtype=np.float64)
+    lo, hi = float(xs[0]), float(xs[-1])
+    xt = math.log2(float(target_kbps))
+    info: dict[str, Any] = {
+        "n_points": len(merged),
+        "measured_range_kbps": [round(2.0**lo, 3), round(2.0**hi, 3)],
+        "extrapolated": False,
+        "extrapolation": "none",
+        "interpolator": "pchip",
+    }
+
+    if xt < lo - 1e-9:
+        value = float(ys[0])
+        info.update(extrapolated=True, extrapolation="clamped_below", interpolator="clamp")
+    elif xt > hi + 1e-9:
+        value = float(ys[-1])
+        info.update(extrapolated=True, extrapolation="clamped_above", interpolator="clamp")
+    elif len(xs) >= 2:
+        if _PchipInterpolator is not None:
+            value = float(_PchipInterpolator(xs, ys)(xt))
+            info["interpolator"] = "pchip"
+        else:
+            value = float(np.interp(xt, xs, ys))
+            info["interpolator"] = "numpy_interp"
+    else:
+        value = float(ys[0])
+        info.update(extrapolated=True, extrapolation="single_point", interpolator="single_point")
+
+    value = float(min(100.0, max(0.0, value)))
+    info["vmaf_neg"] = round(value, 3)
+    return info
+
+
+def _rung_from_measured(
+    curves_by_clip: dict[str, dict[str, list[tuple[float, float]]]] | None,
+    clips: list[str],
+    clip_weights: dict[str, float],
+    target_kbps: float,
+) -> dict[str, Any] | None:
+    if not curves_by_clip:
+        return None
+    clip_values: list[float] = []
+    weights: list[float] = []
+    detail: list[dict[str, Any]] = []
+    for cid in clips:
+        codec_map = curves_by_clip.get(cid) or {}
+        if not codec_map:
+            continue
+        per_codec = []
+        for codec, pts in codec_map.items():
+            if not pts:
+                continue
+            interp = _interp_measured_rd(pts, target_kbps)
+            per_codec.append(interp["vmaf_neg"])
+            detail.append({"cid": cid, "codec": codec, **interp})
+        if per_codec:
+            clip_values.append(float(np.mean(per_codec)))
+            weights.append(float(clip_weights.get(cid, 1.0)))
+    if not clip_values:
+        return None
+
+    weight_sum = float(sum(weights)) or float(len(weights))
+    value = sum(v * w for v, w in zip(clip_values, weights)) / weight_sum
+    ranges = [d["measured_range_kbps"] for d in detail]
+    interpolators = sorted({d["interpolator"] for d in detail})
+    extrapolations = sorted({d["extrapolation"] for d in detail if d["extrapolated"]})
+    return {
+        "vmaf_neg": round(float(value), 3),
+        "n_curves": len(detail),
+        "measured_range_kbps": [
+            round(min(r[0] for r in ranges), 3),
+            round(max(r[1] for r in ranges), 3),
+        ],
+        "interpolator": interpolators[0] if len(interpolators) == 1 else "mixed:" + ",".join(interpolators),
+        "extrapolated": bool(extrapolations),
+        "extrapolation": extrapolations or ["none"],
+    }
+
+
+def _ladder_from_specs(
+    specs: list[dict[str, Any]],
+    clips: list[str],
+    clip_weights: dict[str, float],
+    warnings: list[str],
+    label: str,
+) -> list[dict[str, Any]]:
+    rungs: list[dict[str, Any]] = []
+    for spec in specs:
+        rung = _rung_from_measured(spec.get("curves"), clips, clip_weights, float(spec["bitrate_kbps"]))
+        if rung is None:
+            warnings.append(f"{label}: no measured curve for rung {spec['name']}")
+            continue
+        rungs.append(
+            {
+                "name": spec["name"],
+                "bitrate_kbps": float(spec["bitrate_kbps"]),
+                "eff_vmaf_neg": rung["vmaf_neg"],
+                "source": spec["source"],
+                "proxy": bool(spec.get("proxy", False)),
+                **{
+                    k: rung[k]
+                    for k in (
+                        "n_curves",
+                        "measured_range_kbps",
+                        "interpolator",
+                        "extrapolated",
+                        "extrapolation",
+                    )
+                },
+            }
+        )
+    rungs.sort(key=lambda r: r["bitrate_kbps"])
+    # Isotonic projection: aggregated buckets can jitter by a few hundredths of a point.
+    for i in range(1, len(rungs)):
+        if rungs[i]["eff_vmaf_neg"] < rungs[i - 1]["eff_vmaf_neg"]:
+            rungs[i]["eff_vmaf_neg"] = rungs[i - 1]["eff_vmaf_neg"]
+            rungs[i]["monotone_projected"] = True
+    return rungs
+
+
+def _clip_difficulty_scores(
+    curves: dict[str, dict[str, list[tuple[float, float]]]],
+    native_curves: dict[str, dict[str, list[tuple[float, float]]]],
+) -> tuple[dict[str, float], str]:
+    """Measured content difficulty.
+
+    Primary metric = inverse measured VMAF-NEG at the 540p 1100 kbps rung, i.e. content that
+    looks worse at the same rung is harder. Fallbacks: Lanczos BD-rate vs native 1080p, then
+    inverse measured RD slope. Higher score == harder content.
+    """
+    rung_values: dict[str, list[float]] = defaultdict(list)
+    bd_by_clip: dict[str, list[float]] = defaultdict(list)
+    slope_by_clip: dict[str, list[float]] = defaultdict(list)
+    for cid, codec_map in curves.items():
+        for codec, pts in codec_map.items():
+            if len(pts) < 2:
+                continue
+            interp = _interp_measured_rd(pts, RUNG_BITRATES_KBPS["540p"])
+            rung_values[cid].append(float(interp["vmaf_neg"]))
+            bitrates = [b for b, _ in pts]
+            vmafs = [v for _, v in pts]
+            span = math.log2(max(bitrates) / min(bitrates))
+            gain = max(vmafs) - min(vmafs)
+            if span > 1e-9 and gain > 1e-9:
+                slope_by_clip[cid].append(span / gain)  # doublings per VMAF point
+            native = (native_curves.get(cid) or {}).get(codec) or []
+            if len(native) >= 2:
+                bd = compute_pchip_bdrate(
+                    [b for b, _ in native],
+                    [v for _, v in native],
+                    [b for b, _ in pts],
+                    [v for _, v in pts],
+                )
+                if bd.get("valid") and bd.get("bd_rate_pct") is not None:
+                    bd_by_clip[cid].append(float(bd["bd_rate_pct"]))
+
+    if rung_values:
+        scores = {cid: round(100.0 - float(np.mean(v)), 4) for cid, v in rung_values.items()}
+        return scores, "inverse_measured_vmaf_neg_at_540p_1100kbps"
+    if bd_by_clip:
+        return (
+            {cid: round(float(np.mean(v)), 4) for cid, v in bd_by_clip.items()},
+            "lanczos_bdrate_vs_native1080p_pct",
+        )
+    if slope_by_clip:
+        return (
+            {cid: round(float(np.mean(v)), 6) for cid, v in slope_by_clip.items()},
+            "inverse_lanczos_rd_slope_log2_kbps_per_vmaf_point",
+        )
+    return {}, "unavailable"
+
+
+def _assign_difficulty_buckets(
+    scores: dict[str, float], traffic_weights: dict[str, float]
+) -> tuple[dict[str, list[str]], list[str]]:
+    """Rank clips by measured difficulty and cut them at the 35% / 80% traffic quantiles."""
+    members: dict[str, list[str]] = {name: [] for name in DIFFICULTY_BUCKETS}
+    warnings: list[str] = []
+    ordered = sorted(scores, key=lambda cid: (scores[cid], cid))
+    n = len(ordered)
+    if n == 0:
+        return members, warnings
+    if n == 1:
+        return {name: list(ordered) for name in DIFFICULTY_BUCKETS}, warnings
+
+    easy_end = traffic_weights["Easy"]
+    medium_end = traffic_weights["Easy"] + traffic_weights["Medium"]
+    for idx, cid in enumerate(ordered):
+        midpoint = (idx + 0.5) / n
+        if midpoint < easy_end:
+            members["Easy"].append(cid)
+        elif midpoint < medium_end:
+            members["Medium"].append(cid)
+        else:
+            members["Hard"].append(cid)
+
+    fallback_index = {"Easy": 0, "Medium": n // 2, "Hard": n - 1}
+    for name in DIFFICULTY_BUCKETS:
+        if not members[name]:
+            nearest = ordered[fallback_index[name]]
+            members[name] = [nearest]
+            warnings.append(f"bucket {name} was empty after quantile cut; reused nearest clip {nearest}")
+    return members, warnings
+
+
+def _clip_record_counts(records: list[dict[str, Any]] | None) -> dict[str, int]:
+    counts: dict[str, int] = defaultdict(int)
+    for r in records or []:
+        if isinstance(r, dict) and r.get("mode") == "vod":
+            counts[str(r.get("source_content_id", ""))] += 1
+    return dict(counts)
+
+
+def _resolve_curves(
+    primary: dict[str, Any] | None,
+    primary_label: str,
+    fallbacks: list[tuple[str, dict[str, Any] | None]],
+) -> tuple[dict[str, Any] | None, str]:
+    if primary:
+        return primary, primary_label
+    for label, curves in fallbacks:
+        if curves:
+            return curves, label
+    return None, "unavailable"
+
+
+def _summary_mean_vmaf(summary: dict[str, Any] | None, clips: list[str]) -> float | None:
+    if not summary:
+        return None
+    by_clip = summary.get("by_clip") or {}
+    vals = [float(by_clip[c]["vmaf_neg"]) for c in clips if c in by_clip]
     if vals:
         return float(np.mean(vals))
-    return float(summary.get("overall", {}).get("d_vmaf_neg_vs_lanc", 0.0))
+    overall = summary.get("overall") or {}
+    if overall.get("vmaf_neg") is not None:
+        return float(overall["vmaf_neg"])
+    return None
+
+
+def _summary_fallback_ladder(
+    members: list[str],
+    models_540: dict[str, Any],
+    models_720: dict[str, Any],
+    lanczos_summary: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, Any]]]]:
+    """Last-resort degraded ladder when no per-stream RD curves are embedded in a report.
+
+    Values stay summary-derived and are flat across rungs; they are explicitly flagged
+    ``degraded`` so nobody mistakes them for measured PCHIP interpolation.
+    """
+    primary_540 = next(iter(models_540.values()), None)
+    primary_720 = next(iter(models_720.values()), None)
+    vmaf_std = lanczos_summary.get("vmaf_neg")
+    if vmaf_std is None:
+        vmaf_std = _summary_mean_vmaf(primary_540, members) or _summary_mean_vmaf(primary_720, members)
+    vmaf_std = float(vmaf_std) if vmaf_std is not None else 0.0
+
+    def _flat(names: list[str], vals: list[float], source: str) -> list[dict[str, Any]]:
+        isotonic = np.maximum.accumulate(np.asarray(vals, dtype=np.float64)).tolist()
+        return [
+            {
+                "name": name,
+                "bitrate_kbps": RUNG_BITRATES_KBPS[name.split("+")[0]],
+                "eff_vmaf_neg": round(v, 3),
+                "source": f"{source}_summary_fallback",
+                "n_curves": 0,
+                "measured_range_kbps": None,
+                "interpolator": "none",
+                "extrapolated": True,
+                "extrapolation": ["summary_fallback"],
+                "proxy": True,
+                "degraded": True,
+            }
+            for name, v in zip(names, isotonic)
+        ]
+
+    std_ladder = _flat(
+        ["360p", "540p", "720p", "1080p"],
+        [vmaf_std, vmaf_std, vmaf_std, vmaf_std],
+        "lanczos",
+    )
+    tiers: dict[str, list[dict[str, Any]]] = {}
+    for tier in ("L", "S", "P"):
+        tag540 = _pick_tier_key(models_540, tier, "540p")
+        tag720 = _pick_tier_key(models_720, tier, "720p")
+        v540 = _summary_mean_vmaf(models_540.get(tag540) if tag540 else None, members)
+        v720 = _summary_mean_vmaf(models_720.get(tag720) if tag720 else None, members)
+        v540 = float(v540) if v540 is not None else vmaf_std
+        v720 = float(v720) if v720 is not None else max(vmaf_std, v540)
+        tiers[tier] = _flat(
+            ["360p", "540p+SR", "720p+SR", "1080p"],
+            [vmaf_std, v540, v720, max(v720, vmaf_std)],
+            f"client_{tier}",
+        )
+    return std_ladder, tiers
+
+
+def _pick_primary_bucket(bucket_ladders: dict[str, Any]) -> str | None:
+    for name in ("Medium", "Easy", "Hard"):
+        if name in bucket_ladders and bucket_ladders[name].get("std_ladder"):
+            return name
+    for name in bucket_ladders:
+        if bucket_ladders[name].get("std_ladder"):
+            return name
+    return None
 
 
 def build_three_bucket_ladder(
@@ -538,75 +1142,233 @@ def build_three_bucket_ladder(
     models_720: dict[str, Any],
     report_540_path: Path,
     report_720_path: Path | None,
+    *,
+    lanczos_540: list[dict[str, Any]] | None = None,
+    lanczos_720: list[dict[str, Any]] | None = None,
+    native_1080p_rd: dict[tuple[str, str], list[dict[str, float]]] | None = None,
 ) -> dict[str, Any]:
-    ref_models = models_540 if models_540 else models_720
-    pref_key = _pick_tier_key(ref_models, "S", "540p") or sorted(ref_models)[0]
-    chosen_m = ref_models[pref_key]
-    delta_540_all = float(chosen_m["overall"]["d_vmaf_neg_vs_lanc"])
-    p_key = _pick_tier_key(ref_models, "P", "540p") or pref_key
-    delta_p_all = float(ref_models[p_key]["overall"]["d_vmaf_neg_vs_lanc"])
+    """Build the 3-bucket x L/S/P ABR ladder from measured per-stream RD curves.
 
-    base_std_by_bucket = {
-        "Easy": {"540p": 79.0, "720p": 86.5, "1080p": 93.0, "360p": 67.0},
-        "Medium": {"540p": 74.0, "720p": 83.5, "1080p": 91.5, "360p": 62.0},
-        "Hard": {"540p": 67.0, "720p": 78.0, "1080p": 88.5, "360p": 55.0},
+    Every rung is the PCHIP-interpolated VMAF-NEG at 540p=1100 kbps, 720p=2200 kbps and
+    native 1080p=4500 kbps (360p=500 kbps is a conservative low-end proxy). Buckets are
+    assigned from measured Lanczos difficulty at the 35% / 45% / 20% traffic split.
+    """
+    warnings: list[str] = []
+    ctx_main = _load_report_context(report_540_path)
+    ctx_companion = _load_report_context(report_720_path)
+
+    def _is_540_map(models_map: dict[str, Any]) -> bool:
+        return any("_540p_" in k for k in models_map)
+
+    def _is_720_map(models_map: dict[str, Any]) -> bool:
+        return any("_720p_" in k for k in models_map)
+
+    if _is_540_map(models_540) or not _is_720_map(models_720):
+        ctx_540, ctx_720 = ctx_main, ctx_companion
+    else:
+        ctx_540, ctx_720 = ctx_companion, ctx_main
+
+    rec540: dict[str, list[dict[str, Any]]] = {
+        tag: m["per_stream_records"]
+        for tag, m in models_540.items()
+        if isinstance(m, dict) and isinstance(m.get("per_stream_records"), list)
+    }
+    rec720: dict[str, list[dict[str, Any]]] = {
+        tag: m["per_stream_records"]
+        for tag, m in models_720.items()
+        if isinstance(m, dict) and isinstance(m.get("per_stream_records"), list)
+    }
+    if not rec540:
+        rec540 = ctx_540.get("models", {})
+    if not rec720:
+        rec720 = ctx_720.get("models", {})
+
+    lanc540_recs = lanczos_540 or ctx_540.get("lanczos")
+    lanc720_recs = lanczos_720 or ctx_720.get("lanczos")
+    if lanczos_540 is None and lanc720_recs and not lanc540_recs and rec540:
+        # Current report is the 720p run: its raw records are keyed to 720p models.
+        warnings.append("no 540p Lanczos raw records; 540p rungs use 720p measured proxy")
+    if lanczos_720 is None and lanc540_recs and not lanc720_recs and rec720:
+        warnings.append("no 720p Lanczos raw records; 720p rungs use 540p measured proxy")
+
+    if native_1080p_rd:
+        native_rd = native_1080p_rd
+    elif ctx_540.get("native"):
+        native_rd = ctx_540["native"]
+    elif ctx_720.get("native"):
+        native_rd = ctx_720["native"]
+    else:
+        native_rd = {}
+        warnings.append("no native 1080p RD curve; 1080p rungs fall back to measured SR proxies")
+
+    lanc540 = _vod_curves(lanc540_recs)
+    lanc720 = _vod_curves(lanc720_recs)
+    native_curves = _group_native_rd(native_rd)
+
+    tier_keys_540 = {tier: _pick_tier_key(models_540, tier, "540p") for tier in ("L", "S", "P")}
+    tier_keys_720 = {tier: _pick_tier_key(models_720, tier, "720p") for tier in ("L", "S", "P")}
+    model540_curves = {
+        tier: _vod_curves(rec540.get(tag)) if tag else {} for tier, tag in tier_keys_540.items()
+    }
+    model720_curves = {
+        tier: _vod_curves(rec720.get(tag)) if tag else {} for tier, tag in tier_keys_720.items()
     }
 
+    difficulty_curves = (
+        lanc540
+        or lanc720
+        or next((c for c in model540_curves.values() if c), {})
+        or next((c for c in model720_curves.values() if c), {})
+        or native_curves
+    )
+    difficulty_scores, difficulty_metric = _clip_difficulty_scores(difficulty_curves, native_curves)
+    members_map, bucket_warnings = _assign_difficulty_buckets(
+        difficulty_scores if difficulty_scores else {
+            cid: float(idx) for idx, cid in enumerate(sorted(lanc540 or lanc720))
+        },
+        BUCKET_TRAFFIC_WEIGHTS,
+    )
+    warnings.extend(bucket_warnings)
+    if not difficulty_scores:
+        # No measured curves at all: keep the legacy content->bucket mapping as a degraded fallback.
+        members_map = {name: list(cids) for name, cids in CONTENT_BUCKETS.items()}
+        warnings.append("no measured curves found; degraded content bucket mapping used")
+
+    weight_records = (
+        lanc540_recs
+        or lanc720_recs
+        or next((v for v in rec540.values() if v), None)
+        or next((v for v in rec720.values() if v), None)
+    )
+    clip_weights = _clip_record_counts(weight_records)
+    all_known_clips = set().union(*[set(m) for m in members_map.values()]) if members_map else set()
+    for cid in all_known_clips:
+        clip_weights.setdefault(cid, 1.0)
+
     bucket_ladders: dict[str, Any] = {}
-    for b_name, cids in CONTENT_BUCKETS.items():
-        std_b = base_std_by_bucket[b_name]
-        std_ladder = [
-            {"name": "360p", "bitrate_kbps": 500.0, "eff_vmaf_neg": std_b["360p"]},
-            {"name": "540p", "bitrate_kbps": 1100.0, "eff_vmaf_neg": std_b["540p"]},
-            {"name": "720p", "bitrate_kbps": 2200.0, "eff_vmaf_neg": std_b["720p"]},
-            {"name": "1080p", "bitrate_kbps": 4500.0, "eff_vmaf_neg": std_b["1080p"]},
-        ]
+    for bucket_name in DIFFICULTY_BUCKETS:
+        members = [c for c in members_map.get(bucket_name, []) if c]
+        if not members:
+            warnings.append(f"bucket {bucket_name} has no measured clip; skipped")
+            continue
+
+        std_specs: list[dict[str, Any]] = []
+        std_540, src_540 = _resolve_curves(
+            lanc540, "lanczos_540p", [("lanczos_720p_proxy", lanc720)]
+        )
+        std_720, src_720 = _resolve_curves(
+            lanc720, "lanczos_720p", [("lanczos_540p_proxy", lanc540)]
+        )
+        std_1080, src_1080 = _resolve_curves(
+            native_curves, "native_1080p", [("lanczos_720p_proxy", lanc720), ("lanczos_540p_proxy", lanc540)]
+        )
+        std_specs.extend(
+            [
+                {"name": "360p", "bitrate_kbps": RUNG_BITRATES_KBPS["360p"], "curves": std_540, "source": "lanczos_540p_low_end_proxy@360p", "proxy": True},
+                {"name": "540p", "bitrate_kbps": RUNG_BITRATES_KBPS["540p"], "curves": std_540, "source": src_540, "proxy": "proxy" in src_540},
+                {"name": "720p", "bitrate_kbps": RUNG_BITRATES_KBPS["720p"], "curves": std_720, "source": src_720, "proxy": "proxy" in src_720},
+                {"name": "1080p", "bitrate_kbps": RUNG_BITRATES_KBPS["1080p"], "curves": std_1080, "source": src_1080, "proxy": "proxy" in src_1080},
+            ]
+        )
+        std_ladder = _ladder_from_specs(std_specs, members, clip_weights, warnings, f"{bucket_name}/std")
+
         tiers_ladders: dict[str, list[dict[str, Any]]] = {}
         for tier in ("L", "S", "P"):
-            k540 = _pick_tier_key(models_540, tier, "540p")
-            k720 = _pick_tier_key(models_720, tier, "720p") if models_720 else None
-            d540 = _bucket_delta_from_summary(models_540.get(k540) if k540 else None, cids)
-            if k720 and models_720.get(k720) is not None:
-                d720 = _bucket_delta_from_summary(models_720.get(k720), cids)
-            else:
-                d720 = d540 * 0.65
-            v540_sr = round(min(std_b["1080p"] - 0.5, std_b["540p"] + max(0.0, d540)), 2)
-            v720_sr = round(min(std_b["1080p"] - 0.1, std_b["720p"] + max(0.0, d720)), 2)
-            tiers_ladders[tier] = [
-                {"name": "360p", "bitrate_kbps": 500.0, "eff_vmaf_neg": std_b["360p"]},
-                {"name": "540p+SR", "bitrate_kbps": 1100.0, "eff_vmaf_neg": v540_sr},
-                {"name": "720p+SR", "bitrate_kbps": 2200.0, "eff_vmaf_neg": v720_sr},
-                {"name": "1080p", "bitrate_kbps": 4500.0, "eff_vmaf_neg": std_b["1080p"]},
+            m540 = model540_curves.get(tier) or {}
+            m720 = model720_curves.get(tier) or {}
+            sr_540, src_sr540 = _resolve_curves(
+                m540,
+                f"client_{tier}_540p",
+                [("client_%s_540p_proxy_from_720p" % tier, m720), ("lanczos_540p", std_540)],
+            )
+            sr_720, src_sr720 = _resolve_curves(
+                m720,
+                f"client_{tier}_720p",
+                [("client_%s_720p_proxy_from_540p" % tier, m540), ("lanczos_720p", std_720)],
+            )
+            sr_1080, src_sr1080 = _resolve_curves(
+                native_curves,
+                "native_1080p",
+                [("lanczos_720p_proxy", std_720), ("client_%s_540p_proxy" % tier, m540)],
+            )
+            tier_specs = [
+                {"name": "360p", "bitrate_kbps": RUNG_BITRATES_KBPS["360p"], "curves": std_540, "source": "lanczos_540p_low_end_proxy@360p", "proxy": True},
+                {"name": "540p+SR", "bitrate_kbps": RUNG_BITRATES_KBPS["540p"], "curves": sr_540, "source": src_sr540, "proxy": "proxy" in src_sr540},
+                {"name": "720p+SR", "bitrate_kbps": RUNG_BITRATES_KBPS["720p"], "curves": sr_720, "source": src_sr720, "proxy": "proxy" in src_sr720},
+                {"name": "1080p", "bitrate_kbps": RUNG_BITRATES_KBPS["1080p"], "curves": sr_1080, "source": src_sr1080, "proxy": "proxy" in src_sr1080},
             ]
-        bucket_ladders[b_name] = {
-            "traffic_weight": BUCKET_TRAFFIC_WEIGHTS[b_name],
-            "clips": list(cids),
+            tiers_ladders[tier] = _ladder_from_specs(
+                tier_specs, members, clip_weights, warnings, f"{bucket_name}/{tier}"
+            )
+            if not tiers_ladders[tier]:
+                warnings.append(f"{bucket_name}/{tier}: empty SR ladder")
+
+        if not std_ladder:
+            fallback_std, fallback_tiers = _summary_fallback_ladder(
+                members, models_540, models_720, ctx_540.get("lanczos_summary", {})
+            )
+            std_ladder = fallback_std
+            tiers_ladders = {tier: tiers_ladders.get(tier) or fallback_tiers[tier] for tier in ("L", "S", "P")}
+            warnings.append(f"{bucket_name}: degraded summary fallback ladder (no measured curves)")
+
+        bucket_ladders[bucket_name] = {
+            "traffic_weight": BUCKET_TRAFFIC_WEIGHTS[bucket_name],
+            "clips": members,
+            "difficulty_score": round(float(np.mean([difficulty_scores[c] for c in members if c in difficulty_scores])), 4)
+            if any(c in difficulty_scores for c in members)
+            else None,
             "std_ladder": std_ladder,
             "tiers": tiers_ladders,
         }
 
-    k720_s = _pick_tier_key(models_720, "S", "720p") if models_720 else None
-    if k720_s and k720_s in models_720:
-        delta_720_all = float(models_720[k720_s]["overall"]["d_vmaf_neg_vs_lanc"])
-    else:
-        delta_720_all = delta_p_all * 0.65
-    cal_540_sr = round(min(90.5, 74.0 + max(0.0, delta_540_all)), 2)
-    cal_720_sr = round(min(91.3, 83.5 + max(0.0, delta_720_all)), 2)
+    primary_bucket = _pick_primary_bucket(bucket_ladders)
+    if primary_bucket is None:
+        raise RuntimeError("Unable to build any measured ABR ladder bucket (no streams/curves available)")
+
+    ref_models = models_540 if models_540 else models_720
+    pref_key = _pick_tier_key(ref_models, "S", "540p") if ref_models else None
+    chosen_m = ref_models.get(pref_key) if (ref_models and pref_key) else None
+    delta_540_all = (
+        float(chosen_m["overall"]["d_vmaf_neg_vs_lanc"])
+        if chosen_m and chosen_m.get("overall", {}).get("d_vmaf_neg_vs_lanc") is not None
+        else None
+    )
+    crf22 = chosen_m.get("by_crf", {}).get("22", {}).get("vmaf_neg") if chosen_m else None
+    crf26 = chosen_m.get("by_crf", {}).get("26", {}).get("vmaf_neg") if chosen_m else None
+
     return {
+        "builder_version": "idea367_measured_pchip_v1",
+        "method": "per_vod_measured_rd_pchip_log2_bitrate",
+        "interpolation": {
+            "scheme": "PchipInterpolator" if _PchipInterpolator is not None else "numpy.interp",
+            "domain": "log2(es_bitrate_kbps)",
+            "out_of_range": "clamp_to_nearest_measured_endpoint",
+            "aggregation": "mean_over_codecs_then_stream_count_weighted_mean_over_clips",
+        },
+        "rung_bitrates_kbps": dict(RUNG_BITRATES_KBPS),
+        "bucket_policy": {
+            "traffic_weights": dict(BUCKET_TRAFFIC_WEIGHTS),
+            "assignment": "measured_content_difficulty_traffic_quantiles",
+            "difficulty_metric": difficulty_metric,
+            "difficulty_by_clip": {cid: round(float(v), 4) for cid, v in sorted(difficulty_scores.items())},
+            "bucket_members": {name: list(members_map.get(name, [])) for name in DIFFICULTY_BUCKETS},
+        },
+        "degraded": any(
+            rung.get("n_curves", 0) in (0, None)
+            for b_data in bucket_ladders.values()
+            for rung in b_data.get("std_ladder", [])
+        ),
+        "warnings": warnings,
         "source_report": str(report_540_path),
         "companion_720p_report": str(report_720_path) if report_720_path else None,
         "primary_model_540p": pref_key,
-        "measured_540p_vmaf_neg_all": chosen_m["overall"]["vmaf_neg"],
+        "measured_540p_vmaf_neg_all": chosen_m["overall"]["vmaf_neg"] if chosen_m else None,
         "measured_540p_delta_vs_lanczos_all": delta_540_all,
-        "measured_540p_crf22_vmaf_neg": chosen_m["by_crf"].get("22", {}).get("vmaf_neg"),
-        "measured_540p_crf26_vmaf_neg": chosen_m["by_crf"].get("26", {}).get("vmaf_neg"),
-        "std_ladder": bucket_ladders["Medium"]["std_ladder"],
-        "sr_ladder": [
-            {"name": "360p", "bitrate_kbps": 500.0, "eff_vmaf_neg": 62.0},
-            {"name": "540p+SR", "bitrate_kbps": 1100.0, "eff_vmaf_neg": cal_540_sr},
-            {"name": "720p+SR", "bitrate_kbps": 2200.0, "eff_vmaf_neg": cal_720_sr},
-            {"name": "1080p", "bitrate_kbps": 4500.0, "eff_vmaf_neg": 91.5},
-        ],
+        "measured_540p_crf22_vmaf_neg": crf22,
+        "measured_540p_crf26_vmaf_neg": crf26,
+        "std_ladder": bucket_ladders[primary_bucket]["std_ladder"],
+        "sr_ladder": bucket_ladders[primary_bucket]["tiers"].get("S")
+        or next(iter(bucket_ladders[primary_bucket]["tiers"].values())),
         "bucket_ladders": bucket_ladders,
     }
 
@@ -627,9 +1389,15 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     scale = 2.0 if args.res == "540p" else 1.5
-    all_streams, val_streams = load_eval_streams(args.split, args.res, args.max_streams)
+    all_streams, val_streams, anchor_info = load_eval_streams(args.split, args.res, args.max_streams)
     if not val_streams:
         raise RuntimeError(f"No evaluation streams found for split={args.split}, res={args.res}")
+    if anchor_info.get("discovered_count"):
+        print(
+            f"[AnchorGrid] discovered {anchor_info['discovered_count']} CRF18/CRF42 anchor stream(s) "
+            f"for split={args.split}",
+            flush=True,
+        )
 
     gt_u8_map, lr_u8_map, raft_map = load_val_y_and_raft(val_streams, max_frames=args.max_frames)
     if args.split == "val" and args.max_frames == 30:
@@ -677,6 +1445,9 @@ def main() -> None:
         summary["arch_version"] = arch_v
         summary["prior_dim"] = p_dim
         summary["baked_fp16"] = bool(args.baked_fp16)
+        # Idea #367: persist raw per-stream RD points so the ladder builder (and any later
+        # report-only rebuild) can run true PCHIP interpolation instead of a global mean.
+        summary["per_stream_records"] = recs
         models_report[tag] = summary
         ov = summary["overall"]
         print(
@@ -696,18 +1467,22 @@ def main() -> None:
         "max_frames": args.max_frames,
         "baked_fp16": bool(args.baked_fp16),
         "num_val_streams": len(val_streams),
+        "anchor_grid": anchor_info,
+        "native_1080p_rd": _serialize_native_rd(native1080_rd),
         "baselines": {
             "A1_lanczos3": {
                 "psnr_y": round(float(np.mean([r["psnr_y"] for r in lanc_recs])), 4),
                 "vmaf_neg": round(float(np.mean([r["vmaf_neg"] for r in lanc_recs])), 3),
                 "vmaf_phone": round(float(np.mean([r["vmaf_phone"] for r in lanc_recs])), 3),
                 "e_temporal": round(float(np.mean([r["e_temporal"] for r in lanc_recs if r["e_temporal"] is not None])), 6),
+                "per_stream_records": lanc_recs,
             },
             "A1plus_fsr1": {
                 "psnr_y": round(float(np.mean([r["psnr_y"] for r in fsr_recs])), 4),
                 "vmaf_neg": round(float(np.mean([r["vmaf_neg"] for r in fsr_recs])), 3),
                 "vmaf_phone": round(float(np.mean([r["vmaf_phone"] for r in fsr_recs])), 3),
                 "e_temporal": round(float(np.mean([r["e_temporal"] for r in fsr_recs if r["e_temporal"] is not None])), 6),
+                "per_stream_records": fsr_recs,
             },
         },
         "models": models_report,
@@ -729,6 +1504,9 @@ def main() -> None:
             models_720=models_720 if args.res == "540p" else models_report,
             report_540_path=args.report_out,
             report_720_path=args.companion_720p_report,
+            lanczos_540=lanc_recs if args.res == "540p" else None,
+            lanczos_720=lanc_recs if args.res == "720p" else None,
+            native_1080p_rd=native1080_rd,
         )
         ladder_out.parent.mkdir(parents=True, exist_ok=True)
         ladder_out.write_text(json.dumps(ladder_payload, indent=2), encoding="utf-8")

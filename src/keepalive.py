@@ -181,10 +181,9 @@ def ensure_pipeline_alive(local_root: Path) -> tuple[int | None, str]:
         return pid, "running"
 
     logs_dir = local_root / "logs"
-    if (logs_dir / "v3_pipeline_all_done.flag").exists() or (logs_dir / "pipeline_all_done.flag").exists():
-        return None, "completed"
-
     if (logs_dir / "v3_pipeline.enabled").exists():
+        if (logs_dir / "v3_pipeline_all_done.flag").exists():
+            return None, "completed"
         pipeline_script = local_root / "scripts" / "run_v3_graduation_pipeline.py"
         if not pipeline_script.is_file():
             return None, "missing_script"
@@ -195,6 +194,8 @@ def ensure_pipeline_alive(local_root: Path) -> tuple[int | None, str]:
             f"python3 -u scripts/run_v3_graduation_pipeline.py --mode formal >> logs/v3/v3_formal_pipeline.log 2>&1"
         )
     elif (logs_dir / "auto_pipeline.enabled").exists():
+        if (logs_dir / "pipeline_all_done.flag").exists():
+            return None, "completed"
         pipeline_script = local_root / "scripts" / "auto_full_pipeline.py"
         if not pipeline_script.is_file():
             return None, "missing_script"
@@ -202,6 +203,8 @@ def ensure_pipeline_alive(local_root: Path) -> tuple[int | None, str]:
             f"cd '{local_root}' && PYTHONPATH='{local_root}' "
             f"python3 -u scripts/auto_full_pipeline.py >> logs/auto_pipeline.log 2>&1"
         )
+    elif (logs_dir / "v3_pipeline_all_done.flag").exists() or (logs_dir / "pipeline_all_done.flag").exists():
+        return None, "completed"
     else:
         return None, "disabled"
 
@@ -295,6 +298,56 @@ def ensure_sync_daemon(local_root: Path, daemon_tag: str) -> int | None:
     return None
 
 
+def get_ws_keepalive_pid() -> int | None:
+    """Return PID of local Jupyter WebSocket keepalive client if running."""
+    try:
+        out = subprocess.check_output(
+            ["pgrep", "-f", "src/jupyter_ws_keepalive\\.py"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        ).strip()
+        for line in out.splitlines():
+            pid = int(line.strip())
+            if pid != os.getpid():
+                return pid
+    except Exception:
+        pass
+    return None
+
+
+def ensure_ws_keepalive(local_root: Path, kernels_count: int | None = None) -> tuple[int | None, bool]:
+    """Ensure jupyter_ws_keepalive.py is running; auto-restart if missing or kernels==0."""
+    ws_script = local_root / "src" / "jupyter_ws_keepalive.py"
+    if not ws_script.is_file():
+        return None, False
+    pid = get_ws_keepalive_pid()
+    if pid is not None and kernels_count != 0:
+        return pid, False
+    if pid is not None and kernels_count == 0:
+        try:
+            os.kill(pid, signal.SIGTERM)
+            time.sleep(0.3)
+        except OSError:
+            pass
+    logs_dir = local_root / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    cmd = f"cd '{local_root}' && python3 -u '{ws_script}' >> '{logs_dir}/jupyter_ws_keepalive.log' 2>&1"
+    try:
+        subprocess.run(
+            ["setsid", "-f", "bash", "-c", cmd],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+        time.sleep(0.5)
+        return get_ws_keepalive_pid(), True
+    except Exception:
+        return pid, False
+
+
 def cleanup_stale_tmp(root: Path, max_age_sec: int = 900) -> int:
     """Remove orphaned *.tmp* files older than max_age_sec under checkpoints/logs/outputs."""
     now = time.time()
@@ -367,6 +420,10 @@ def run_heartbeat_cycle(
             gpu_pulse = "active_workload_skip"
 
     jupyter_status, jupyter_detail = query_local_jupyter()
+    ws_pid, ws_restarted = ensure_ws_keepalive(local_root, jupyter_detail.get("kernels"))
+    if ws_restarted:
+        time.sleep(0.5)
+        jupyter_status, jupyter_detail = query_local_jupyter()
     session_risk = (
         "WARN: jupyter kernels=0 & connections=0 (Colab ~2h idle-reclaim risk unless a Notebook cell/tab stays active)"
         if jupyter_detail.get("kernels") == 0 and jupyter_detail.get("connections") == 0
@@ -387,6 +444,7 @@ def run_heartbeat_cycle(
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "keepalive_pid": os.getpid(),
         "sync_daemon_pid": sync_pid,
+        "ws_keepalive_pid": ws_pid,
         "pipeline_pid": pipeline_pid,
         "pipeline_state": pipeline_state,
         "uptime_sec": uptime_sec,

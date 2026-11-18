@@ -69,6 +69,7 @@ from research_core.losses_distill.losses import (
     MultiScaleStructureLoss,
     PhaseAwareFFTLoss,
     WaveletHFDistillLoss,
+    compute_spatial_focal_weight,
 )
 from research_core.train_upper_bound import extract_display_rel_packet_bits
 from research_core.upper_bound.models import TANet, UpperBoundMultiFrameNet
@@ -213,7 +214,13 @@ def parse_student_specs(spec_str: str, batch_size: int, p_micro_batch: int) -> l
         tier_raw, prior_raw = token.split(":", 1)
         tier = tier_raw.strip().upper()
         use_prior = prior_raw.strip().lower() == "prior"
-        mb = min(batch_size, max(1, p_micro_batch)) if tier == "P" else batch_size
+        # Idea #354: tiered large micro-batches -> L:192 (1 fwd), S:96 (2 blocks), P:48 (4 blocks)
+        if tier == "P":
+            mb = min(batch_size, max(1, p_micro_batch))
+        elif tier == "S":
+            mb = min(batch_size, max(1, batch_size // 2))
+        else:
+            mb = batch_size
         specs.append((tier, use_prior, mb))
     if not specs:
         raise ValueError(f"Empty --students spec: {spec_str}")
@@ -321,6 +328,8 @@ class GPUResidentDataEngine:
         self.raft_paths = self.train_ds_meta.raft_paths
         self.stream_max_frames = self.train_ds_meta.stream_max_frames
         self.max_frames = self.train_ds_meta.max_frames
+        # Idea #353.1: static GPU-resident per-frame packet-size-ratio table (N_streams x max_frames, fp16)
+        self.pkt_ratios_gpu, self.pkt_row_of = self._build_pkt_ratio_table(preload_workers=preload_workers)
 
         self.mp4_ram: dict[str, bytes] = {}
         self.pt_mmap_cache: dict[str, torch.Tensor] = {}
@@ -334,15 +343,39 @@ class GPUResidentDataEngine:
         self.val_tensors: dict[str, torch.Tensor] = {}
         self._preload_val_set()
 
+    def _build_pkt_ratio_table(self, preload_workers: int = 16) -> tuple[torch.Tensor, dict[str, int]]:
+        """Scan every training stream's display-ordered packet sizes ONCE at startup (Idea #353.1)."""
+        enc_keys = sorted({s["encoded_path"] for s in self.streams})
+        rows = torch.zeros((len(enc_keys), self.max_frames), dtype=torch.float16)
+        t0 = time.perf_counter()
+
+        def _one(item: tuple[int, str]) -> tuple[int, torch.Tensor]:
+            i, key = item
+            ratios = extract_display_rel_packet_bits(key, max_frames=self.max_frames)
+            if len(ratios) < self.max_frames:
+                if not ratios:
+                    ratios = [0.0] * self.max_frames
+                ratios = list(ratios) + [ratios[-1]] * (self.max_frames - len(ratios))
+            return i, torch.tensor(ratios[: self.max_frames], dtype=torch.float16)
+
+        with ThreadPoolExecutor(max_workers=max(1, preload_workers)) as ex:
+            for i, ten in ex.map(_one, enumerate(enc_keys)):
+                rows[i] = ten
+        row_of = {k: i for i, k in enumerate(enc_keys)}
+        print(
+            f"[PacketBits] GPU-resident pkt-ratio table {tuple(rows.shape)} "
+            f"({rows.numel() * rows.element_size() / (1024**2):.2f} MB fp16) from {len(enc_keys)} "
+            f"streams in {time.perf_counter() - t0:.1f}s (0 av.open() in train loop)",
+            flush=True,
+        )
+        return rows.to(self.device, non_blocking=True), row_of
+
     def get_frame_rel_bits_batch(self, raft_meta: list[tuple[str, int, int, int, int, str]]) -> torch.Tensor:
-        rows = []
-        for _, t0, _, _, _, enc_key in raft_meta:
-            ratios = self.pkt_ratios_cache.get(enc_key)
-            if ratios is None:
-                ratios = extract_display_rel_packet_bits(enc_key, max_frames=self.max_frames)
-                self.pkt_ratios_cache[enc_key] = ratios
-            rows.append([ratios[min(t0 + k, len(ratios) - 1)] for k in range(self.clip_len)])
-        return torch.tensor(rows, dtype=torch.float32, device=self.device)
+        idx = torch.tensor([self.pkt_row_of[m[5]] for m in raft_meta], dtype=torch.long, device=self.device)
+        t0s = torch.tensor([int(m[1]) for m in raft_meta], dtype=torch.long, device=self.device)
+        offs = torch.arange(self.clip_len, dtype=torch.long, device=self.device)
+        cols = (t0s.unsqueeze(1) + offs.unsqueeze(0)).clamp_(max=self.max_frames - 1)
+        return self.pkt_ratios_gpu[idx.unsqueeze(1), cols].float()
 
     def set_patch_size(self, lr_patch: int) -> None:
         self.lr_patch = int(lr_patch)
@@ -440,7 +473,7 @@ class GPUResidentDataEngine:
         if self.device.type == "cuda":
             free_vram_gb = torch.cuda.mem_get_info(self.device)[0] / (1024.0**3)
 
-        self.raft_on_gpu = (self.device.type == "cuda") and (free_vram_gb >= total_raft_gb + 28.0)
+        self.raft_on_gpu = (self.device.type == "cuda") and (free_vram_gb >= total_raft_gb + 62.0)
 
         if self.raft_on_gpu:
             def _load_cpu(item: tuple[str, Path]) -> tuple[str, dict[str, Any]]:
@@ -509,7 +542,7 @@ class GPUResidentDataEngine:
         if self.device.type == "cuda":
             free_vram_gb = torch.cuda.mem_get_info(self.device)[0] / (1024.0**3)
 
-        if self.device.type == "cuda" and (not self.raft_on_gpu) and free_vram_gb >= val_gb + 36.0:
+        if self.device.type == "cuda" and (not self.raft_on_gpu) and (val_gb <= 4.0) and free_vram_gb >= val_gb + 36.0:
             self.val_on_gpu = True
             self.val_tensors = {
                 "lr": lr_all.to(self.device),
@@ -955,7 +988,8 @@ def evaluate_students_gpu(
         gt_u8_cache: dict[int, np.ndarray] = {}
         if compute_vmaf:
             for bi in range(b):
-                if (start + bi) % 4 == 0:
+                # Idea #362.2: stratified 32/64 real libvmaf streams instead of 16
+                if (start + bi) % 2 == 0:
                     gt_u8_cache[bi] = (gt[bi, :, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype("uint8")
 
         lr_flat = lr.flatten(0, 1)
@@ -1058,8 +1092,10 @@ def apply_v3_qat_model_soup(
     engine: GPUResidentDataEngine,
     baseline_metrics: dict[str, float],
 ) -> dict[str, str]:
-    """V3 Multi-Metric Pareto Model Soup over (ema_qat, ema_model, ema_slow, top-k QAT pool) in baked-FP16 (Idea #312.2 / #319)."""
-    qat_states = {s.tag: {k: v.clone() for k, v in (s.ema_qat if s.qat_forked else s.ema_model).state_dict().items()} for s in students}
+    """V3 Multi-Metric Model Soup with 2-round coordinate ascent over
+    (ema_qat, ema_fast, ema_slow, top-3 QAT pool average) in baked-FP16 (Idea #362.2)."""
+    targets = {s.tag: (s.ema_qat if s.qat_forked else s.ema_model) for s in students}
+    qat_states = {s.tag: {k: v.clone() for k, v in targets[s.tag].state_dict().items()} for s in students}
     fast_states = {s.tag: {k: v.clone() for k, v in s.ema_model.state_dict().items()} for s in students}
     slow_states = {s.tag: {k: v.clone() for k, v in s.ema_slow.state_dict().items()} for s in students}
     pool_avgs: dict[str, dict[str, torch.Tensor] | None] = {}
@@ -1067,7 +1103,7 @@ def apply_v3_qat_model_soup(
     for s in students:
         if s.qat_pool:
             dev = next(s.ema_qat.parameters()).device
-            top_states = [st for _, st in sorted(s.qat_pool, key=lambda x: -x[0])]
+            top_states = [st for _, st in sorted(s.qat_pool, key=lambda x: -x[0])][:3]
             avg_sd: dict[str, torch.Tensor] = {}
             for k, v0 in top_states[0].items():
                 if v0.is_floating_point():
@@ -1081,58 +1117,146 @@ def apply_v3_qat_model_soup(
         else:
             pool_avgs[s.tag] = None
 
-    recipes = [
-        ("qat_100", (1.0, 0.0, 0.0, 0.0)),
-        ("qat70_fast30", (0.7, 0.3, 0.0, 0.0)),
-        ("qat50_fast50", (0.5, 0.5, 0.0, 0.0)),
-        ("qat50_fast30_slow20", (0.5, 0.3, 0.2, 0.0)),
-        ("qat50_pool50", (0.5, 0.0, 0.0, 0.5)),
-        ("pool_100", (0.0, 0.0, 0.0, 1.0)),
-    ]
+    basis = ("qat", "fast", "slow", "pool")
 
-    best_name: dict[str, str] = {s.tag: "qat_100" for s in students}
-    best_u: dict[str, float] = {s.tag: -1e9 for s in students}
-    best_sd: dict[str, dict[str, torch.Tensor]] = {s.tag: qat_states[s.tag] for s in students}
+    def _sd_for(tag: str, weights: tuple[float, float, float, float]) -> dict[str, torch.Tensor]:
+        sq, sf, ss = qat_states[tag], fast_states[tag], slow_states[tag]
+        sp = pool_avgs[tag]
+        w = list(weights)
+        if sp is None and w[3] > 0.0:
+            w[0] += w[3]
+            w[3] = 0.0
+        blended = {}
+        for k in sq:
+            if sq[k].is_floating_point():
+                blended[k] = w[0] * sq[k] + w[1] * sf[k] + w[2] * ss[k] + (w[3] * sp[k] if sp is not None else 0.0)
+            else:
+                blended[k] = sq[k]
+        return blended
 
-    for rname, (wq, wf, ws, wp) in recipes:
+    def _set_weights(weights: tuple[float, float, float, float]) -> None:
         for s in students:
-            sq, sf, ss = qat_states[s.tag], fast_states[s.tag], slow_states[s.tag]
-            sp = pool_avgs[s.tag]
-            eff_wq, eff_wp = (wq + wp, 0.0) if (sp is None and wp > 0.0) else (wq, wp)
-            blended = {}
-            for k in sq:
-                if sq[k].is_floating_point():
-                    t = eff_wq * sq[k] + wf * sf[k] + ws * ss[k]
-                    if sp is not None and eff_wp > 0.0:
-                        t = t + eff_wp * sp[k]
-                    blended[k] = t
-                else:
-                    blended[k] = sq[k]
-            (s.ema_qat if s.qat_forked else s.ema_model).load_state_dict(blended)
+            targets[s.tag].load_state_dict(_sd_for(s.tag, weights))
 
+    def _score(compute_vmaf: bool) -> dict[str, float]:
         res = evaluate_students_gpu(
             students,
             engine,
             baseline_metrics,
-            compute_vmaf=True,
+            compute_vmaf=compute_vmaf,
             use_ema_qat=True,
             use_baked_fp16=True,
         )
-        for s in students:
-            u = res[s.tag]["val_utility"]
-            if u > best_u[s.tag]:
-                best_u[s.tag] = u
-                best_name[s.tag] = rname
-                target_m = s.ema_qat if s.qat_forked else s.ema_model
-                best_sd[s.tag] = {k: v.clone() for k, v in target_m.state_dict().items()}
+        return {s.tag: res[s.tag]["val_utility"] for s in students}
 
+    legacy = {
+        "qat_100": (1.0, 0.0, 0.0, 0.0),
+        "qat70_fast30": (0.7, 0.3, 0.0, 0.0),
+        "qat50_fast50": (0.5, 0.5, 0.0, 0.0),
+        "qat50_fast30_slow20": (0.5, 0.3, 0.2, 0.0),
+        "qat50_pool50": (0.5, 0.0, 0.0, 0.5),
+        "pool_100": (0.0, 0.0, 0.0, 1.0),
+    }
+    best_w: dict[str, tuple[float, float, float, float]] = {s.tag: (1.0, 0.0, 0.0, 0.0) for s in students}
+    best_u: dict[str, float] = {s.tag: -1e9 for s in students}
+
+    for w in legacy.values():
+        _set_weights(w)
+        for tag, u in _score(compute_vmaf=False).items():
+            if u > best_u[tag]:
+                best_u[tag] = u
+                best_w[tag] = w
+
+    # 2 rounds of coordinate ascent, fine-grained +-0.10 / +-0.25 moves on the simplex
+    _set_weights((1.0, 0.0, 0.0, 0.0))
+    cur_u = _score(compute_vmaf=False)
+    for _ in range(2):
+        for coord in range(4):
+            for delta in (0.25, 0.10, -0.10, -0.25):
+                trial: dict[str, tuple[float, float, float, float]] = {}
+                for s in students:
+                    w = list(best_w[s.tag])
+                    w[coord] = max(0.0, min(1.0, w[coord] + delta))
+                    tot = sum(w)
+                    if tot <= 1e-6:
+                        w = [1.0, 0.0, 0.0, 0.0]
+                    else:
+                        w = [x / tot for x in w]
+                    trial[s.tag] = (w[0], w[1], w[2], w[3])
+                for s in students:
+                    targets[s.tag].load_state_dict(_sd_for(s.tag, trial[s.tag]))
+                scores = _score(compute_vmaf=False)
+                for tag, u in scores.items():
+                    if u > best_u[tag]:
+                        best_u[tag] = u
+                        best_w[tag] = trial[tag]
+
+    # Final arbitration with real libvmaf on stratified 32/64 streams
+    _set_weights((1.0, 0.0, 0.0, 0.0))
+    ref = evaluate_students_gpu(
+        students, engine, baseline_metrics, compute_vmaf=True, use_ema_qat=True, use_baked_fp16=True
+    )
+    best_name: dict[str, str] = {}
     for s in students:
-        sd = best_sd[s.tag]
+        frozen_w = best_w[s.tag]
+        targets[s.tag].load_state_dict(_sd_for(s.tag, frozen_w))
+        final = evaluate_students_gpu(
+            [s], engine, baseline_metrics, compute_vmaf=True, use_ema_qat=True, use_baked_fp16=True
+        )[s.tag]
+        if final["val_utility"] >= ref[s.tag]["val_utility"]:
+            best_name[s.tag] = "coord_ascent"
+        else:
+            targets[s.tag].load_state_dict(qat_states[s.tag])
+            best_name[s.tag] = "qat_100"
+        print(
+            f"[ModelSoup-V3] {s.tag}: selected={best_name[s.tag]} (w={frozen_w if best_name[s.tag]=='coord_ascent' else (1,0,0,0)}) "
+            f"val_utility={final['val_utility']:.4f} vs qat={ref[s.tag]['val_utility']:.4f}",
+            flush=True,
+        )
+    for s in students:
         if s.qat_forked:
-            s.ema_qat.load_state_dict(sd)
-        s.ema_model.load_state_dict(sd)
-        print(f"[ModelSoup-V3] {s.tag}: selected={best_name[s.tag]} -> baked_fp16 utility={best_u[s.tag]:.4f}", flush=True)
+            s.ema_qat.load_state_dict(targets[s.tag].state_dict())
+        s.ema_model.load_state_dict(targets[s.tag].state_dict())
     return best_name
+
+
+def _run_multiframe_teacher(
+    teacher: torch.nn.Module,
+    lr_seq: torch.Tensor,
+    flows: torch.Tensor,
+    masks: torch.Tensor,
+    prior: torch.Tensor,
+    rbits: torch.Tensor,
+    trim_halo: int = 1,
+    tta: bool = False,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """B*T vectorized multi-frame teacher forward with optional 2x horizontal-flip TTA (Idea #363)."""
+
+    def _one(lr_in: torch.Tensor, fl_in: torch.Tensor, mk_in: torch.Tensor, flip: bool) -> tuple[torch.Tensor, torch.Tensor]:
+        ts, tf = teacher(
+            lr_in,
+            flows_to_prev=fl_in,
+            valid_masks=mk_in,
+            prior=prior,
+            frame_rel_bits=rbits,
+            return_feat=True,
+            trim_halo=trim_halo,
+        )
+        if flip:
+            ts = torch.flip(ts, dims=[-1])
+            tf = torch.flip(tf, dims=[-1])
+        return ts, tf
+
+    ts, tf = _one(lr_seq, flows, masks, False)
+    if tta:
+        lr_f = torch.flip(lr_seq, dims=[-1])
+        fl_f = torch.flip(flows, dims=[-1]).clone()
+        fl_f[..., 0, :, :].neg_()  # horizontal flip negates the dx component
+        mk_f = torch.flip(masks, dims=[-1])
+        ts2, tf2 = _one(lr_f, fl_f, mk_f, True)
+        ts = 0.5 * (ts + ts2)
+        tf = 0.5 * (tf + tf2)
+    return ts, tf
 
 
 def _load_shared_teacher(teacher_ckpt: Path | None, scale: float, device: torch.device):
@@ -1165,11 +1289,14 @@ def _load_shared_teacher(teacher_ckpt: Path | None, scale: float, device: torch.
 
 
 def _build_v3_optimizer(model: torch.nn.Module, proj_loss: FeatureProjectorDistillLoss | None, base_lr: float, device: torch.device):
-    prior_params, main_params = [], []
+    prior_params, fast_params, main_params = [], [], []
     for name, p in model.named_parameters():
         if not p.requires_grad:
             continue
-        if "prior_mod" in name or "basis_" in name:
+        if "trust_clamp" in name:
+            # Idea #359.1: unlock the clamp head with an aggressive, weight-decay-free LR group
+            fast_params.append(p)
+        elif "prior_mod" in name or "basis_" in name:
             prior_params.append(p)
         else:
             main_params.append(p)
@@ -1178,6 +1305,8 @@ def _build_v3_optimizer(model: torch.nn.Module, proj_loss: FeatureProjectorDisti
     groups = [{"params": main_params, "lr": base_lr, "weight_decay": 1e-4}]
     if prior_params:
         groups.append({"params": prior_params, "lr": 2.0 * base_lr, "weight_decay": 0.0})
+    if fast_params:
+        groups.append({"params": fast_params, "lr": 5.0 * base_lr, "weight_decay": 0.0})
     return torch.optim.AdamW(groups, lr=base_lr, fused=(device.type == "cuda"))
 
 
@@ -1186,12 +1315,12 @@ def main() -> None:
     parser.add_argument("--res", default="540p", choices=["540p", "720p"])
     parser.add_argument("--arch-version", default="v3", choices=["v2", "v3"])
     parser.add_argument("--students", default="L:prior,L:noprior,S:noprior,S:prior,P:prior")
-    parser.add_argument("--epochs", type=int, default=108)
+    parser.add_argument("--epochs", type=int, default=120)
     parser.add_argument("--stop-after-epoch", type=int, default=0)
-    parser.add_argument("--clip-len", type=int, default=5)
+    parser.add_argument("--clip-len", type=int, default=0, help="0 = auto (7 for v3 T=7->center-5 halo, 5 otherwise)")
     parser.add_argument("--batch-size", type=int, default=192)
-    parser.add_argument("--p-micro-batch", type=int, default=96)
-    parser.add_argument("--grad-accum-chunk", type=int, default=64, help="Max clips per forward/backward sub-chunk within each student optimizer step")
+    parser.add_argument("--p-micro-batch", type=int, default=48)
+    parser.add_argument("--grad-accum-chunk", type=int, default=0, help="0 = no mid-student split (tiered micro-batch only)")
     parser.add_argument("--lr-patch", type=int, default=192)
     parser.add_argument("--phase-c-patch", type=int, default=0, help="0 = auto (192 for v3, 256 for v2)")
     parser.add_argument("--phase-b-start", type=int, default=0, help="0 = auto (~30% of epochs)")
@@ -1212,11 +1341,13 @@ def main() -> None:
     parser.add_argument("--log-dir", type=Path, default=PROJECT_ROOT / "logs")
     parser.add_argument("--no-gdrive-sync", action="store_true")
     parser.add_argument("--include-gdrive-cache", action="store_true")
+    parser.add_argument("--teacher-tta", action="store_true", help="2x hflip self-ensemble teacher in Phase B/C (Idea #363)")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
     arch_v = args.arch_version.lower()
     prior_dim = V2_PRIOR_DIM if arch_v == "v2" else V3_PRIOR_DIM
+    clip_len = args.clip_len if args.clip_len > 0 else (7 if arch_v == "v3" else 5)
     phase_c_patch = args.phase_c_patch if args.phase_c_patch > 0 else (args.lr_patch if arch_v == "v3" else 256)
     scale = 2.0 if args.res == "540p" else 1.5
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -1227,8 +1358,13 @@ def main() -> None:
     sync_enabled = not args.no_gdrive_sync
 
     phase_b_start = args.phase_b_start if args.phase_b_start > 0 else max(2 if args.epochs >= 3 else 1, int(round(args.epochs * 0.30)))
-    phase_c_start = args.phase_c_start if args.phase_c_start > 0 else max(phase_b_start + 1, int(round(args.epochs * (0.85 if arch_v == "v3" else 0.88))))
-    qat_epochs = args.qat_epochs if args.qat_epochs >= 0 else max(1, int(round(args.epochs * (0.08 if arch_v == "v3" else 0.05))))
+    # Idea #362.1: 120-epoch golden ratio -> A 1-36, B 37-98, C 99-120 (v3)
+    phase_c_start = args.phase_c_start if args.phase_c_start > 0 else max(
+        phase_b_start + 1, int(round(args.epochs * (0.815 if arch_v == "v3" else 0.88)))
+    )
+    qat_epochs = args.qat_epochs if args.qat_epochs >= 0 else max(
+        1, int(round(args.epochs * (0.10 if arch_v == "v3" else 0.05)))
+    )
     qat_start = max(1, args.epochs - qat_epochs + 1) if qat_epochs > 0 else (args.epochs + 99)
 
     teacher_path = args.teacher_ckpt if args.teacher_ckpt is not None else args.ta_ckpt
@@ -1355,7 +1491,7 @@ def main() -> None:
     extra_m = [args.extra_manifest] if args.extra_manifest is not None else ()
     engine = GPUResidentDataEngine(
         res_label=args.res,
-        clip_len=args.clip_len,
+        clip_len=clip_len,
         lr_patch=args.lr_patch,
         samples_per_epoch=args.samples_per_epoch,
         device=device,
@@ -1417,13 +1553,14 @@ def main() -> None:
                 if phase != prev_phase:
                     s.spike_guard.reset()
                 if arch_v == "v3" and phase == "C" and not s.phase_c_restarted:
-                    # Phase C LR micro-restart (Idea #314): 8e-5 -> 2e-6
+                    # Phase C LR micro-restart (Idea #314 / #362.1): 7e-5 -> 2e-6
+                    restart_lrs = [7e-5, 1.4e-4, 3.5e-4]
                     for g_i, pg in enumerate(s.optimizer.param_groups):
-                        pg["lr"] = 8e-5 if g_i == 0 else 1.6e-4
+                        pg["lr"] = restart_lrs[min(g_i, len(restart_lrs) - 1)]
                     rem = max(1, args.epochs - phase_c_start + 1)
                     s.scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(s.optimizer, T_max=rem, eta_min=2e-6)
                     s.phase_c_restarted = True
-                    print(f"[PhaseC-Restart] {s.tag}: reset LR=8e-5 -> 2e-6 over {rem} epochs (Pure L2 + VIF-NEG)", flush=True)
+                    print(f"[PhaseC-Restart] {s.tag}: reset LR=7e-5 -> 2e-6 over {rem} epochs (Pure L2 + FastVIF + wavelet anchor)", flush=True)
                 if arch_v == "v3" and use_qat and not s.qat_forked:
                     s.ema_qat.load_state_dict(s.ema_model.state_dict())
                     s.qat_forked = True
@@ -1447,6 +1584,8 @@ def main() -> None:
             ):
                 data_wait_sec += time.perf_counter() - t_wait_start
                 t_gpu_start = time.perf_counter()
+                _t_prof = time.perf_counter()
+                prof_teach = prof_ctx = prof_stu = 0.0
 
                 lr = lr_u8.to(device, non_blocking=True).float().mul_(1.0 / 255.0)
                 gt = gt_u8.to(device, non_blocking=True).float().mul_(1.0 / 255.0)
@@ -1459,31 +1598,42 @@ def main() -> None:
                 else:
                     flow, mask = None, None
 
-                b_cur, t_cur = lr.shape[0], lr.shape[1]
+                b_cur, t_in = lr.shape[0], lr.shape[1]
+                # Idea #353.3: teacher consumes T=7 with ±1 halo; students distill the center T=5 frames.
+                t_trim = 1 if (arch_v == "v3" and t_in >= 7) else 0
+                t_stu = t_in - 2 * t_trim
+                lr_stu = lr[:, t_trim : t_trim + t_stu]
+                gt_stu = gt[:, t_trim : t_trim + t_stu]
+                flow_stu = flow[:, t_trim : t_trim + t_stu - 1] if flow is not None else None
+                mask_stu = mask[:, t_trim : t_trim + t_stu - 1] if mask is not None else None
                 d4_batch = torch.tensor([int(m[4]) for m in raft_meta], dtype=torch.long, device=device) if arch_v == "v3" else None
 
-                # Single Shared Teacher Forward
+                # Single Shared Teacher Forward (B*T vectorized, optional 2x hflip TTA in Phase B/C)
+                _t0 = time.perf_counter()
                 t_seq: torch.Tensor | None = None
                 t_feat: torch.Tensor | None = None
                 if teacher is not None:
+                    use_tta = bool(args.teacher_tta and arch_v == "v3" and phase in ("B", "C"))
                     with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16):
                         if teacher_is_mf:
                             rbits = engine.get_frame_rel_bits_batch(raft_meta)
                             t_chunks, f_chunks = [], []
-                            t_clip_mb = 16
+                            t_clip_mb = 48
                             for c0 in range(0, b_cur, t_clip_mb):
                                 c1 = min(b_cur, c0 + t_clip_mb)
-                                ts, tf = teacher(
+                                ts, tf = _run_multiframe_teacher(
+                                    teacher,
                                     lr[c0:c1],
-                                    flows_to_prev=flow[c0:c1] if flow is not None else None,
-                                    valid_masks=mask[c0:c1] if mask is not None else None,
-                                    prior=prior_full[c0:c1],
-                                    frame_rel_bits=rbits[c0:c1],
-                                    return_feat=True,
+                                    flow[c0:c1],
+                                    mask[c0:c1],
+                                    prior_full[c0:c1],
+                                    rbits[c0:c1],
+                                    trim_halo=t_trim,
+                                    tta=use_tta,
                                 )
                                 if arch_v == "v3" and tf.shape[-2] % 2 == 0 and tf.shape[-1] % 2 == 0:
                                     tf = F.avg_pool2d(tf.flatten(0, 1), kernel_size=2, stride=2).view(
-                                        c1 - c0, t_cur, -1, tf.shape[-2] // 2, tf.shape[-1] // 2
+                                        c1 - c0, t_stu, -1, tf.shape[-2] // 2, tf.shape[-1] // 2
                                     )
                                 t_chunks.append(ts.to(torch.bfloat16))
                                 f_chunks.append(tf.to(torch.bfloat16))
@@ -1491,32 +1641,64 @@ def main() -> None:
                             t_feat = torch.cat(f_chunks, dim=0)
                         else:
                             lr_t_flat = lr.flatten(0, 1)
-                            pr_t_flat = prior_full.unsqueeze(1).expand(-1, t_cur, -1).reshape(b_cur * t_cur, -1)
+                            pr_t_flat = prior_full.unsqueeze(1).expand(-1, t_in, -1).reshape(b_cur * t_in, -1)
                             t_chunks, f_chunks = [], []
                             t_frame_mb = 160
-                            for f_off in range(0, b_cur * t_cur, t_frame_mb):
+                            for f_off in range(0, b_cur * t_in, t_frame_mb):
                                 ts, tf = teacher(lr_t_flat[f_off : f_off + t_frame_mb], pr_t_flat[f_off : f_off + t_frame_mb], return_feat=True)
                                 if arch_v == "v3" and tf.shape[-2] % 2 == 0 and tf.shape[-1] % 2 == 0:
                                     tf = F.avg_pool2d(tf, kernel_size=2, stride=2)
                                 t_chunks.append(ts.to(torch.bfloat16))
                                 f_chunks.append(tf.to(torch.bfloat16))
-                            t_seq = torch.cat(t_chunks, dim=0).view(b_cur, t_cur, 1, gt.shape[-2], gt.shape[-1])
+                            t_seq = torch.cat(t_chunks, dim=0).view(b_cur, t_in, 1, gt.shape[-2], gt.shape[-1])
                             tf_h, tf_w = f_chunks[0].shape[-2], f_chunks[0].shape[-1]
-                            t_feat = torch.cat(f_chunks, dim=0).view(b_cur, t_cur, teacher_feat_ch, tf_h, tf_w)
+                            t_feat = torch.cat(f_chunks, dim=0).view(b_cur, t_in, teacher_feat_ch, tf_h, tf_w)
 
+                prof_teach = time.perf_counter() - _t0
+                _t0 = time.perf_counter()
+                # Idea #352: ONE shared GT/teacher/flow/bicubic/DWT/FFT context per step (all 5 students reuse)
+                ctx: dict[str, Any] = {}
+                focal_w: torch.Tensor | None = None
+                if arch_v == "v3":
+                    with torch.no_grad(), torch.amp.autocast("cuda", enabled=False):
+                        gt_f32 = gt_stu.float()
+                        lr_f32 = lr_stu.float()
+                        bic_flat = F.interpolate(
+                            lr_f32.flatten(0, 1), size=gt_f32.shape[-2:], mode="bicubic", align_corners=False
+                        )
+                        if phase in ("A", "B"):
+                            focal_w = compute_spatial_focal_weight(gt_f32)
+                        ctx["fft"] = l_fft.precompute_target_ctx(gt_f32)
+                        if phase == "A":
+                            ctx["whf"] = l_whf.precompute_target_ctx(t_seq.float(), gt_f32, bic_flat) if t_seq is not None else None
+                        elif phase == "B":
+                            ctx["vif"] = l_perc.precompute_target_ctx(gt_f32)
+                            ctx["edge"] = l_edge.precompute_target_ctx(gt_f32)
+                            ctx["bic"] = l_bic_hinge.precompute_target_ctx(bic_flat, gt_f32)
+                            ctx["mht"] = (
+                                l_mhtemp.precompute_target_ctx(gt_f32, flow_stu, mask_stu, teacher_seq=t_seq, prior=prior_full)
+                                if flow_stu is not None
+                                else None
+                            )
+                        else:
+                            ctx["vif"] = l_perc.precompute_target_ctx(gt_f32)
+                            ctx["bic"] = l_bic_hinge.precompute_target_ctx(bic_flat, gt_f32)
+                            ctx["whf"] = l_whf.precompute_target_ctx(t_seq.float(), gt_f32, bic_flat) if t_seq is not None else None
+                    prof_ctx = time.perf_counter() - _t0
+
+                _t0 = time.perf_counter()
                 for stu in active_this_epoch:
                     stu_skip = stu.resume_step_in_epoch if epoch == stu.start_epoch else 0
                     if step <= stu_skip:
                         continue
 
                     raw_stu = _unwrap_mod(stu.model)
-                    mb = max(1, stu.micro_batch // 2) if (phase == "C" and eff_patch > args.lr_patch) else stu.micro_batch
-                    mb = min(b_cur, mb)
+                    mb = min(b_cur, stu.micro_batch)
                     for s_off in range(0, b_cur, mb):
                         e_off = min(b_cur, s_off + mb)
                         b_sub = e_off - s_off
-                        eff_chunk = min(args.grad_accum_chunk, 48) if phase in ("B", "C") else args.grad_accum_chunk
-                        sub_mb = min(b_sub, max(1, eff_chunk))
+                        # Idea #354: tiered microbatch already bounds VRAM; no extra mid-batch split by default.
+                        sub_mb = min(b_sub, max(1, args.grad_accum_chunk)) if args.grad_accum_chunk > 0 else b_sub
 
                         stu.optimizer.zero_grad(set_to_none=True)
                         # QP-adaptive perceptual annealing weight (Idea #307.2)
@@ -1531,13 +1713,14 @@ def main() -> None:
                             c_end = min(e_off, c_off + sub_mb)
                             b_c = c_end - c_off
                             chunk_w = float(b_c) / float(b_sub)
-                            lr_c = lr[c_off:c_end]
-                            gt_c = gt[c_off:c_end]
+                            lr_c = lr_stu[c_off:c_end]
+                            gt_c = gt_stu[c_off:c_end]
                             pr_c = prior_full[c_off:c_end] if stu.use_prior else None
+                            frame_slice = (c_off * t_stu, c_end * t_stu)
 
                             lr_flat = lr_c.flatten(0, 1)
-                            pr_flat = pr_c.unsqueeze(1).expand(-1, t_cur, -1).reshape(b_c * t_cur, -1) if pr_c is not None else None
-                            d4_flat = d4_batch[c_off:c_end].unsqueeze(1).expand(-1, t_cur).reshape(b_c * t_cur) if d4_batch is not None else None
+                            pr_flat = pr_c.unsqueeze(1).expand(-1, t_stu, -1).reshape(b_c * t_stu, -1) if pr_c is not None else None
+                            d4_flat = d4_batch[c_off:c_end].unsqueeze(1).expand(-1, t_stu).reshape(b_c * t_stu) if d4_batch is not None else None
 
                             with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                                 if arch_v == "v3":
@@ -1550,38 +1733,54 @@ def main() -> None:
                                     if use_qat:
                                         pred_flat = ste_fp16(pred_flat)
 
-                                pred_seq = pred_flat.view(b_c, t_cur, 1, gt_c.shape[-2], gt_c.shape[-1])
+                                pred_seq = pred_flat.view(b_c, t_stu, 1, gt_c.shape[-2], gt_c.shape[-1])
                                 gt_flat = gt_c.flatten(0, 1)
 
-                                if arch_v == "v3" and phase == "C":
-                                    # Phase C: Pure L2 MSE + Strict-FP32 VIF-NEG (Idea #314)
-                                    chunk_loss = F.mse_loss(pred_seq.float(), gt_c.float()) * 10.0 + 0.10 * l_perc(pred_seq, gt_c)
+                                if arch_v == "v3":
+                                    if phase == "C":
+                                        # Idea #362.3: anti-blur Phase C -> Pure L2 + FastVIF + Hinge + wavelet/FFT anchors
+                                        chunk_loss = 10.0 * F.mse_loss(pred_seq.float(), gt_c.float())
+                                        chunk_loss = chunk_loss + 0.12 * l_perc(pred_seq, target_ctx=ctx["vif"], frame_slice=frame_slice)
+                                        chunk_loss = chunk_loss + 0.50 * l_bic_hinge(
+                                            pred_flat, target=gt_flat, mse_b_ctx=ctx["bic"], frame_slice=frame_slice
+                                        )
+                                        if ctx.get("whf") is not None:
+                                            chunk_loss = chunk_loss + 0.10 * l_whf(pred_seq, target_ctx=ctx["whf"], frame_slice=frame_slice)
+                                        chunk_loss = chunk_loss + 0.03 * w_perc * l_fft(pred_flat, target_ctx=ctx["fft"], frame_slice=frame_slice)
+                                    else:
+                                        chunk_loss = l_char(pred_seq, gt_c, spatial_weight=focal_w[c_off:c_end])
+                                        chunk_loss = chunk_loss + 0.05 * w_perc * l_fft(pred_flat, target_ctx=ctx["fft"], frame_slice=frame_slice)
+                                        if phase == "A":
+                                            if ctx.get("whf") is not None:
+                                                chunk_loss = chunk_loss + 0.35 * l_whf(pred_seq, target_ctx=ctx["whf"], frame_slice=frame_slice)
+                                            if stu.proj_loss is not None and t_feat is not None and stu_feat is not None:
+                                                tf_flat = t_feat[c_off:c_end].flatten(0, 1)
+                                                chunk_loss = chunk_loss + 0.04 * stu.proj_loss(stu_feat, tf_flat)
+                                        else:  # Phase B: perceptual structure + cross-period temporal + TTA soft labels
+                                            chunk_loss = chunk_loss + 0.08 * l_perc(pred_seq, target_ctx=ctx["vif"], frame_slice=frame_slice)
+                                            chunk_loss = chunk_loss + 0.10 * w_perc * l_edge(pred_flat, target_ctx=ctx["edge"], frame_slice=frame_slice)
+                                            chunk_loss = chunk_loss + 0.50 * l_bic_hinge(
+                                                pred_flat, target=gt_flat, mse_b_ctx=ctx["bic"], frame_slice=frame_slice
+                                            )
+                                            if ctx.get("mht") is not None:
+                                                chunk_loss = chunk_loss + 0.25 * l_mhtemp(
+                                                    pred_seq, target_ctx=ctx["mht"], clip_slice=(c_off, c_end)
+                                                )
                                 else:
                                     chunk_loss = l_char(pred_seq, gt_c)
-
-                                if phase != "C" or arch_v == "v2":
                                     chunk_loss = chunk_loss + 0.05 * w_perc * l_fft(pred_flat, gt_flat)
                                     if t_seq is not None:
                                         chunk_loss = chunk_loss + (0.35 if phase == "A" else 0.25) * l_whf(pred_seq, t_seq[c_off:c_end], gt_c)
-
-                                if arch_v == "v3" and stu.proj_loss is not None and t_feat is not None and stu_feat is not None:
-                                    tf_flat = t_feat[c_off:c_end].flatten(0, 1)
-                                    chunk_loss = chunk_loss + (0.03 if phase == "A" else 0.015) * stu.proj_loss(stu_feat, tf_flat)
-
-                                if phase in ("B", "C") and flow is not None and mask is not None:
-                                    edge_w = 0.06 if (arch_v == "v3" and phase == "C") else (0.10 * w_perc)
-                                    chunk_loss = chunk_loss + edge_w * l_edge(pred_flat, gt_flat)
-                                    if phase == "B" or arch_v == "v2":
-                                        chunk_loss = chunk_loss + (0.08 if arch_v == "v3" else 0.06) * l_perc(pred_seq, gt_c)
-                                    if arch_v == "v3":
-                                        with torch.no_grad():
-                                            bic_flat = F.interpolate(lr_flat.float(), size=gt_flat.shape[-2:], mode="bicubic", align_corners=False)
-                                        chunk_loss = chunk_loss + 0.50 * l_bic_hinge(pred_flat, bic_flat, gt_flat)
-                                    preds_list = [pred_seq[:, i] for i in range(t_cur)]
-                                    if arch_v == "v3" and teacher_is_mf and t_seq is not None:
-                                        chunk_loss = chunk_loss + 0.25 * l_mhtemp(preds_list, gt_c, flow[c_off:c_end], mask[c_off:c_end], teacher_seq=t_seq[c_off:c_end], prior=prior_full[c_off:c_end])
-                                    else:
-                                        chunk_loss = chunk_loss + 0.25 * l_mhtemp(preds_list, gt_c, flow[c_off:c_end], mask[c_off:c_end])
+                                    if stu.proj_loss is not None and t_feat is not None and stu_feat is not None:
+                                        tf_flat = t_feat[c_off:c_end].flatten(0, 1)
+                                        chunk_loss = chunk_loss + (0.03 if phase == "A" else 0.015) * stu.proj_loss(stu_feat, tf_flat)
+                                    if phase in ("B", "C") and flow_stu is not None:
+                                        chunk_loss = chunk_loss + (0.10 * w_perc) * l_edge(pred_flat, gt_flat)
+                                        chunk_loss = chunk_loss + 0.06 * l_perc(pred_seq, gt_c)
+                                        preds_list = [pred_seq[:, i] for i in range(t_stu)]
+                                        chunk_loss = chunk_loss + 0.25 * l_mhtemp(
+                                            preds_list, gt_c, flow_stu[c_off:c_end], mask_stu[c_off:c_end]
+                                        )
 
                             (chunk_loss * chunk_w).backward()
                             accum_loss_val += float(chunk_loss.detach().item()) * chunk_w
@@ -1593,6 +1792,9 @@ def main() -> None:
                             if arch_v == "v3" and stu.use_prior:
                                 ortho = 1e-3 * raw_stu.basis_orthogonality_loss()
                                 reg_loss = ortho if reg_loss is None else (reg_loss + ortho)
+                                lp = raw_stu.prior_mod.predict_layer_params(prior_full[s_off:e_off]) if raw_stu.prior_mod is not None else None
+                                if lp is not None:
+                                    reg_loss = reg_loss + 1e-3 * raw_stu.basis_diversity_loss(lp)
                         if reg_loss is not None:
                             reg_loss.backward()
                             loss_val = accum_loss_val + float(reg_loss.detach().item())
@@ -1616,7 +1818,11 @@ def main() -> None:
                         stu.total_loss += loss_val
                         stu.steps_ran += 1
 
+                prof_stu = time.perf_counter() - _t0
                 gpu_compute_sec += time.perf_counter() - t_gpu_start
+
+                if os.environ.get("DSH_PROFILE"):
+                    print(f"[prof] teach={prof_teach:.2f}s ctx={prof_ctx:.2f}s stu={prof_stu:.2f}s", flush=True)
 
                 if step % 20 == 0 or step == num_steps or (num_steps <= 10 and step == 1):
                     loss_summary = " | ".join(

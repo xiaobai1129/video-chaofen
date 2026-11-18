@@ -1,9 +1,26 @@
-"""Stage 5/Sender Optimization (Idea #010): Dual-Population Non-Degrading CDN Encoding Recipe Search.
+"""Stage 5/Sender Optimization (Idea #365): Dual-Population Non-Degrading Shared Encoding Recipe Search.
 
-Searches candidate shared downscaling kernels (Lanczos / Bicubic / Spline)
-and libx264/libx265 psychovisual/SAO/deblock parameters, filtering strictly by:
-  1. Non-SR Legacy Population Gate: BD-rate(VMAF-NEG, Lanczos3) <= 0.2% (non-degrading)
-  2. SR Population Objective: Minimize BD-rate(VMAF-NEG, ClientSRNet) vs standard baseline recipe
+Rebuilt search space after the Idea #010 pilot failure, where the aggressive
+``aq-mode=3`` candidate inflated the legacy (Lanczos) bitrate on
+``synth_screen_val`` by ``+5.727%`` and was rejected by the dual-population gate.
+
+Idea #365 strict grid (``aq-mode=2`` steady variance adaptation is *locked*):
+  * pre-upscaler: Lanczos / mild Bicubic (b=0.15, c=0.425)
+  * x265: ``limit-sao=1`` or ``no-sao`` x psy-rd in {1.0, 1.25, 1.5}
+    x psy-rdoq in {0.0, 0.15} x deblock in {"0,0", "-1,-1"}
+  * x264: aq-strength in {0.85, 0.95, 1.0} x psy-rd in {"0.95,0.0", "1.05,0.05"}
+    x deblock in {"0,0", "-1,-1"}
+
+All BD-rates are still measured against the previous production baseline
+(``ANCHOR_RECIPES``: Lanczos + aq-mode=2, x264 psi defaults / x265 SAO defaults),
+so the non-regression gate is relative to what legacy clients receive today.
+
+Filtering is strict:
+  1. Legacy (VMAF-NEG) non-regression gate: a candidate is only accepted as the
+     optimal shared recipe when ALL Val clips satisfy
+     ``max(legacy_bdrate_vmaf_neg_pct) <= 0.0%``.
+  2. SR population objective: minimize mean BD-rate(VMAF-NEG, ClientSRNet) among
+     the gate-passing candidates.
 """
 
 from __future__ import annotations
@@ -37,22 +54,156 @@ from scripts.data_governance.encode_multimode import parse_qp_from_ffmpeg_log
 from scripts.eval_protocol.metrics import compute_pchip_bdrate, compute_psnr, run_vmaf_y4m
 
 
-CANDIDATE_RECIPES_X264: list[dict[str, Any]] = [
-    {"name": "baseline_lanczos3_aq2", "codec": "libx264", "sws_flags": "lanczos+accurate_rnd", "aq_mode": 2, "deblock": "0,0", "psy_rd": "1.0,0.0"},
-    {"name": "lanczos3_aq3_sharp", "codec": "libx264", "sws_flags": "lanczos+accurate_rnd", "aq_mode": 3, "deblock": "-1,-1", "psy_rd": "1.1,0.10"},
-    {"name": "bicubic_sharp_aq3", "codec": "libx264", "sws_flags": "bicubic+accurate_rnd:param0=0:param1=0.5", "aq_mode": 3, "deblock": "-1,-1", "psy_rd": "1.0,0.05"},
-    {"name": "spline_aq3_balanced", "codec": "libx264", "sws_flags": "spline+accurate_rnd", "aq_mode": 3, "deblock": "-1,0", "psy_rd": "1.1,0.0"},
+# ---------------------------------------------------------------------------
+# Idea #365 search space: aq-mode=2 is LOCKED (aq-mode=3 is forbidden here).
+# ---------------------------------------------------------------------------
+AQ_MODE_LOCKED = 2
+
+PRE_UPSCALERS: list[dict[str, str]] = [
+    {"tag": "lanczos", "sws_flags": "lanczos+accurate_rnd"},
+    # Mild bicubic (b=0.15, c=0.425): softer than the spline/sharp bicubic
+    # candidates that helped trigger the legacy bitrate inflation.
+    {"tag": "bicubic015", "sws_flags": "bicubic+accurate_rnd:param0=0.15:param1=0.425"},
 ]
 
-CANDIDATE_RECIPES_X265: list[dict[str, Any]] = [
-    {"name": "baseline_lanczos3_sao", "codec": "libx265", "sws_flags": "lanczos+accurate_rnd", "aq_mode": 2, "deblock": "0,0", "sao": 1, "limit_sao": 0, "psy_rd": 1.0, "psy_rdoq": 0.0},
-    {"name": "lanczos3_limit_sao_aq3", "codec": "libx265", "sws_flags": "lanczos+accurate_rnd", "aq_mode": 3, "deblock": "-1,-1", "sao": 1, "limit_sao": 1, "psy_rd": 1.1, "psy_rdoq": 0.15},
-    {"name": "lanczos3_nosao_psy10", "codec": "libx265", "sws_flags": "lanczos+accurate_rnd", "aq_mode": 3, "deblock": "-1,-1", "sao": 0, "limit_sao": 0, "psy_rd": 1.0, "psy_rdoq": 0.20},
-    {"name": "bicubic_sharp_limit_sao_aq3", "codec": "libx265", "sws_flags": "bicubic+accurate_rnd:param0=0:param1=0.5", "aq_mode": 3, "deblock": "-1,-1", "sao": 1, "limit_sao": 1, "psy_rd": 1.1, "psy_rdoq": 0.25},
-]
+X264_AQ_STRENGTHS: tuple[float, ...] = (0.85, 0.95, 1.0)
+X264_PSY_RD: tuple[str, ...] = ("0.95,0.0", "1.05,0.05")
+X264_DEBLOCK: tuple[str, ...] = ("0,0", "-1,-1")
+
+# ("tag", sao, limit_sao): Idea #365 asks for limit-sao=1 OR no-sao (never unlimited SAO).
+X265_SAO_MODES: tuple[tuple[str, int, int], ...] = (
+    ("limitsao", 1, 1),
+    ("nosao", 0, 0),
+)
+X265_PSY_RD: tuple[float, ...] = (1.0, 1.25, 1.5)
+X265_PSY_RDOQ: tuple[float, ...] = (0.0, 0.15)
+X265_DEBLOCK: tuple[str, ...] = ("0,0", "-1,-1")
+
+
+def _tag_num(v: float) -> str:
+    """Filesystem-safe compact token for a numeric grid value (1.25 -> '1p25')."""
+    return f"{float(v):g}".replace(".", "p").replace("-", "m")
+
+
+def _tag_deblock(db: str) -> str:
+    return "db" + db.replace(",", "-").replace("-1", "m1")
+
+
+def _tag_psy_rd(psy: str) -> str:
+    return "psy" + psy.replace(".", "p").replace(",", "_").replace("-", "m")
+
+
+def _build_x264_grid() -> list[dict[str, Any]]:
+    recipes: list[dict[str, Any]] = []
+    for pre in PRE_UPSCALERS:
+        for aq_strength in X264_AQ_STRENGTHS:
+            for psy_rd in X264_PSY_RD:
+                for deblock in X264_DEBLOCK:
+                    name = (
+                        f"x264_{pre['tag']}_aq2_aqs{_tag_num(aq_strength)}_"
+                        f"{_tag_psy_rd(psy_rd)}_{_tag_deblock(deblock)}"
+                    )
+                    recipes.append({
+                        "name": name,
+                        "codec": "libx264",
+                        "sws_flags": pre["sws_flags"],
+                        "pre_upscaler": pre["tag"],
+                        "aq_mode": AQ_MODE_LOCKED,
+                        "aq_strength": float(aq_strength),
+                        "deblock": deblock,
+                        "psy_rd": psy_rd,
+                    })
+    return recipes
+
+
+def _build_x265_grid() -> list[dict[str, Any]]:
+    recipes: list[dict[str, Any]] = []
+    for pre in PRE_UPSCALERS:
+        for sao_tag, sao, limit_sao in X265_SAO_MODES:
+            for psy_rd in X265_PSY_RD:
+                for psy_rdoq in X265_PSY_RDOQ:
+                    for deblock in X265_DEBLOCK:
+                        name = (
+                            f"x265_{pre['tag']}_aq2_{sao_tag}_"
+                            f"psy{_tag_num(psy_rd)}_rdoq{_tag_num(psy_rdoq)}_{_tag_deblock(deblock)}"
+                        )
+                        recipes.append({
+                            "name": name,
+                            "codec": "libx265",
+                            "sws_flags": pre["sws_flags"],
+                            "pre_upscaler": pre["tag"],
+                            "aq_mode": AQ_MODE_LOCKED,
+                            "sao": int(sao),
+                            "limit_sao": int(limit_sao),
+                            "psy_rd": float(psy_rd),
+                            "psy_rdoq": float(psy_rdoq),
+                            "deblock": deblock,
+                        })
+    return recipes
+
+
+CANDIDATE_RECIPES_X264: list[dict[str, Any]] = _build_x264_grid()
+CANDIDATE_RECIPES_X265: list[dict[str, Any]] = _build_x265_grid()
+
+# Legacy (non-SR) reference baseline: the previous production recipe. BD-rates stay
+# anchored to it so the Idea #365 non-regression gate is measured against the
+# encoder configuration real legacy clients get today (not against a grid member).
+ANCHOR_RECIPES: dict[str, dict[str, Any]] = {
+    "libx264": {
+        "name": "baseline_lanczos3_aq2",
+        "codec": "libx264",
+        "sws_flags": "lanczos+accurate_rnd",
+        "aq_mode": 2,
+        "aq_strength": 1.0,
+        "deblock": "0,0",
+        "psy_rd": "1.0,0.0",
+    },
+    "libx265": {
+        "name": "baseline_lanczos3_sao_aq2",
+        "codec": "libx265",
+        "sws_flags": "lanczos+accurate_rnd",
+        "aq_mode": 2,
+        "sao": 1,
+        "limit_sao": 0,
+        "deblock": "0,0",
+        "psy_rd": 1.0,
+        "psy_rdoq": 0.0,
+    },
+}
 
 # Legacy alias preserved for external imports
 CANDIDATE_RECIPES = CANDIDATE_RECIPES_X264
+
+# Idea #365 legacy (VMAF-NEG) non-regression gate: ALL Val clips must satisfy
+# max(legacy_bdrate) <= 0.0%. Keep a 1e-9 epsilon only to absorb float noise on
+# the anchor candidate, whose BD-rate is identically 0.0.
+LEGACY_GATE_MAX_BD_RATE_PCT = 0.0
+LEGACY_GATE_EPS = 1e-9
+EXPECTED_N_VAL_CLIPS = 4
+
+
+def search_space_summary() -> dict[str, Any]:
+    """Serializable description of the Idea #365 grid (written into the report)."""
+    return {
+        "idea": "Idea #365",
+        "aq_mode_locked": AQ_MODE_LOCKED,
+        "forbidden_aq_modes": [0, 1, 3],
+        "pre_upscalers": [dict(p) for p in PRE_UPSCALERS],
+        "x264": {
+            "aq_strength": list(X264_AQ_STRENGTHS),
+            "psy_rd": list(X264_PSY_RD),
+            "deblock": list(X264_DEBLOCK),
+            "n_candidates": len(CANDIDATE_RECIPES_X264),
+        },
+        "x265": {
+            "sao_modes": [tag for tag, _, _ in X265_SAO_MODES],
+            "psy_rd": list(X265_PSY_RD),
+            "psy_rdoq": list(X265_PSY_RDOQ),
+            "deblock": list(X265_DEBLOCK),
+            "n_candidates": len(CANDIDATE_RECIPES_X265),
+        },
+        "anchor_recipes": {c: ANCHOR_RECIPES[c]["name"] for c in ANCHOR_RECIPES},
+    }
 
 
 def _measure_es_kbps(mp4_path: Path, dur_s: float) -> float:
@@ -93,9 +244,11 @@ def _encode_lr_stream(
         "-crf", str(crf),
     ]
     if codec == "libx264":
+        aq_strength = float(recipe.get("aq_strength", 1.0))
         x264_params = (
             f"keyint=60:min-keyint=60:scenecut=0:bframes=3:"
-            f"aq-mode={recipe['aq_mode']}:deblock={recipe['deblock']}:psy-rd={recipe['psy_rd']}"
+            f"aq-mode={int(recipe.get('aq_mode', AQ_MODE_LOCKED))}:aq-strength={aq_strength:g}:"
+            f"deblock={recipe['deblock']}:psy-rd={recipe['psy_rd']}"
         )
         cmd.extend(["-x264-params", x264_params])
     else:
@@ -103,7 +256,7 @@ def _encode_lr_stream(
         lim_flags = ":limit-sao=1" if int(recipe.get("limit_sao", 0)) else ""
         x265_params = (
             f"keyint=60:min-keyint=60:scenecut=0:bframes=3:log-level=info:"
-            f"{sao_flags}{lim_flags}:aq-mode={recipe['aq_mode']}:"
+            f"{sao_flags}{lim_flags}:aq-mode={int(recipe.get('aq_mode', AQ_MODE_LOCKED))}:"
             f"deblock={recipe['deblock']}:psy-rd={recipe.get('psy_rd', 1.0)}:psy-rdoq={recipe.get('psy_rdoq', 0.0)}"
         )
         cmd.extend(["-x265-params", x265_params])
@@ -189,6 +342,46 @@ def _load_sr_evaluator(ckpt_path: Path | None, scale: float, device: torch.devic
     return "Fallback_FSR1", scale, _run_fsr
 
 
+def _select_recipe_pool(codec_name: str, quick_smoke: bool, max_candidates: int = 0) -> list[dict[str, Any]]:
+    pool = CANDIDATE_RECIPES_X264 if codec_name == "libx264" else CANDIDATE_RECIPES_X265
+    selected = list(pool[:2]) if quick_smoke else list(pool)
+    if max_candidates and int(max_candidates) > 0:
+        selected = selected[: int(max_candidates)]
+    return selected
+
+
+def _pick_optimal_row(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Best SR-population row among legacy-gate-passing candidates (min mean SR BD-rate)."""
+    passing = [
+        r
+        for r in rows
+        if r.get("passes_legacy_non_regression_gate")
+        and r.get("sr_bdrate_vmaf_neg_pct") is not None
+    ]
+    if not passing:
+        return None
+    return min(
+        passing,
+        key=lambda r: (float(r["sr_bdrate_vmaf_neg_pct"]), float(r["legacy_bdrate_max_pct"])),
+    )
+
+
+def _optimal_summary(row: dict[str, Any] | None, coverage_ok: bool) -> dict[str, Any] | None:
+    if row is None or not coverage_ok:
+        return None
+    rec = row["recipe"]
+    return {
+        "recipe": rec,
+        "name": rec.get("name"),
+        "codec": rec.get("codec"),
+        "legacy_bdrate_max_pct": row["legacy_bdrate_max_pct"],
+        "legacy_bdrate_mean_pct": row["legacy_lanczos_bdrate_vmaf_neg_pct"],
+        "sr_bdrate_vmaf_neg_pct": row["sr_bdrate_vmaf_neg_pct"],
+        "legacy_gate_pass": True,
+        "n_val_clips": row["n_val_clips"],
+    }
+
+
 def search_recipes(
     clip_path: Path,
     sr_ckpt: Path | None,
@@ -198,14 +391,26 @@ def search_recipes(
     codec: str = "libx264",
     quick_smoke: bool = False,
     clip_paths: list[Path] | None = None,
+    max_candidates: int = 0,
+    legacy_gate_pct: float = LEGACY_GATE_MAX_BD_RATE_PCT,
 ) -> dict[str, Any]:
     clips = list(clip_paths) if clip_paths else [clip_path]
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     sr_name, scale, sr_fn = _load_sr_evaluator(sr_ckpt, scale=2.0, device=device)
     codecs_to_run = ["libx264", "libx265"] if codec == "both" else [codec]
+    gate_pct = float(legacy_gate_pct)
+    n_recipes = {c: len(_select_recipe_pool(c, quick_smoke, max_candidates)) for c in codecs_to_run}
+    n_encodes = (sum(n_recipes.values()) + len(codecs_to_run)) * len(clips) * len(crfs)
+    print(
+        f"[SenderOpt] Idea #365 aq-mode=2 grid: candidates={n_recipes} (+1 legacy anchor/codec) "
+        f"x clips={len(clips)} x crfs={len(crfs)} -> {n_encodes} encodes (+legacy/SR VMAF)",
+        flush=True,
+    )
 
     # Collect per-clip results across all clips
     per_clip_by_codec: dict[str, dict[str, list[dict[str, Any]]]] = {c: {} for c in codecs_to_run}
+    # Per-clip legacy-anchor curves (the BD-rate reference for every candidate).
+    anchor_points_by_codec: dict[str, list[dict[str, Any]]] = {c: [] for c in codecs_to_run}
     first_frames = 0
     for cp in clips:
         if cp.suffix == ".pt":
@@ -222,11 +427,10 @@ def search_recipes(
         with tempfile.TemporaryDirectory() as tmpd:
             tmp = Path(tmpd)
             for cur_codec in codecs_to_run:
-                pool = CANDIDATE_RECIPES_X264 if cur_codec == "libx264" else CANDIDATE_RECIPES_X265
-                recipes = pool[:2] if quick_smoke else pool
-                recipe_results: dict[str, list[dict[str, Any]]] = {}
+                recipes = _select_recipe_pool(cur_codec, quick_smoke, max_candidates)
 
-                for rec in recipes:
+                def _collect_points(rec: dict[str, Any]) -> list[dict[str, Any]]:
+                    """Encode/decode/upscale one recipe over all CRFs and score VMAF-NEG."""
                     pts = []
                     for crf in crfs:
                         mp4_p = tmp / f"{cur_codec}_{rec['name']}_crf{crf}.mp4"
@@ -263,9 +467,15 @@ def search_recipes(
                             "lanc_psnr": round(p_lanc, 4),
                             "sr_psnr": round(p_sr, 4),
                         })
-                    recipe_results[rec["name"]] = pts
+                    return pts
 
-                anchor_pts = recipe_results[recipes[0]["name"]]
+                # BD-rate reference: legacy production baseline (NOT a grid candidate).
+                anchor_pts = _collect_points(ANCHOR_RECIPES[cur_codec])
+                anchor_points_by_codec[cur_codec].append({"clip": cp.name, "points": anchor_pts})
+                recipe_results: dict[str, list[dict[str, Any]]] = {}
+                for rec in recipes:
+                    recipe_results[rec["name"]] = _collect_points(rec)
+
                 for rec in recipes:
                     rname = rec["name"]
                     pts = recipe_results[rname]
@@ -286,38 +496,75 @@ def search_recipes(
                         "points": pts,
                         "legacy_bdrate": bd_legacy.get("bd_rate_pct") if bd_legacy.get("valid") else None,
                         "sr_bdrate": bd_sr.get("bd_rate_pct") if bd_sr.get("valid") else None,
+                        "legacy_valid": bool(bd_legacy.get("valid")),
+                        "sr_valid": bool(bd_sr.get("valid")),
                     })
 
     by_codec_rows: dict[str, list[dict[str, Any]]] = {}
+    selected_by_codec: dict[str, str | None] = {}
     for cur_codec in codecs_to_run:
-        pool = CANDIDATE_RECIPES_X264 if cur_codec == "libx264" else CANDIDATE_RECIPES_X265
-        recipes = pool[:2] if quick_smoke else pool
+        recipes = _select_recipe_pool(cur_codec, quick_smoke, max_candidates)
         pareto_rows = []
         for rec in recipes:
             rname = rec["name"]
             c_rows = per_clip_by_codec[cur_codec][rname]
-            leg_vals = [r["legacy_bdrate"] for r in c_rows if r["legacy_bdrate"] is not None]
+            leg_pairs = [(r["clip"], r["legacy_bdrate"]) for r in c_rows if r["legacy_bdrate"] is not None]
+            leg_vals = [v for _, v in leg_pairs]
             sr_vals = [r["sr_bdrate"] for r in c_rows if r["sr_bdrate"] is not None]
             leg_val = round(float(np.mean(leg_vals)), 3) if leg_vals else None
             sr_val = round(float(np.mean(sr_vals)), 3) if sr_vals else None
-            non_degrading = True if rname == recipes[0]["name"] else (len(leg_vals) == len(clips) and all(v <= 0.2 for v in leg_vals))
+            # Idea #365 strict gate: ALL Val clips must satisfy max(legacy_bdrate) <= 0.0%.
+            gate_pass = (
+                len(leg_vals) == len(clips)
+                and len(clips) > 0
+                and max(leg_vals) <= gate_pct + LEGACY_GATE_EPS
+            )
             row = {
                 "recipe": rec,
                 "points": c_rows[0]["points"],
                 "legacy_lanczos_bdrate_vmaf_neg_pct": leg_val,
+                "legacy_bdrate_max_pct": round(float(max(leg_vals)), 3) if leg_vals else None,
+                "legacy_bdrate_min_pct": round(float(min(leg_vals)), 3) if leg_vals else None,
+                "n_val_clips": len(clips),
+                "n_val_clips_with_valid_legacy_bdrate": len(leg_vals),
+                "legacy_gate_threshold_pct": round(gate_pct, 6),
+                "passes_legacy_non_regression_gate": bool(gate_pass),
+                # Backward-compatible key; threshold is now the strict Idea #365 0.0%.
+                "passes_dual_non_degradation_gate": bool(gate_pass),
                 "sr_bdrate_vmaf_neg_pct": sr_val,
-                "passes_dual_non_degradation_gate": non_degrading,
+                "per_clip_legacy_bdrate_pct": [
+                    {"clip": cname, "legacy_bdrate": v} for cname, v in leg_pairs
+                ],
             }
             if len(clips) > 1:
                 row["per_clip_bdrate"] = [
-                    {"clip": r["clip"], "legacy_bdrate": r["legacy_bdrate"], "sr_bdrate": r["sr_bdrate"]}
+                    {
+                        "clip": r["clip"],
+                        "legacy_bdrate": r["legacy_bdrate"],
+                        "sr_bdrate": r["sr_bdrate"],
+                        "legacy_valid": r["legacy_valid"],
+                        "sr_valid": r["sr_valid"],
+                    }
                     for r in c_rows
                 ]
             pareto_rows.append(row)
         by_codec_rows[cur_codec] = pareto_rows
 
+        best_row = _pick_optimal_row(pareto_rows)
+        selected_by_codec[cur_codec] = best_row["recipe"]["name"] if best_row is not None else None
+        for row in pareto_rows:
+            row["is_selected_optimal"] = bool(
+                best_row is not None and row["recipe"]["name"] == best_row["recipe"]["name"]
+            )
+
+    # Full 4-clip Val coverage is required before a recipe is declared optimal
+    # (quick smoke intentionally runs a single clip, so coverage is waived there).
+    full_coverage = bool(quick_smoke) or len(clips) >= EXPECTED_N_VAL_CLIPS
+    best_overall = _pick_optimal_row([row for rows in by_codec_rows.values() for row in rows])
+
     primary_codec = codecs_to_run[0]
     out_payload = {
+        "idea": "Idea #365",
         "clip_path": str(clips[0]),
         "clip_paths": [str(c) for c in clips],
         "sr_evaluator": sr_name,
@@ -325,22 +572,86 @@ def search_recipes(
         "crfs": crfs,
         "frames": first_frames,
         "codec": codec,
+        "quick_smoke": bool(quick_smoke),
+        "max_candidates": int(max_candidates),
+        "search_space": search_space_summary(),
+        "anchor_recipe_by_codec": {c: ANCHOR_RECIPES[c] for c in codecs_to_run},
+        "anchor_points_by_codec": anchor_points_by_codec,
+        "legacy_gate": {
+            "metric": "legacy (Lanczos3) BD-rate on VMAF-NEG, %",
+            "anchor": "legacy production baseline recipe (see anchor_recipe_by_codec)",
+            "max_allowed_pct": round(gate_pct, 6),
+            "require_all_val_clips": True,
+            "n_val_clips_used": len(clips),
+            "expected_n_val_clips": EXPECTED_N_VAL_CLIPS,
+            "full_val_coverage": full_coverage,
+            "rule": "max(per-clip legacy_bdrate) <= 0.0% for ALL Val clips",
+        },
+        "optimal_recipe": _optimal_summary(best_overall, full_coverage),
+        "optimal_recipe_by_codec": {
+            c: _optimal_summary(
+                next((r for r in rows if r["recipe"]["name"] == selected_by_codec[c]), None)
+                if selected_by_codec[c] is not None
+                else None,
+                full_coverage,
+            )
+            for c, rows in by_codec_rows.items()
+        },
         "candidates": by_codec_rows[primary_codec],
         "candidates_by_codec": by_codec_rows,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(out_payload, indent=2), encoding="utf-8")
-    print(f"[SenderOpt] Saved Pareto search results ({len(clips)} clip(s)) -> {out_path}", flush=True)
+    n_cand = {c: len(rows) for c, rows in by_codec_rows.items()}
+    print(
+        f"[SenderOpt] Saved Idea #365 Pareto search ({len(clips)} clip(s), candidates={n_cand}) -> {out_path}",
+        flush=True,
+    )
+    if out_payload["optimal_recipe"] is not None:
+        opt = out_payload["optimal_recipe"]
+        print(
+            f"[SenderOpt] Optimal shared recipe: {opt['name']} ({opt['codec']}) | "
+            f"legacy_max={opt['legacy_bdrate_max_pct']}% <= {gate_pct}% | "
+            f"SR BD-rate={opt['sr_bdrate_vmaf_neg_pct']}%",
+            flush=True,
+        )
+    elif best_overall is None:
+        print(
+            "[SenderOpt] No recipe passed the strict legacy non-regression gate "
+            f"(max legacy_bdrate <= {gate_pct}% on all Val clips).",
+            flush=True,
+        )
+    else:
+        print(
+            "[SenderOpt] Legacy gate passed for at least one recipe, but the optimal "
+            f"shared recipe stays withheld: {len(clips)}/{EXPECTED_N_VAL_CLIPS} Val clips "
+            "covered (full 4-clip Val coverage required outside --quick-smoke).",
+            flush=True,
+        )
     return out_payload
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Idea #010 Dual-Population Shared Encoding Recipe Search")
+    parser = argparse.ArgumentParser(
+        description="Idea #365 aq-mode=2-locked Dual-Population Shared Encoding Recipe Search"
+    )
     parser.add_argument("--clip", type=Path, default=None)
     parser.add_argument("--sr-ckpt", type=Path, default=None)
     parser.add_argument("--codec", default="libx264", choices=["libx264", "libx265", "both"])
     parser.add_argument("--max-frames", type=int, default=15)
     parser.add_argument("--quick-smoke", action="store_true")
+    parser.add_argument(
+        "--max-candidates",
+        type=int,
+        default=0,
+        help="Optional per-codec cap on the (already generated) grid; 0 = full cross-search.",
+    )
+    parser.add_argument(
+        "--legacy-gate-pct",
+        type=float,
+        default=LEGACY_GATE_MAX_BD_RATE_PCT,
+        help="Strict legacy non-regression gate on every Val clip (Idea #365 default: 0.0%%).",
+    )
     parser.add_argument("--out", type=Path, default=ROOT / "reports" / "sender_opt_pareto.json")
     args = parser.parse_args()
 
@@ -371,6 +682,8 @@ def main() -> None:
         codec=args.codec,
         quick_smoke=args.quick_smoke,
         clip_paths=clips,
+        max_candidates=args.max_candidates,
+        legacy_gate_pct=args.legacy_gate_pct,
     )
 
 

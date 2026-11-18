@@ -260,12 +260,14 @@ class UpperBoundMultiFrameNet(nn.Module):
         prior: torch.Tensor | None = None,
         frame_rel_bits: torch.Tensor | None = None,
         return_feat: bool = False,
+        trim_halo: int = 0,
     ) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
-        """x_seq: (B, T, 1, H, W) -> returns (B, T, 1, H*scale, W*scale) [and optional feat_seq].
+        """x_seq: (B, T, 1, H, W) -> returns (B, T_out, 1, H*scale, W*scale) [and optional feat_seq].
 
         flows_to_prev: optional (B, T-1, 2, H_f, W_f) optical flow from frame t to t-1.
         valid_masks: optional (B, T-1, 1, H_f, W_f) forward-backward occlusion validity mask.
         frame_rel_bits: optional (B, T) or (B, T, 1) per-frame relative log packet-size ratio.
+        trim_halo: trim front/back halo frames before upsampling (e.g. T=7 -> T=5 when trim_halo=1).
         """
         b, t, _, h, w = x_seq.shape
         out_h, out_w = int(round(h * self.scale)), int(round(w * self.scale))
@@ -280,46 +282,77 @@ class UpperBoundMultiFrameNet(nn.Module):
         else:
             r_map = frame_rel_bits.to(dtype=x_seq.dtype, device=x_seq.device).view(b, t, 1, 1, 1).expand(b, t, 1, h, w)
 
-        feats = [self.feat_extract(torch.cat([x_seq[:, i], r_map[:, i]], dim=1)) for i in range(t)]
+        c = self.channels
+        xr_flat = torch.cat([x_seq, r_map], dim=2).flatten(0, 1)
+        feats_flat = self.feat_extract(xr_flat)
         if prior is not None:
-            feats = [self.prior_cond(f, prior) for f in feats]
+            gb = self.prior_cond.mlp(prior).view(b, 1, c * 2, 1, 1)
+            feats_seq = feats_flat.view(b, t, c, h, w) * (1.0 + gb[:, :, :c]) + gb[:, :, c:]
+        else:
+            feats_seq = feats_flat.view(b, t, c, h, w)
+        feats = [feats_seq[:, i] for i in range(t)]
+
+        fl_lr: torch.Tensor | None = None
+        mk_lr: torch.Tensor | None = None
+        fl_inv: torch.Tensor | None = None
+        mk_inv: torch.Tensor | None = None
+        if flows_to_prev is not None and t > 1:
+            fl_all = flows_to_prev.flatten(0, 1)
+            if fl_all.shape[-2] != h or fl_all.shape[-1] != w:
+                sx = float(w) / max(1, fl_all.shape[-1])
+                sy = float(h) / max(1, fl_all.shape[-2])
+                fl_rs = F.interpolate(fl_all.float(), size=(h, w), mode="bilinear", align_corners=False)
+                fl_all = torch.stack([fl_rs[:, 0] * sx, fl_rs[:, 1] * sy], dim=1).to(dtype=flows_to_prev.dtype)
+            fl_lr = fl_all.view(b, t - 1, 2, h, w)
+            if valid_masks is not None:
+                mk_all = valid_masks.flatten(0, 1)
+                if mk_all.shape[-2] != h or mk_all.shape[-1] != w:
+                    mk_all = F.interpolate(mk_all.float(), size=(h, w), mode="nearest").to(dtype=valid_masks.dtype)
+                mk_lr = mk_all.view(b, t - 1, 1, h, w)
+            fl_inv_flat, mk_inv_flat = invert_flow_soft_splat(
+                fl_all, mk_lr.flatten(0, 1) if mk_lr is not None else None
+            )
+            fl_inv = fl_inv_flat.view(b, t - 1, 2, h, w)
+            mk_inv = mk_inv_flat.view(b, t - 1, 1, h, w)
 
         bwd_feats: list[torch.Tensor] = [feats[0]] * t
         h_bwd = torch.zeros_like(feats[0])
         for i in range(t - 1, -1, -1):
-            if i < t - 1 and flows_to_prev is not None:
-                fl_step = flows_to_prev[:, i]
-                mk_next = valid_masks[:, i] if valid_masks is not None else None
-                if fl_step.shape[-2] != h or fl_step.shape[-1] != w:
-                    sx = float(w) / max(1, fl_step.shape[-1])
-                    sy = float(h) / max(1, fl_step.shape[-2])
-                    fl_lr = F.interpolate(fl_step.float(), size=(h, w), mode="bilinear", align_corners=False)
-                    fl_step = torch.stack([fl_lr[:, 0] * sx, fl_lr[:, 1] * sy], dim=1).to(dtype=fl_step.dtype)
-                    if mk_next is not None:
-                        mk_next = F.interpolate(mk_next.float(), size=(h, w), mode="nearest").to(dtype=mk_next.dtype)
-                flow_inv, mk_inv = invert_flow_soft_splat(fl_step, mk_next)
-                h_aligned = self._align_hidden(h_bwd, feats[i], flow_inv, mk_inv)
+            if i < t - 1 and fl_inv is not None:
+                mk_i = mk_inv[:, i] if mk_inv is not None else None
+                h_aligned = self._align_hidden(h_bwd, feats[i], fl_inv[:, i], mk_i)
             else:
                 h_aligned = h_bwd
             h_bwd = self.backward_prop(torch.cat([feats[i], h_aligned], dim=1))
             bwd_feats[i] = h_bwd
 
-        outs = []
-        out_feats = []
+        fwd_feats: list[torch.Tensor] = []
         h_fwd = torch.zeros_like(feats[0])
         for i in range(t):
-            if i > 0 and flows_to_prev is not None:
-                mk = valid_masks[:, i - 1] if valid_masks is not None else None
-                h_aligned = self._align_hidden(h_fwd, feats[i], flows_to_prev[:, i - 1], mk)
+            if i > 0 and fl_lr is not None:
+                mk_i = mk_lr[:, i - 1] if mk_lr is not None else None
+                h_aligned = self._align_hidden(h_fwd, feats[i], fl_lr[:, i - 1], mk_i)
             else:
                 h_aligned = h_fwd
             h_fwd = self.forward_prop(torch.cat([feats[i], bwd_feats[i], h_aligned], dim=1))
-            base = F.interpolate(x_seq[:, i], size=(out_h, out_w), mode="bicubic", align_corners=False)
-            outs.append((base + self.up(h_fwd)).clamp(0.0, 1.0))
-            if return_feat:
-                out_feats.append(h_fwd)
+            fwd_feats.append(h_fwd)
 
-        out_seq = torch.stack(outs, dim=1)
+        if trim_halo > 0 and 2 * trim_halo < t:
+            s_idx = slice(trim_halo, t - trim_halo)
+            x_target = x_seq[:, s_idx]
+            fwd_target = fwd_feats[s_idx]
+            bwd_target = bwd_feats[s_idx]
+        else:
+            x_target = x_seq
+            fwd_target = fwd_feats
+            bwd_target = bwd_feats
+        t_out = len(fwd_target)
+
+        x_flat = x_target.reshape(b * t_out, 1, h, w)
+        h_fwd_flat = torch.stack(fwd_target, dim=1).reshape(b * t_out, c, h, w)
+        base_flat = F.interpolate(x_flat, size=(out_h, out_w), mode="bicubic", align_corners=False)
+        out_seq = (base_flat + self.up(h_fwd_flat)).clamp(0.0, 1.0).view(b, t_out, 1, out_h, out_w)
         if return_feat:
-            return out_seq, torch.stack(out_feats, dim=1)
+            fused_feat = 0.5 * (torch.stack(fwd_target, dim=1) + torch.stack(bwd_target, dim=1))
+            return out_seq, fused_feat
         return out_seq

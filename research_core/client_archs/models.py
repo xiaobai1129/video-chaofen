@@ -239,7 +239,20 @@ class SeqECBRepConv2d(nn.Module):
         w, _ = self._compute_equivalent_weight_bias()
         return (w * w).mean()
 
-    def forward(self, x: torch.Tensor, qat_fp16: bool = False) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        qat_fp16: bool = False,
+        precomputed_wb: tuple[torch.Tensor, torch.Tensor] | None = None,
+    ) -> torch.Tensor:
+        if precomputed_wb is not None:
+            w, b = precomputed_wb
+            w = w.to(dtype=x.dtype)
+            b = b.to(dtype=x.dtype)
+            if qat_fp16:
+                w = ste_fp16(w)
+                b = ste_fp16(b)
+            return F.conv2d(x, w, b, padding=1)
         if self.deploy and not qat_fp16 and x.dtype == self.reparam_conv.weight.dtype:
             return self.reparam_conv(x)
         if self.deploy:
@@ -405,7 +418,10 @@ class HyperBasisConv3x3(nn.Module):
     ) -> torch.Tensor:
         y = self.base(x, qat_fp16=qat_fp16)
         if self.num_bases > 0 and alphas is not None and hasattr(self, "basis_weight"):
+            # Idea #356: unit-Frobenius spectral normalization per basis kernel removes the
+            # bilinear scale deadlock between W_basis (std 2e-3) and the prior MLP (0.1*std 1e-2).
             bw = self.basis_weight.to(dtype=x.dtype)
+            bw = bw / (bw.reshape(self.num_bases, -1).norm(dim=1).view(-1, 1, 1, 1, 1) + 1e-6)
             bb = self.basis_bias.to(dtype=x.dtype)
             al = alphas.to(dtype=x.dtype)
             if qat_fp16:
@@ -455,6 +471,8 @@ class HyperBasisConv3x3(nn.Module):
         if self.num_bases > 0 and alphas_1d is not None and hasattr(self, "basis_weight"):
             al = alphas_1d.float().to(w.device)
             bw = self.basis_weight.data.float().to(w.device)
+            # Match training-time unit-Frobenius spectral normalization exactly (Idea #356)
+            bw = bw / (bw.reshape(self.num_bases, -1).norm(dim=1).view(-1, 1, 1, 1, 1) + 1e-6)
             bb = self.basis_bias.data.float().to(w.device)
             for k in range(self.num_bases):
                 w = w + al[k] * _expand_grouped_kernel(bw[k], self.in_ch, self.out_ch, self.basis_groups)
@@ -490,24 +508,36 @@ class V3HyperPriorModulator(nn.Module):
         # Small non-zero init breaks gradient saddle point while keeping initial perturbation tiny
         nn.init.normal_(self.mlp[-1].weight, mean=0.0, std=1e-2)
         nn.init.zeros_(self.mlp[-1].bias)
+        # Idea #358: extra light segment-wise Seam-3DLUT gain head, g_lut(p) = 2*sigmoid(raw)
+        # Initialized to exactly zero -> g_lut = 1.0 (no-op), then learns high-QP deblock strength.
+        self.lut_head = nn.Linear(self.prior_dim, 1)
+        nn.init.zeros_(self.lut_head.weight)
+        nn.init.zeros_(self.lut_head.bias)
 
     def predict_layer_params(
         self,
         prior: torch.Tensor,
     ) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
         mlp_dtype = self.mlp[0].weight.dtype
-        raw = 0.1 * self.mlp(prior.to(dtype=mlp_dtype))
+        raw = self.mlp(prior.to(dtype=mlp_dtype))
         out: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = []
         off = 0
         for ch in self.layer_channels:
-            alphas = raw[:, off : off + self.num_bases]
+            # Idea #356: bounded strong-response tanh map alpha_k in [-0.20, +0.20]
+            alphas = 0.20 * torch.tanh(raw[:, off : off + self.num_bases])
             off += self.num_bases
-            gamma = raw[:, off : off + ch]
+            # Keep FiLM (gamma, beta) on the conservative 0.1 scale for stable early training
+            gamma = 0.1 * raw[:, off : off + ch]
             off += ch
-            beta = raw[:, off : off + ch]
+            beta = 0.1 * raw[:, off : off + ch]
             off += ch
             out.append((alphas, gamma, beta))
         return out
+
+    def predict_lut_gain(self, prior: torch.Tensor) -> torch.Tensor:
+        """Idea #358: per-sample Seam-3DLUT gain g(p) in [0, 2], exactly 1.0 at init."""
+        raw = self.lut_head(prior.to(self.lut_head.weight.dtype)).squeeze(-1)
+        return 2.0 * torch.sigmoid(raw)
 
 
 class Seam3DLUT(nn.Module):
@@ -535,6 +565,7 @@ class Seam3DLUT(nn.Module):
         out_hw: tuple[int, int],
         d4_op: int | torch.Tensor | None = None,
         qat_fp16: bool = False,
+        lut_gain: torch.Tensor | None = None,
     ) -> torch.Tensor:
         b, _, h, w = x.shape
         xp = F.pad(x, (1, 1, 1, 1), mode="replicate")
@@ -567,17 +598,26 @@ class Seam3DLUT(nn.Module):
             mask_full = sm_all[(d4_op.long() & 7)].repeat(1, 1, rep_h, rep_w)[:, :, :h, :w]
 
         delta_lr = 0.5 * (lut_h + lut_v) * mask_full
+        if lut_gain is not None:
+            # Idea #358: prior-gated strength; deployment bakes g(p) into seam_mask on CPU.
+            delta_lr = delta_lr * lut_gain.to(dtype=delta_lr.dtype).view(-1, 1, 1, 1)
         return F.interpolate(delta_lr, size=out_hw, mode="bilinear", align_corners=False)
 
 
 class QPAdaptiveTrustClamp(nn.Module):
-    """QP-adaptive local neighborhood soft trust-region anti-ringing envelope clamp (Idea #304)."""
+    """QP-adaptive local neighborhood soft trust-region anti-ringing envelope clamp (Idea #304, #359)."""
 
-    def __init__(self, use_prior: bool = True):
+    def __init__(self, use_prior: bool = True, prior_dim: int = V3_PRIOR_DIM):
         super().__init__()
         self.use_prior = bool(use_prior)
         # delta(p) ~ 0.012 at CRF22, ~0.006 on screen, ~0.042 at CRF38
         self.theta = nn.Parameter(torch.tensor([-5.5, -5.0, 1.0], dtype=torch.float32))
+        # Idea #359.1: lightweight 7D prior -> delta(p) head in [0.004, 0.080], unlocked fast LR group.
+        if self.use_prior:
+            self.delta_head = nn.Linear(int(prior_dim), 1)
+            nn.init.zeros_(self.delta_head.weight)
+            with torch.no_grad():
+                self.delta_head.bias.fill_(-2.2)  # sigmoid(-2.2) ~ 0.10 -> delta ~ 0.0116
         self.register_buffer("baked_delta", torch.tensor(-1.0, dtype=torch.float32))
         self.is_baked = False
 
@@ -605,6 +645,11 @@ class QPAdaptiveTrustClamp(nn.Module):
     def compute_delta(self, prior: torch.Tensor | None, dtype: torch.dtype, device: torch.device) -> torch.Tensor:
         if self.is_baked:
             return self.baked_delta.to(device=device, dtype=dtype).view(1, 1, 1, 1)
+        if self.use_prior and prior is not None and hasattr(self, "delta_head"):
+            # Idea #359: full 7D (QP, codec, live/VOD, bpp, rd_complexity, screen, has_prior) delta map
+            raw = self.delta_head(prior.to(device=device, dtype=self.delta_head.weight.dtype)).squeeze(-1).float()
+            delta = 0.004 + 0.076 * torch.sigmoid(raw)
+            return delta.to(dtype=dtype).view(-1, 1, 1, 1)
         th = self.theta.float().to(device)
         d0 = F.softplus(th[0])
         d1 = F.softplus(th[1])
@@ -731,11 +776,17 @@ class ClientSRNet(nn.Module):
                 self.shuffle_factor = 2
                 stem_ch, mid_ch, num_body, out_ch = 20, 48, 4, 4
                 self.hg_has_up = True
+                self.hg_has_hr_skip = False
             elif abs(self.scale - 1.5) < 1e-4:
                 self.unshuffle_factor = 1
                 self.shuffle_factor = 3
-                stem_ch, mid_ch, num_body, out_ch = 16, 48, 3, 9
+                # Idea #357: stem_ch=16 -> hg_unshuffle(s2) is exactly (B,64,H/2,W/2), 1:1 aligned
+                # with the mid_ch=64 hourglass trunk so the 720p full-res shallow features can be
+                # added back losslessly (0-parameter highway) instead of being thrown away.
+                stem_ch, mid_ch, num_body, out_ch = 16, 64, 3, 9
                 self.hg_has_up = False
+                self.hg_has_hr_skip = True
+                self.skip_hr = nn.Parameter(torch.tensor(0.25))
             else:
                 raise ValueError(f"Unsupported scale {scale}; expected 2.0 or 1.5")
 
@@ -780,7 +831,7 @@ class ClientSRNet(nn.Module):
 
             self.shuffle = nn.PixelShuffle(self.shuffle_factor)
             self.prior_mod = V3HyperPriorModulator(layer_ch, prior_dim=V3_PRIOR_DIM, num_bases=4) if self.use_prior else None
-            self.trust_clamp = QPAdaptiveTrustClamp(use_prior=self.use_prior)
+            self.trust_clamp = QPAdaptiveTrustClamp(use_prior=self.use_prior, prior_dim=self.prior_dim)
             self.seam_lut = None
             return
 
@@ -889,7 +940,7 @@ class ClientSRNet(nn.Module):
         layer_ch = [channels] * (1 + num_body) + [out_ch]
         self.prior_mod = V3HyperPriorModulator(layer_ch, prior_dim=V3_PRIOR_DIM, num_bases=4) if self.use_prior else None
         self.seam_lut = Seam3DLUT(grid_size=17, seam_period=8) if self.tier in ("L", "S") else None
-        self.trust_clamp = QPAdaptiveTrustClamp(use_prior=self.use_prior)
+        self.trust_clamp = QPAdaptiveTrustClamp(use_prior=self.use_prior, prior_dim=self.prior_dim)
 
     def _tiled_phase_bias(self, h: int, w: int, d4_op: int | torch.Tensor | None = None, batch_size: int = 1, qat_fp16: bool = False) -> torch.Tensor:
         pb = ste_fp16(self.phase_bias) if qat_fp16 else self.phase_bias
@@ -1003,6 +1054,12 @@ class ClientSRNet(nn.Module):
                 f_ref = self._prelu_qat(self.act_refine, self.refine(f_hi, *_lp(p_off + 1), qat_fp16=qat_fp16), qat_fp16)
                 res = self.shuffle(self.tail(f_ref, *_lp(p_off + 2), qat_fp16=qat_fp16))
             else:
+                if getattr(self, "hg_has_hr_skip", False):
+                    # Idea #357: lossless 720p shallow-feature highway, reuses op_span_combine at deploy.
+                    sh = ste_fp16(self.skip_hr) if qat_fp16 else self.skip_hr
+                    feat = feat + sh.to(feat.dtype) * self.hg_unshuffle(s2)
+                    if qat_fp16:
+                        feat = ste_fp16(feat)
                 res = self.shuffle(self.tail(feat, *_lp(p_off), qat_fp16=qat_fp16))
         else:
             def _lp(i: int):
@@ -1028,7 +1085,12 @@ class ClientSRNet(nn.Module):
             bottleneck_feat = feat
             res = self.shuffle(self.tail(feat, *_lp(1 + len(self.body)), qat_fp16=qat_fp16))
             if self.seam_lut is not None:
-                res = res + self.seam_lut(x, (out_h, out_w), d4_op=d4_op, qat_fp16=qat_fp16)
+                lut_gain = (
+                    self.prior_mod.predict_lut_gain(prior)
+                    if (self.prior_mod is not None and prior is not None)
+                    else None
+                )
+                res = res + self.seam_lut(x, (out_h, out_w), d4_op=d4_op, qat_fp16=qat_fp16, lut_gain=lut_gain)
 
         y_raw = base + res
         out = self.trust_clamp(y_raw, x, prior=prior, qat_fp16=qat_fp16)
@@ -1052,6 +1114,22 @@ class ClientSRNet(nn.Module):
         if self.arch_version != "v3" or not self.use_prior:
             return torch.zeros((), device=next(self.parameters()).device)
         losses = [ly.basis_orthogonality_loss() for ly in self._all_v3_hyper_layers() if ly.num_bases >= 2]
+        if not losses:
+            return torch.zeros((), device=next(self.parameters()).device)
+        return sum(losses) / len(losses)
+
+    def basis_diversity_loss(
+        self, layer_params: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] | None
+    ) -> torch.Tensor:
+        """In-batch cross-prior variance floor on alpha_k(p) to stop basis collapse (Idea #356.3)."""
+        if self.arch_version != "v3" or not self.use_prior or layer_params is None:
+            return torch.zeros((), device=next(self.parameters()).device)
+        losses = []
+        for alphas, _, _ in layer_params:
+            if alphas.shape[0] < 2 or alphas.shape[1] < 2:
+                continue
+            var = alphas.float().var(dim=0)
+            losses.append(F.relu(0.02 - var).mean())
         if not losses:
             return torch.zeros((), device=next(self.parameters()).device)
         return sum(losses) / len(losses)
@@ -1116,6 +1194,10 @@ class ClientSRNet(nn.Module):
             layer_params = baked.prior_mod.predict_layer_params(pr_in)
             for ly, (al, ga, bt) in zip(layers, layer_params):
                 ly.bake_with_params(al[0], ga[0], bt[0])
+            # Idea #358: bake g_lut(p) into the static 8x8 seam mask (0 shader changes, +2 B blob)
+            if baked.seam_lut is not None:
+                g = baked.prior_mod.predict_lut_gain(pr_in)
+                baked.seam_lut.seam_mask.data.mul_(g.mean().to(baked.seam_lut.seam_mask.dtype).view(1))
             baked.prior_mod = None
         else:
             for ly in layers:
@@ -1127,22 +1209,32 @@ class ClientSRNet(nn.Module):
     @torch.no_grad()
     def forward_baked_fp16(self, x: torch.Tensor, prior: torch.Tensor | None = None) -> torch.Tensor:
         """Exact mobile-shader simulation: fold + segment-bake + IEEE-754 float16 inference (Idea #319)."""
+        out, _ = self.forward_baked_fp16_feat(x, prior)
+        return out
+
+    @torch.no_grad()
+    def forward_baked_fp16_feat(
+        self, x: torch.Tensor, prior: torch.Tensor | None = None
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Idea #364.2: baked-FP16 deploy-regime forward that ALSO returns the bottleneck luma feature."""
         if self.arch_version not in ("v2", "v3"):
-            return self(x.half(), prior.half() if prior is not None else None).float()
+            y = self(x.half(), prior.half() if prior is not None else None)
+            return y.float(), torch.zeros((), device=x.device)
         if prior is None or not self.use_prior:
             baked = self.bake_segment_prior(None).half() if self.arch_version == "v3" else copy.deepcopy(self).eval()
             if self.arch_version == "v2":
                 baked.switch_to_deploy()
                 baked = baked.half()
-            return baked(x.half(), None).float()
+            out, feat = baked(x.half(), None, return_feat=True)
+            return out.float(), feat.float()
 
-        # Group batch samples by unique prior vector so each stream is baked once
         b = x.shape[0]
         out = torch.empty(
             (b, 1, int(round(x.shape[-2] * self.scale)), int(round(x.shape[-1] * self.scale))),
             dtype=torch.float32,
             device=x.device,
         )
+        feat_out: torch.Tensor | None = None
         pr_cpu = prior.detach().cpu()
         groups: dict[tuple[float, ...], list[int]] = {}
         for i in range(b):
@@ -1151,8 +1243,14 @@ class ClientSRNet(nn.Module):
         for idxs in groups.values():
             baked = self.bake_segment_prior(prior[idxs[0]]).half()
             idx_t = torch.tensor(idxs, dtype=torch.long, device=x.device)
-            out[idx_t] = baked(x[idx_t].half(), None).float()
-        return out
+            o, f = baked(x[idx_t].half(), None, return_feat=True)
+            out[idx_t] = o.float()
+            if feat_out is None:
+                feat_out = torch.empty(
+                    (b, f.shape[1], f.shape[2], f.shape[3]), dtype=torch.float32, device=x.device
+                )
+            feat_out[idx_t] = f.float()
+        return out, feat_out if feat_out is not None else torch.zeros((), device=x.device)
 
 
 def build_client_model(

@@ -159,7 +159,7 @@ def main() -> None:
         raise RuntimeError(f"Insufficient color YUV420 pairs found (train={len(train_recs)}, val={len(val_recs)})")
 
     # Pre-extract frozen luma features + color UV tensors for fast training
-    def _build_cache(recs: list[dict[str, Any]]) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+    def _build_cache(recs: list[dict[str, Any]]) -> list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]:
         gt_uv_cache: dict[str, torch.Tensor] = {}
         items = []
         for r in recs:
@@ -179,10 +179,11 @@ def main() -> None:
                 for i in range(0, nf, 10):
                     yb = y_lr_t[i : i + 10].to(device)
                     pb = pr_t.unsqueeze(0).expand(yb.shape[0], -1).to(device) if pr_t is not None else None
-                    _, yf = luma_net(yb, pb, return_feat=True)
-                    feats.append(yf.cpu())
+                    # Idea #364.2: extract features in the true fold+bake FP16 deploy regime
+                    _, yf = luma_net.forward_baked_fp16_feat(yb, pb)
+                    feats.append(yf.cpu().to(torch.float16))
             y_feat_t = torch.cat(feats, dim=0)
-            items.append((uv_lr_t, y_feat_t, uv_gt_t))
+            items.append((uv_lr_t, y_feat_t, uv_gt_t, y_lr_t.to(torch.float16)))
         return items
 
     t0 = time.time()
@@ -197,9 +198,9 @@ def main() -> None:
         chroma_head.eval()
         u_sr, v_sr, u_bi, v_bi = [], [], [], []
         with torch.no_grad():
-            for uv_lr, yf, uv_gt in val_items:
+            for uv_lr, yf, uv_gt, _y_lr in val_items:
                 uv_lr_d = uv_lr.to(device)
-                yf_d = yf.to(device)
+                yf_d = yf.to(device).float()
                 out_uv = chroma_head(uv_lr_d, yf_d).cpu()
                 bi_uv = F.interpolate(uv_lr, size=uv_gt.shape[-2:], mode="bicubic", align_corners=False).clamp(0.0, 1.0)
                 for k in range(len(uv_gt)):
@@ -219,9 +220,9 @@ def main() -> None:
 
     # Build frame-level index
     frame_pairs = []
-    for uv_lr, yf, uv_gt in train_items:
+    for uv_lr, yf, uv_gt, y_lr in train_items:
         for fi in range(len(uv_lr)):
-            frame_pairs.append((uv_lr[fi], yf[fi], uv_gt[fi]))
+            frame_pairs.append((uv_lr[fi], yf[fi], uv_gt[fi], y_lr[fi]))
 
     best_uv_psnr = -1.0
     best_metrics: dict[str, float] = {}
@@ -237,8 +238,9 @@ def main() -> None:
         for s_off in range(0, len(frame_pairs), args.batch_size):
             batch = frame_pairs[s_off : s_off + args.batch_size]
             uv_b = torch.stack([x[0] for x in batch], dim=0).to(device)
-            yf_b = torch.stack([x[1] for x in batch], dim=0).to(device)
+            yf_b = torch.stack([x[1] for x in batch], dim=0).to(device).float()
             gt_b = torch.stack([x[2] for x in batch], dim=0).to(device)
+            y_lr_b = torch.stack([x[3] for x in batch], dim=0).to(device).float()
             # Crop 128x128 UV patch for speed & memory efficiency
             _, _, uh, uw = uv_b.shape
             if uh > 144 and uw > 144:
@@ -249,10 +251,19 @@ def main() -> None:
                 uv_b = uv_b[:, :, cy : cy + 128, cx : cx + 128]
                 yf_b = yf_b[:, :, cy : cy + 128, cx : cx + 128]
                 gt_b = gt_b[:, :, hy : hy + h_out, hx : hx + h_out]
+                y_lr_b = y_lr_b[:, :, cy : cy + 128, cx : cx + 128]
+
+            # Idea #364.3: luma-edge-guided chroma anti-bleed weight (mean-normalized)
+            y_up = F.interpolate(y_lr_b, size=gt_b.shape[-2:], mode="bicubic", align_corners=False)
+            gx = 0.5 * (F.pad(y_up, (1, 1, 0, 0), mode="replicate")[:, :, :, 2:] - F.pad(y_up, (1, 1, 0, 0), mode="replicate")[:, :, :, :-2])
+            gy = 0.5 * (F.pad(y_up, (0, 0, 1, 1), mode="replicate")[:, :, 2:] - F.pad(y_up, (0, 0, 1, 1), mode="replicate")[:, :, :-2])
+            g_mag = torch.sqrt(gx * gx + gy * gy + 1e-8)
+            w_bleed = (0.65 + 0.70 * g_mag / (g_mag.mean(dim=(-2, -1), keepdim=True) + 1e-4)).clamp(0.65, 2.20)
+            w_bleed = w_bleed / w_bleed.mean(dim=(-2, -1), keepdim=True).clamp(min=1e-4)
 
             optimizer.zero_grad(set_to_none=True)
             pred = chroma_head(uv_b, yf_b)
-            loss = l_char(pred, gt_b) + 0.10 * l_edge(pred, gt_b)
+            loss = l_char(pred, gt_b, spatial_weight=w_bleed) + 0.10 * l_edge(pred, gt_b)
             loss.backward()
             optimizer.step()
             ep_loss += float(loss.item())

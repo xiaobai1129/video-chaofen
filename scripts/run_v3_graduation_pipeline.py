@@ -133,6 +133,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Orchestrate V3 7-stage pipeline (pilot or formal)")
     parser.add_argument("--mode", default="pilot", choices=["pilot", "formal"])
     parser.add_argument("--from-stage", type=int, default=1, help="Start from stage 1..7")
+    parser.add_argument(
+        "--teacher-tta",
+        action="store_true",
+        help="Enable 2x hflip self-ensemble teacher in Phase B/C (Idea #363; costs ~1.6x teacher time)",
+    )
+    parser.add_argument(
+        "--run-final-blind-test",
+        action="store_true",
+        help="Idea #368: run Stage 7d Test-split blind evaluation ONLY after Val SOTA + checkpoint SHA256 freeze",
+    )
     args = parser.parse_args()
 
     is_pilot = args.mode == "pilot"
@@ -209,10 +219,10 @@ def main() -> None:
                 py, "-u", "research_core/train_multi_client_gpu.py",
                 "--res", res,
                 "--arch-version", "v3",
-                "--epochs", "4" if is_pilot else "108",
-                "--qat-epochs", "2" if is_pilot else "10",
+                "--epochs", "4" if is_pilot else "60",
+                "--qat-epochs", "2" if is_pilot else "6",
                 "--batch-size", "32" if is_pilot else "192",
-                "--p-micro-batch", "16" if is_pilot else "96",
+                "--p-micro-batch", "16" if is_pilot else "48",
                 "--lr-patch", "192",
                 "--samples-per-epoch", "64" if is_pilot else "17856",
                 "--teacher-ckpt", str(teacher_ckpt),
@@ -225,6 +235,8 @@ def main() -> None:
                 "--save-every-sec", "120",
                 "--resume",
             ]
+            if args.teacher_tta and not is_pilot:
+                cmd3.append("--teacher-tta")
             if is_pilot:
                 cmd3.extend(["--pilot-max-streams", "48", "--no-gdrive-sync"])
             else:
@@ -243,10 +255,10 @@ def main() -> None:
                 py, "-u", "research_core/train_chroma_head.py",
                 "--luma-ckpt", str(s_ckpt),
                 "--res", res,
-                "--epochs", "2" if is_pilot else "15",
-                "--max-frames", "10" if is_pilot else "20",
-                "--max-train-streams", "4" if is_pilot else "24",
-                "--max-val-streams", "2" if is_pilot else "8",
+                "--epochs", "2" if is_pilot else "25",
+                "--max-frames", "10" if is_pilot else "12",
+                "--max-train-streams", "4" if is_pilot else "120",
+                "--max-val-streams", "2" if is_pilot else "32",
                 "--ckpt-dir", str(ckpt_dir),
                 "--shader-dir", str(shd_dir),
                 "--report-out", str(rep_dir / f"chroma_{res}_summary.json"),
@@ -367,7 +379,7 @@ def main() -> None:
             pass
         _run(cmd7c, "Stage 7c: 3-Bucket x L/S/P ABR Traffic Simulation")
 
-        for test_res in ("720p", "540p"):
+        for test_res in (("720p", "540p") if args.run_final_blind_test else ()):
             cmd7d = [
                 py, "-u", "scripts/eval_protocol/eval_models_bdrate_and_badcases.py",
                 "--ckpt-dir", str(ckpt_dir),
@@ -380,6 +392,12 @@ def main() -> None:
             if is_pilot:
                 cmd7d.extend(["--max-streams", "8"])
             _run(cmd7d, f"Stage 7d: Blind Test-Split ({test_res}) V3 Evaluation (UVG)")
+        if not is_pilot:
+            print(
+                "[Stage 7d] Test-split blind eval locked (Idea #368). "
+                "Pass --run-final-blind-test only after freezing checkpoint SHA256.",
+                flush=True,
+            )
         if not is_pilot:
             _git_commit_and_sync(
                 ["reports/v3"],

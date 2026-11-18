@@ -69,7 +69,7 @@ def encode_stream_prior_5d(s: dict[str, Any], drop: bool = False) -> list[float]
 
 
 def encode_stream_prior_7d(s: dict[str, Any], drop: bool = False) -> list[float]:
-    """Build 7D RD-complexity-decoupled segment prior (Idea #303):
+    """Build 7D RD-complexity-decoupled segment prior (Idea #303, #359.2):
     [qp_norm, codec_id, is_live_vbv, log_bpp_norm, rd_complexity, is_screen_content, has_prior].
     """
     log_bpp_norm = _log_bpp_norm(s)
@@ -78,7 +78,14 @@ def encode_stream_prior_7d(s: dict[str, Any], drop: bool = False) -> list[float]
     qp_norm = float(s.get("segment_qp_mean", 26.0)) / 51.0
     codec_id = float(s.get("codec_id", 0))
     is_live_vbv = 1.0 if s.get("mode") == "live" else 0.0
-    rd_complexity = float(min(1.0, max(-1.0, log_bpp_norm + 1.8 * qp_norm - 1.1)))
+    w = max(1, int(s.get("width", 960)))
+    h = max(1, int(s.get("height", 540)))
+    fps = max(1.0, float(s.get("native_fps", 30.0)))
+    kbps = max(1.0, float(s.get("es_bitrate_kbps", 800.0)))
+    res_scale = ((w * h) / (960.0 * 540.0)) ** 0.28
+    bpp_cal = (kbps * 1000.0) / (w * h * fps) * res_scale
+    log_bpp_cal = float(min(1.0, max(0.0, (math.log10(max(bpp_cal, 1e-4)) + 2.5) / 2.0)))
+    rd_complexity = float(min(1.0, max(-1.0, log_bpp_cal + 1.8 * qp_norm - 1.1 - 0.06 * codec_id)))
     is_screen = 1.0 if bool(s.get("is_screen_content", False)) else 0.0
     return [qp_norm, codec_id, is_live_vbv, log_bpp_norm, rd_complexity, is_screen, 1.0]
 
