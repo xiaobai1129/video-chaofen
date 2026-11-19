@@ -224,8 +224,8 @@ def main() -> None:
                 py, "-u", "research_core/train_multi_client_gpu.py",
                 "--res", res,
                 "--arch-version", "v3",
-                "--epochs", "4" if is_pilot else "60",
-                "--qat-epochs", "2" if is_pilot else "6",
+                "--epochs", "4" if is_pilot else "120",
+                "--qat-epochs", "2" if is_pilot else "12",
                 "--batch-size", "32" if is_pilot else "192",
                 "--p-micro-batch", "16" if is_pilot else "96",
                 "--lr-patch", "192",
@@ -240,6 +240,8 @@ def main() -> None:
                 "--save-every-sec", "120",
                 "--resume",
             ]
+            if not is_pilot:
+                cmd3.extend(["--phase-b-start", "37", "--phase-c-start", "99"])
             use_teacher_tta = (not is_pilot and not args.no_teacher_tta) or args.teacher_tta
             if use_teacher_tta and not is_pilot:
                 cmd3.extend(["--teacher-tta", "--teacher-tta-prob", "0.50"])

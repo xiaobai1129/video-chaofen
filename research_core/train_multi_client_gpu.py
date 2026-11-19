@@ -1710,7 +1710,19 @@ def main() -> None:
                 slot.scheduler.load_state_dict(state["scheduler"])
                 slot.phase_c_restarted = bool(state.get("phase_c_restarted", False))
                 if (not slot.phase_c_restarted) and getattr(slot.scheduler, "T_max", args.epochs) != args.epochs:
+                    old_tmax = getattr(slot.scheduler, "T_max", None)
+                    old_lr0 = slot.optimizer.param_groups[0]["lr"]
                     slot.scheduler.T_max = args.epochs
+                    if hasattr(slot.scheduler, "_get_closed_form_lr"):
+                        new_lrs = slot.scheduler._get_closed_form_lr()
+                        for pg, new_lr in zip(slot.optimizer.param_groups, new_lrs):
+                            pg["lr"] = float(new_lr)
+                        slot.scheduler._last_lr = [pg["lr"] for pg in slot.optimizer.param_groups]
+                    print(
+                        f"[Resume-LR-Resync] {slot.tag}: T_max {old_tmax} -> {args.epochs} "
+                        f"(last_epoch={slot.scheduler.last_epoch}, lr0 {old_lr0:.6e} -> {slot.optimizer.param_groups[0]['lr']:.6e})",
+                        flush=True,
+                    )
                 slot.best_psnr = float(state.get("best_psnr", -1.0))
                 slot.best_utility = float(state.get("best_utility", -1e9))
                 slot.best_qat_utility = float(state.get("best_qat_utility", -1e9))
@@ -2209,6 +2221,8 @@ def main() -> None:
                         }
                         if stu.proj_loss is not None:
                             mid_payload["proj_loss"] = _unwrap_mod(stu.proj_loss).state_dict()
+                        if use_qat and stu.qat_pool:
+                            mid_payload["qat_pool"] = stu.qat_pool[:3]
                         atomic_torch_save(mid_payload, stu.latest_ckpt)
                         mid_sync.append(_rel_to_project(stu.latest_ckpt))
                     _safe_sync_gdrive(mid_sync, enabled=sync_enabled)

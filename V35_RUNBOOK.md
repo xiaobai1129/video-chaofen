@@ -11,7 +11,7 @@
 | Stage 1 | 跳过（复用云盘 `v3_supplement.tar` / `manifests/v3_supplement_streams.jsonl`，4180 流） | 完整 |
 | Stage 2 | 跳过（`ub_540p_best.pt` Ep45 / `ub_720p_best.pt` Ep45 已完成） | 完整 |
 | Stage 3 | 540p ×2 与 720p ×1.5，5 学生（L/S/P × prior/noprior） | `--compile`，T=7 教师中心 5 帧蒸馏，50% 概率 Phase B/C TTA |
-| **Stage 3 轮数** | **60 epochs / 分辨率**（A 1–17，B 18–48，C 49–60；QAT 55–60，6 轮） | `L=192/S=192/P=96` + `precomputed_base/wb` + 编译损失与 `proj_loss`；540p Ph-A ~4.8s/step、Ph-B/C(50% TTA) ~5.8s/step，720p ~4.1–4.9s/step；双分辨率 + Stage 4–7 全流程 ~16.5h，可在 24h 单实例（剩余 ~21h）内留足 ~4.5h 余量完赛，同时保留全部 `#351–#368` 特性 |
+| **Stage 3 轮数** | **120 epochs / 分辨率**（A 1–36，B 37–98，C 99–120；QAT 109–120，12 轮） | 严格对齐 `idea3.5.md` #362 黄金比例；`L=192/S=192/P=96` + `precomputed_base/wb` + 编译损失与 `proj_loss`；540p Ph-A ~4.8s/step、Ph-B/C(50% TTA) ~5.8s/step，720p ~4.1–4.9s/step；双分辨率 + Stage 4–7 全流程 ~30–34h，每 25 步/120s 原子写盘并同步 GDrive，支持跨实例通过 `resume_on_new_instance.sh` 无缝断点续训 |
 | Stage 4 | 全彩 ChromaHead：25 轮，120 训练流 / 32 验证流，baked-FP16 特征，亮度边缘引导防渗色 | 读取真 4:2:0 全彩流（排除灰度 compact/supplement），UI 流 2× 过采样 + `0.08` 抗渗色约束 |
 | Stage 5 | 10 模型 fold + bake + FP16/INT8 pack | 预检通过（FP32 FMA mean<1e-6 / max<5e-5），720p Client-P blob 395.68KB < 420KB |
 | Stage 6 | GLES 3.2 验证 + 双群体共享配方（12 线程并行 `aq-mode=2` 网格）+ 热片 Sidecar（336B/2s） | 6 个 V3 打包模型 GLES 3.2 验证全通过（72.28–76.27 dB，含 `720p Client-P = 72.94 dB`） |
@@ -30,7 +30,7 @@
 - #359 7D 全维 `trust_clamp` 小头 `delta∈[0.004,0.08]` + 独立 5× LR 快速组；双分辨率校准 `rd_complexity`。
 - #360 两级 Haar 小波 + Teacher Advantage Gate。
 - #361 空间纹理焦距加权 + Live/VOD 双模时域权重。
-- #362 60 轮三阶段（防模糊 Phase C：L2+VIF+hinge+0.10 小波+0.03 FFT）+ 2 轮坐标上升 Model Soup（32/64 真 VMAF）。
+- #362 120 轮黄金三阶段（A 1–36，B 37–98，C 99–120，QAT 109–120；防模糊 Phase C：L2+VIF+hinge+0.10 小波+0.03 FFT）+ 2 轮坐标上升 Model Soup（32/64 真 VMAF）。
 - #363 教师 2× 水平翻转 TTA（`--teacher-tta --teacher-tta-prob 0.50`），正式模式 Phase B/C 默认开启，可用 `--no-teacher-tta` 关闭。
 - #364 ChromaHead baked-FP16 特征 + `0.08` 亮度边缘防渗色 + 真 4:2:0 彩流分层采样 + UI 流 2× 过采样。
 - #365 12 线程并行 `aq-mode=2` 严格网格搜索（`gpu_lock` + 确定性 CRF 排序）+ 4 clip `legacy<=0` 门控。
