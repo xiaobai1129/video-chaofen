@@ -379,11 +379,11 @@ PY
         shopt -u nullglob
     fi
 
-    # 4. Restore checkpoints, logs, outputs
+    # 4. Restore checkpoints, logs, outputs (exclude *.enabled flags so keepalive never auto-launches before reconcile)
     echo "[4/6] 恢复模型权重、日志与输出..."
     for subdir in checkpoints logs outputs; do
         if [ -d "${GDRIVE_ROOT}/${subdir}" ]; then
-            rsync -a --update --exclude='*.tmp*' --exclude='*.pid' \
+            rsync -a --update --exclude='*.tmp*' --exclude='*.pid' --exclude='*.enabled' \
                 "${GDRIVE_ROOT}/${subdir}/" "${LOCAL_ROOT}/${subdir}/" 2>/dev/null || true
         fi
     done

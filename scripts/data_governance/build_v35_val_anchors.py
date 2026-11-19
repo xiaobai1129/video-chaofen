@@ -28,14 +28,14 @@ ANCHOR_SPECS: list[tuple[int, tuple[str, ...], tuple[str, ...]]] = [
 ]
 
 
-def _resolve_src_y4m(file_path_str: str) -> Path:
+def _resolve_src_y4m(file_path_str: str) -> Path | None:
     p = Path(file_path_str)
     if p.is_file():
         return p
     gd = GDRIVE_RAW_Y4M / p.name
     if gd.is_file():
         return gd
-    raise FileNotFoundError(f"Source raw video not found locally or on GDrive: {file_path_str} / {gd}")
+    return None
 
 
 def _write_meta_atomic(meta_path: Path, payload: dict[str, Any]) -> None:
@@ -60,9 +60,16 @@ def build_anchors(
 
     jobs: list[dict[str, Any]] = []
     skipped_ready = 0
+    skipped_missing_src: list[str] = []
     for item in items:
         cid = str(item["source_content_id"])
         src_p = _resolve_src_y4m(str(item["file_path"]))
+        if src_p is None:
+            if split == "val":
+                raise FileNotFoundError(f"Val raw video missing locally and on GDrive: {item['file_path']}")
+            skipped_missing_src.append(cid)
+            print(f"[AnchorBuild][WARN] Skipping {cid}: raw source not found ({item['file_path']})", flush=True)
+            continue
         for crf, res_list, modes in ANCHOR_SPECS:
             for res_label in res_list:
                 for codec in ("libx264", "libx265"):

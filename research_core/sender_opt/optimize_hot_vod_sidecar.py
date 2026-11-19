@@ -186,6 +186,7 @@ def _forward_v3_with_sidecar(
     prior: torch.Tensor | None,
     delta_seg: torch.Tensor | None = None,
     seam_gain: torch.Tensor | None = None,
+    base_lut_gain: torch.Tensor | None = None,
 ) -> torch.Tensor:
     out_h = int(round(x.shape[-2] * model.scale))
     out_w = int(round(x.shape[-1] * model.scale))
@@ -226,6 +227,8 @@ def _forward_v3_with_sidecar(
             f_ref = model.act_refine(model.refine(f_hi, *_lp(p_off + 1)))
             res = model.shuffle(model.tail(f_ref, *_lp(p_off + 2)))
         else:
+            if getattr(model, "hg_has_hr_skip", False):
+                feat = feat + model.skip_hr.to(feat.dtype) * model.hg_unshuffle(s2)
             res = model.shuffle(model.tail(feat, *_lp(p_off)))
     else:
         f_h = model.head(model.unshuffle(x), *_lp(0))
@@ -241,7 +244,7 @@ def _forward_v3_with_sidecar(
         feat = feat + model.skip_alpha * f_head + model.skip_beta * f_mid
         res = model.shuffle(model.tail(feat, *_lp(1 + len(model.body))))
         if model.seam_lut is not None:
-            seam = model.seam_lut(x, (out_h, out_w))
+            seam = model.seam_lut(x, (out_h, out_w), lut_gain=base_lut_gain)
             if seam_gain is not None:
                 seam = seam * seam_gain.reshape(1, 1, 1, 1)
             res = res + seam
@@ -302,6 +305,11 @@ def optimize_segment_sidecar(
     layers = model._all_v3_hyper_layers()
     with torch.no_grad():
         base_lp = model.prior_mod.predict_layer_params(prior[:1]) if (model.prior_mod is not None and prior is not None) else None
+        base_lut_gain = (
+            model.prior_mod.predict_lut_gain(prior[:1])
+            if (model.seam_lut is not None and model.prior_mod is not None and prior is not None)
+            else None
+        )
 
     # Compact scalar alpha residuals + grouped gamma/beta residuals.
     raw_al = [nn.Parameter(torch.zeros(max(1, ly.num_bases), device=device)) for ly in layers]
@@ -364,10 +372,12 @@ def optimize_segment_sidecar(
             prior[:1] if prior is not None else None,
             delta_seg=delta_seg,
             seam_gain=seam_gain,
+            base_lut_gain=base_lut_gain,
         )
         tgt = gt_t[idx]
         charbonnier = torch.sqrt((pred - tgt) ** 2 + 1e-6).mean()
-        vif_neg = vif_fn(pred, target_ctx=tuple(t[idx] for t in vif_ctx))
+        vif_sub = [tuple(x[idx] for x in scale_tup) for scale_tup in vif_ctx]
+        vif_neg = vif_fn(pred, target_ctx=vif_sub)
         anti_halo = halo_fn(pred, target_ctx=tuple(t[idx] for t in halo_ctx))
         loss = (
             float(charbonnier_weight) * charbonnier

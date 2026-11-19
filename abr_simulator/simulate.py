@@ -191,7 +191,10 @@ def _choose_robust_mpc(
     if vmaf_cap is not None:
         satisfactory = [r for r in ladder if _meets_cap(r, vmaf_cap)]
         if satisfactory:
-            pool = satisfactory
+            # Cap the top of the ladder at the cheapest rung meeting vmaf_cap,
+            # while keeping lower rungs available so MPC can avoid rebuffering during dips.
+            cap_bitrate = min(r.bitrate_kbps for r in satisfactory)
+            pool = [r for r in ladder if r.bitrate_kbps <= cap_bitrate + 1e-6]
 
     n_trace = len(trace_kbps)
     horizon = max(1, int(horizon))

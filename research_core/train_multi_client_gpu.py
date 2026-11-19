@@ -1152,7 +1152,8 @@ def compute_baseline_val_metrics_once(
         fs_seq = torch.stack(preds_fsr, dim=1)
         la_seq = torch.stack(preds_lanc, dim=1)
         for bi in range(b):
-            if (start + bi) % 4 == 0:
+            # Match evaluate_students_gpu stratified 32/64 libvmaf subset (Idea #362.2)
+            if (start + bi) % 2 == 0:
                 gt_st = (gt[bi, :, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype("uint8")
                 fs_st = (fs_seq[bi, :, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype("uint8")
                 la_st = (la_seq[bi, :, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype("uint8")
@@ -1404,8 +1405,6 @@ def apply_v3_qat_model_soup(
                 best_w[tag] = w
 
     # 2 rounds of coordinate ascent, fine-grained +-0.10 / +-0.25 moves on the simplex
-    _set_weights((1.0, 0.0, 0.0, 0.0))
-    cur_u = _score(compute_vmaf=False)
     for _ in range(2):
         for coord in range(4):
             for delta in (0.25, 0.10, -0.10, -0.25):
@@ -1718,6 +1717,8 @@ def main() -> None:
                 slot.qat_forked = bool(state.get("qat_forked", False))
                 slot.global_step = int(state.get("global_step", 0))
                 slot.qat_step = int(state.get("qat_step", 0))
+                if state.get("qat_pool"):
+                    slot.qat_pool = list(state["qat_pool"])
                 if state.get("epoch_completed", True):
                     slot.start_epoch = int(state["epoch"]) + 1
                     slot.resume_step_in_epoch = 0
@@ -1972,6 +1973,7 @@ def main() -> None:
                             ctx["vif"] = l_perc_fn.precompute_target_ctx(gt_f32)
                             ctx["edge"] = l_edge_fn.precompute_target_ctx(gt_f32)
                             ctx["bic"] = l_bic_fn.precompute_target_ctx(bic_flat, gt_f32)
+                            ctx["whf"] = l_whf_fn.precompute_target_ctx(t_seq.float(), gt_f32, bic_flat) if t_seq is not None else None
                             ctx["mht"] = (
                                 l_mht_fn.precompute_target_ctx(gt_f32, flow_stu, mask_stu, teacher_seq=t_seq, prior=prior_full)
                                 if flow_stu is not None
@@ -2082,6 +2084,8 @@ def main() -> None:
                                                 tf_flat = t_feat[c_off:c_end].flatten(0, 1)
                                                 chunk_loss = chunk_loss + 0.04 * stu.proj_loss(stu_feat, tf_flat)
                                         else:  # Phase B: perceptual structure + cross-period temporal + TTA soft labels
+                                            if ctx.get("whf") is not None:
+                                                chunk_loss = chunk_loss + 0.25 * l_whf_fn(pred_seq, target_ctx=ctx["whf"], frame_slice=frame_slice)
                                             chunk_loss = chunk_loss + 0.08 * l_perc_fn(pred_seq, target_ctx=ctx["vif"], frame_slice=frame_slice)
                                             chunk_loss = chunk_loss + 0.10 * w_perc_t * l_edge_fn(pred_flat, target_ctx=ctx["edge"], frame_slice=frame_slice)
                                             chunk_loss = chunk_loss + 0.50 * l_bic_fn(
@@ -2326,6 +2330,8 @@ def main() -> None:
                 }
                 if stu.proj_loss is not None:
                     ckpt_payload["proj_loss"] = _unwrap_mod(stu.proj_loss).state_dict()
+                if use_qat and stu.qat_pool:
+                    ckpt_payload["qat_pool"] = stu.qat_pool[:3]
 
                 atomic_torch_save(ckpt_payload, stu.latest_ckpt)
                 extra_sync.extend([_rel_to_project(stu.latest_ckpt), _rel_to_project(stu.csv_path)])

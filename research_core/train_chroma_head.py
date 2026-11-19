@@ -315,7 +315,8 @@ def main() -> None:
                 uv_b = uv_b[:, :, cy : cy + 128, cx : cx + 128]
                 yf_b = yf_b[:, :, cy : cy + 128, cx : cx + 128]
                 gt_b = gt_b[:, :, hy : hy + h_out, hx : hx + h_out]
-                y_lr_b = y_lr_b[:, :, cy : cy + 128, cx : cx + 128]
+                # Y plane is 2x the spatial resolution of YUV420 UV planes (Idea #364.3 exact alignment)
+                y_lr_b = y_lr_b[:, :, 2 * cy : 2 * (cy + 128), 2 * cx : 2 * (cx + 128)]
 
             # Idea #364.3: luma-edge-guided chroma anti-bleed weight (mean-normalized)
             y_up = F.interpolate(y_lr_b, size=gt_b.shape[-2:], mode="bicubic", align_corners=False)
