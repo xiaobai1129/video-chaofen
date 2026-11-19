@@ -35,7 +35,7 @@ Colab 断开通常来自四个原因：**浏览器前端空闲超时**、**TTY/S
   - **所有长时训练与后台守护进程都必须脱离终端（`setsid -f` 或 `nohup`）**。
 - **警惕纯无头 SSH / CLI 接入导致的“2 小时 `kernels=0` 闲置回收”与训后空载断连**：
   - Colab 容器内部隔离了两条独立网络通道：**SSH 数据通道**（`8080 /datalab/web/app.js -> 2222 sshd`）与 **Jupyter 控制面通道**（`6000 kernel_manager_proxy -> 9000 jupyter-server`），而 **Colab 回收调度器仅追踪后者**、对 `2222` 端口的 SSH 流量完全无感。多数无头 SSH 隧道工具在容器内挂载完云盘、拉起 `sshd` 后初始 Kernel Cell 即退出，使 Jupyter Server 长期处于 `kernels=0, connections=0` 状态；即便 GPU 100% 满载，仍可能在 ~90–120 分钟（`7,200s`）被判定闲置或被同账号次实例配额抢占；而训练全部结束后若 GPU 长时间 `0%` 无任何 CUDA API 活动，也可能触发“未使用加速器”回收。
-  - **推荐采用“四层协同保活机制”**：① 通过保留初始化挂载内核或挂载 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 让 `colab_kernel_launcher` 在 `6000->9000` 通道保持 `k=1, c=1`（完全无需开启浏览器）；② `src/keepalive.py` 在训练期 `active_workload_skip` 零干扰，在训后空载期每 45s 启动**短命子进程**执行微秒级 CUDA 脉冲（退出即释放，平时保持 `0 MiB` 业务显存占用，仅留驱动基础开销）；③ DriveFS 原子心跳刷盘 + 30s `rsync` + SSH `ServerAliveInterval 30` 心跳流；④ `auto_pipeline.enabled` / `pipeline_all_done.flag` 三态看门狗防完工后误拉起，并在 23.5h 主动触发一次预同步。实测已在双实例上先后稳定支撑跨夜连续运行 **`19.4h+`**（2 号机纯 SSH 无浏览器，含训完后 **`7.3h+`** 零任务待命、`0 MiB` 业务显存占用而 GPU 不掉线）及 **`12.6h+`**（1 号机挂 `colab_keepalive.ipynb`，含训完后 **`7.0h+`** 空载待命）。详见**第六章经验 10**。
+  - **推荐采用“四层协同保活机制”**：① 通过后台无头 Python WebSocket 客户端（[`src/jupyter_ws_keepalive.py`](./src/jupyter_ws_keepalive.py)，随 `colab_sync.sh --keepalive` 自动拉起，零人工干预）或保留初始化内核 / 挂载 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb)，让本地 Jupyter Server（`9000`）稳定保持 `k=1, c=1` 与持续 `last_activity`（完全无需开启浏览器）；② `src/keepalive.py` 在训练期 `active_workload_skip` 零干扰，在训后空载期每 45s 启动**短命子进程**执行微秒级 CUDA 脉冲（退出即释放，平时保持 `0 MiB` 业务显存占用，仅留驱动基础开销）；③ DriveFS 原子心跳刷盘 + 30s `rsync` + SSH `ServerAliveInterval 30` 心跳流；④ `auto_pipeline.enabled` / `pipeline_all_done.flag` 三态看门狗防完工后误拉起（`--restore` 阶段排除 `*.enabled` 防恢复期抢跑），并在 23.5h 主动触发一次预同步。实测已在双实例上先后稳定支撑跨夜连续运行 **`19.4h+`**（2 号机纯 SSH 无浏览器，含训完后 **`7.3h+`** 零任务待命、`0 MiB` 业务显存占用而 GPU 不掉线）及 **`12.6h+`**（1 号机挂 `colab_keepalive.ipynb`，含训完后 **`7.0h+`** 空载待命）。详见**第六章经验 10**。
 - **本机多终端与 `colab-dsh` 共用同一实例 SSH 连接时（防 Colab CLI `HTTP 429` 代理争用）**：
   - Colab CLI 代理对同一实例的底层 SSH 通道存在排他限制，若直接另开连接或使用 `ssh -N -L` 单独建转发会报错 `Already-active SSH session (HTTP 429)`。需在本机 `~/.ssh/config` 启用 OpenSSH `ControlMaster`（`ControlPersist 8h`），所有终端与 `colab-dsh -s <host> web`（改用 `ssh -O forward`）统一使用同一个主机名共享单条主连接；注意 `ControlPersist` 仅保持本机主连接空闲复用，不能替代云端保活。详见**第六章经验 11** 与**第七章模式 A**。
 
@@ -145,7 +145,8 @@ def sync_epoch_to_gdrive(gdrive_root: Path, files_to_sync: list[tuple[Path, str]
 ├── git_repo_backup.tar.gz      # (云盘端) .git 完整历史备份
 ├── src/                        # 源代码
 │   ├── gdrive_sync.py          # 第 1 层原子同步库 (.tmp + os.replace + os.sync)
-│   └── keepalive.py            # 45s 四层保活与三态看门狗（含空载子进程 GPU 短脉冲与 23.5h 预同步）
+│   ├── keepalive.py            # 45s 四层保活与三态看门狗（含空载子进程 GPU 短脉冲与 23.5h 预同步）
+│   └── jupyter_ws_keepalive.py # 无头本地 Jupyter WebSocket 自动保活客户端（自动维持 k=1, c=1）
 ├── dataset/                    # 预处理后的数据集（云盘端额外存 processed.tar.gz）
 ├── checkpoints/                # 模型权重（latest.pt / best.pt）
 ├── logs/                       # 训练日志与 metrics.csv
@@ -258,10 +259,14 @@ restore_from_gdrive() {
         fi
     fi
 
-    # 4. 恢复权重、日志与输出
+    # 4. 恢复权重、日志与输出（恢复 logs/ 时排除 *.enabled 标志，防止看门狗在分片解压/对账完成前抢跑）
     for subdir in checkpoints logs outputs; do
         if [ -d "${GDRIVE_ROOT}/${subdir}" ]; then
-            rsync -a --update "${GDRIVE_ROOT}/${subdir}/" "${LOCAL_ROOT}/${subdir}/" 2>/dev/null || true
+            if [ "${subdir}" = "logs" ]; then
+                rsync -a --update --exclude='*.enabled' "${GDRIVE_ROOT}/${subdir}/" "${LOCAL_ROOT}/${subdir}/" 2>/dev/null || true
+            else
+                rsync -a --update "${GDRIVE_ROOT}/${subdir}/" "${LOCAL_ROOT}/${subdir}/" 2>/dev/null || true
+            fi
         fi
     done
 
@@ -712,13 +717,18 @@ esac
 #### 2. 四层协同保活架构原理（训练期零干扰 -> 训后空载期无缝接管）
 
 1. **第 1 层：原生内核与 Jupyter 通道保活层（防 2h `kernels=0` 闲置回收，无需开浏览器）**：
-   - 如上表对照态 B 所示，只要新建实例挂载云盘时的原生 `colab_kernel_launcher` 未退出且 `6000` 控制面连接维持 `ESTAB`（`k=1, c=1`），即便全程纯 SSH、浏览器从未打开且 Kernel 为 `idle`，也可稳定存活 **`19.4h+`**；而若本地电脑可能关机断网（或 SSH 初始化工具退出了初始 Kernel 导致 `k=0`），则应挂载 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb) 使 Kernel 处于活跃执行态：
-     - **合规边界**：`src/keepalive.py` 仅对 `http://172.28.0.12:9000/api/status` 做**只读 `GET`** 观测 `k`/`c` 指标；严禁尝试伪造、劫持或绕过 `6000` 端口控制面协议。
-     - **在项目根目录标配 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb)**（并纳入 `colab_sync.sh` 同步），供用户通过 VS Code `Remote-SSH` 连上实例即可挂载原生 Colab 内核，无需切回浏览器：
-     - **VS Code `Remote-SSH` 正确选核步骤（最关键）**：点击右上角 **Select Kernel → Existing Jupyter Server...** → 输入容器内网关 **`http://172.28.0.12:9000`** → 在弹窗 **“从 `172.28.0.12` 中选择内核”** 下选中 **`★ Python 3 (ipykernel) /usr/bin/python3`**（注意：此列表中的 `/usr/bin/python3` 是由 `172.28.0.12:9000` 的 `jupyter-server` 托管的官方内核，会在后台拉起 `/usr/bin/python3 -m colab_kernel_launcher` 进程使 `kernels=1`；**切勿**在外层顶部菜单直接选普通本地 `Python Environments`）。
-     - **VS Code 官方 `Google Colab` 扩展**：点击 **Select Kernel → Colab** → 选择**当前已分配的已有 Server**（勿点新建 Server 以免开出多余实例）。
+   - 如上表对照态 B 所示，只要新建实例挂载云盘时的原生 `colab_kernel_launcher` 未退出且 `6000` 控制面连接维持 `ESTAB`（`k=1, c=1`），即便全程纯 SSH、浏览器从未打开且 Kernel 为 `idle`，也可稳定存活 **`19.4h+`**；而若本地电脑可能关机断网（或 SSH 初始化工具退出了初始 Kernel 导致 `k=0`），提供**两种可互备的自动/手动维活方案**（均只使用本地标准 Jupyter Server `9000` 端口接口）：
+     - **方案 1A（推荐·全自动无头）：后台 Python WebSocket 保活客户端（[`src/jupyter_ws_keepalive.py`](./src/jupyter_ws_keepalive.py)）**：
+       - **机制**：作为标准本地 Jupyter 客户端（依赖 `websocket-client`），先探测本机 Jupyter Server（`172.28.0.12:9000` / `127.0.0.1:9000` / `127.0.0.1:8888`），通过标准 REST API（`GET /api/kernels` 或 `POST /api/sessions`）复用已有内核或自动创建一个 `python3` 会话，随后建立长连 WebSocket `ws://<host>/api/kernels/<id>/channels`；每 30 秒先通过 `GET /api/kernels/<id>` 探测内核状态，发一次 `ws.ping("keepalive")`，且**仅在内核 `execution_state == "idle"` 时**发送一条无输出、不写历史的静默执行消息（Jupyter Messaging v5.3 `execute_request`: `code="1 + 1", silent=True, store_history=False`）并收完回包，使 `/api/status` 持续保持 `kernels >= 1, connections >= 1` 与最新 `last_activity`。
+       - **工程优点**：随 `colab_sync.sh --restore` / `--keepalive` 通过 `setsid -f` 自动后台拉起（PID 文件锁防多开、断连自动重连、内核消失自动重建，CPU ~0%、VRAM `0 MB`），即使冷启动后完全不打开浏览器或 VS Code Notebook，也能自动把 `k=0, c=0` 转为 `k=1, c=1`。
+       - **进程与连接隔离（与 `dsh` / VS Code 零冲突）**：该脚本仅向本机 `9000` 端口发起**出站客户端连接**，不监听任何端口，不触碰 `sshd`、`dsh`（`127.0.0.1:8877`）或 VS Code Remote Server 的 Socket；且仅在内核 `idle` 时发静默请求，不会中断已有运行中单元。多终端/`dsh`/VS Code 无法同时连接属于 Colab CLI SSH 代理通道争用（`HTTP 429`，见**经验 11**），与本脚本无关。
+       - **合规与客观边界**：严格仅调用容器本地标准 Jupyter Server API（`9000` 端口），**绝不触碰、伪造或绕过 `6000` 控制面协议**；本脚本只解决本地 Jupyter 会话层的 `k=0, c=0` 闲置状态，**不能替代** Colab 官方“后台执行”开关，也无法突破 Colab 约 24 小时单实例硬上限——真正的零损失底线仍是双频原子断点续训 + 30s 云盘同步 + `resume_on_new_instance.sh`。
+     - **方案 1B（手动交互备选）：在项目根目录标配 [`colab_keepalive.ipynb`](./colab_keepalive.ipynb)**（并纳入 `colab_sync.sh` 同步），供用户通过 VS Code `Remote-SSH` 连上实例挂载原生 Colab 内核，无需切回浏览器：
+       - **VS Code `Remote-SSH` 正确选核步骤（最关键）**：点击右上角 **Select Kernel → Existing Jupyter Server...** → 输入容器内网关 **`http://172.28.0.12:9000`** → 在弹窗 **“从 `172.28.0.12` 中选择内核”** 下选中 **`★ Python 3 (ipykernel) /usr/bin/python3`**（注意：此列表中的 `/usr/bin/python3` 是由 `172.28.0.12:9000` 的 `jupyter-server` 托管的官方内核，会在后台拉起 `/usr/bin/python3 -m colab_kernel_launcher` 进程使 `kernels=1`；**切勿**在外层顶部菜单直接选普通本地 `Python Environments`）。
+       - **VS Code 官方 `Google Colab` 扩展**：点击 **Select Kernel → Colab** → 选择**当前已分配的已有 Server**（勿点新建 Server 以免开出多余实例）。
+       - **轻量化输出防爆内存**：保活循环每 60s 输出一行心跳，并每 20 轮调用 `clear_output(wait=True)`，既持续刷新 Jupyter `last_activity`，又防止 24 小时输出积累拖垮 VS Code 前端。
      - **建隧道期治本（可选）**：若自研或可控的 Colab SSH 隧道工具允许保留初始化 Cell 阻塞循环不退出，可使机器一开机即保持 `kernels=1`。
-   - **轻量化输出防爆内存**：保活循环每 60s 输出一行心跳，并每 20 轮调用 `clear_output(wait=True)`，既持续刷新 Jupyter `last_activity`，又防止 24 小时输出积累拖垮 VS Code 前端。
+     - **观测与自愈闭环**：`src/keepalive.py` 每 45s 仅对 `http://172.28.0.12:9000/api/status` 做**只读 `GET`** 观测 `k`/`c` 与 `last_activity`，同时记录 `ws_keepalive_pid`；若 `k=0 & c=0` 则在心跳 JSON 中标记 `session_risk` 预警。
 2. **第 2 层：自适应“零显存驻留”GPU 短脉冲层（防训后空载 GPU 闲置回收，关键核心）**：
    - 若所有 GPU 任务结束后显卡长期保持 `0%` 利用率且毫无 CUDA API 调用，Colab 容易判定为“未实际使用 GPU 加速器”而回收或降级。
    - 后台 `src/keepalive.py` 每 45s 通过 `nvidia-smi` 检测：
@@ -727,16 +737,17 @@ esac
 3. **第 3 层：DriveFS FUSE 原子心跳与 SSH 保活流（防挂载休眠与隧道断流）**：
    - `keepalive.py` 每 90s 向 Google Drive 原子写入 `logs/keepalive_heartbeat.json`（`.tmp + os.replace + os.sync()`）并刷新 FUSE 挂载活跃度，配合第 2 层 30s `rsync` 守护进程自愈拉起，以及本机 `~/.ssh/config` 配置 `ServerAliveInterval 30`、`ServerAliveCountMax 6`（或终端低频轻量流输出）。
 4. **第 4 层：三态流水线状态机、23.5h 预同步与留机成本治理（防完工误拉起）**：
-   - 通过 `logs/auto_pipeline.enabled` 与 `logs/pipeline_all_done.flag` 驱动看门狗在 **`disabled` / `running` / `completed`** 三态间安全切换：
-     - 非 `--restore-only` 启动流水线时清理 `done` 并写入 `auto_pipeline.enabled`；训练中途若编排器意外退出，看门狗 45s 内 `setsid -f` 自动拉起接续；
-     - 所有 Stage 正常完成后在最终云盘同步前写入 `pipeline_all_done.flag` 并删除 `auto_pipeline.enabled`，看门狗切入 `completed(None)`——**停止重拉训练，同时继续保留第 1~3 层保活让开发者次日直接检查结果或热复用环境**。
+   - 通过 `logs/auto_pipeline.enabled`（或 `logs/v3_pipeline.enabled`）与 `logs/pipeline_all_done.flag` 驱动看门狗在 **`disabled` / `running` / `completed`** 三态间安全切换：
+     - **冷启动防抢跑铁律**：`colab_sync.sh --restore` 恢复 `logs/` 目录时**必须加 `--exclude='*.enabled'`**，避免云盘同步回来的旧 `.enabled` 标志在分片解压、清单对账（`reconcile`）完成之前（或在 `--restore-only` 模式下）触发 `keepalive.py` 提前误拉起训练流水线；应由 `resume_on_new_instance.sh` 在全部恢复与对账校验通过后的最后一步再显式 `touch logs/<pipeline>.enabled`。
+     - 非 `--restore-only` 启动流水线时清理 `done` 并写入 `<pipeline>.enabled`；训练中途若编排器意外退出，看门狗 45s 内 `setsid -f` 自动拉起接续；
+     - 所有 Stage 正常完成后在最终云盘同步前写入 `pipeline_all_done.flag` 并删除 `<pipeline>.enabled`，看门狗切入 `completed(None)`——**停止重拉训练，同时继续保留第 1~3 层保活让开发者次日直接检查结果或热复用环境**。
    - **23.5h 预同步保险**：当 `uptime_sec >= 84600s` 时，利用**纯本地容器生命周期标记 `/tmp/<project>_pre_24h_synced.flag`**（绝不放在会被跨实例同步的 `logs/` 下，避免污染新实例），触发一次全量 `colab_sync.sh --sync`，赶在 Colab 24h 硬断连前落盘所有产物与 `.git`。
    - **同账号多实例错峰选卡与成本治理双模式**：
      - 同一账号并发第 2 台实例时，若显存允许优先错开最稀缺的同卡池（例如 1 号机占 `RTX PRO 6000 96GB`，2 号机可选 `A100/H100 80GB` 或独立账号），避开同池配额硬抢占；
      - **模式切换建议**：① **迭代调参期（默认保留）**：训完后保留“空载脉冲留机”，次日早晨无需重解 70GB 数据集即可直接做下一轮实验；② **纯交付省卡期（可选自动释放）**：确认无人值守跑完即下线时，可在 `Final GDrive sync` 成功校验之后，再按需在 Jupyter 内核触发 `google.colab.runtime.unassign()` 主动释放计费实例。
    - **附：`pgrep` 防误匹配铁律**：所有看门狗/启动脚本严禁 `pgrep -f "${name}.log"`（会误匹配 `tail -f` / `wc -l` 等读日志命令导致跳过启动并误判 Stage 完成）；统一使用 `^python3 .*script\.py`、环境变量标签 `[C]HAOFEN_JOB_TAG=${name}` 或首字符括号转义 `[r]esearch_core/...`。
 
-#### 3. 可复用双模板（直接复制到新项目）
+#### 3. 可复用三模板（直接复制到新项目）
 
 - **模板 A：`colab_keepalive.ipynb` 核心自检 + 清屏保活单元**：
   ```python
@@ -817,6 +828,139 @@ esac
       if not (logs_dir / "auto_pipeline.enabled").exists():
           return "disabled"
       return "restart_needed"
+  ```
+
+- **模板 C：`src/jupyter_ws_keepalive.py` 无头本地 Jupyter WebSocket 自动保活客户端 + `colab_sync.sh` 联动片段**：
+  ```python
+  """无头本地 Jupyter WebSocket 保活客户端（依赖: pip install websocket-client）"""
+  import json, os, signal, time, urllib.error, urllib.request, uuid
+  from pathlib import Path
+  import websocket
+
+  CANDIDATE_HOSTS = ("172.28.0.12:9000", "127.0.0.1:9000", "127.0.0.1:8888")
+
+  def _http_json(url: str, method: str = "GET", payload: dict | None = None, timeout: float = 5.0):
+      data = json.dumps(payload).encode("utf-8") if payload is not None else None
+      headers = {"Content-Type": "application/json"} if payload is not None else {}
+      req = urllib.request.Request(url, data=data, headers=headers, method=method)
+      with urllib.request.urlopen(req, timeout=timeout) as resp:
+          raw = resp.read().decode("utf-8")
+          return json.loads(raw) if raw else None
+
+  def find_jupyter_host() -> str | None:
+      for host in CANDIDATE_HOSTS:
+          try:
+              if isinstance(_http_json(f"http://{host}/api/status", timeout=2.0), dict):
+                  return host
+          except Exception:
+              continue
+      return None
+
+  def get_or_create_kernel(host: str) -> str:
+      kernels = _http_json(f"http://{host}/api/kernels", timeout=4.0) or []
+      if kernels:
+          return kernels[0]["id"]
+      sess = _http_json(
+          f"http://{host}/api/sessions",
+          method="POST",
+          payload={
+              "path": "colab_daemon_keepalive.ipynb",
+              "name": "colab_daemon_keepalive.ipynb",
+              "type": "notebook",
+              "kernel": {"name": "python3"},
+          },
+          timeout=8.0,
+      )
+      return sess["kernel"]["id"]
+
+  def send_silent_execute(ws: websocket.WebSocket) -> str:
+      msg_id = uuid.uuid4().hex
+      ws.send(json.dumps({
+          "header": {"msg_id": msg_id, "username": "keepalive", "session": uuid.uuid4().hex, "msg_type": "execute_request", "version": "5.3"},
+          "parent_header": {}, "metadata": {}, "channel": "shell",
+          "content": {"code": "1 + 1", "silent": True, "store_history": False, "user_expressions": {}, "allow_stdin": False, "stop_on_error": False},
+      }))
+      return msg_id
+
+  def drain_ws(ws: websocket.WebSocket, wait_idle_msg_id: str | None = None, max_wait: float = 3.0) -> None:
+      deadline, prev_to = time.monotonic() + max_wait, ws.gettimeout()
+      ws.settimeout(0.3)
+      try:
+          while time.monotonic() < deadline:
+              try:
+                  raw = ws.recv()
+              except websocket.WebSocketTimeoutException:
+                  if wait_idle_msg_id is None:
+                      break
+                  continue
+              if not raw:
+                  break
+              if wait_idle_msg_id is not None:
+                  try:
+                      msg = json.loads(raw)
+                      if (
+                          msg.get("parent_header", {}).get("msg_id") == wait_idle_msg_id
+                          and msg.get("msg_type") == "status"
+                          and msg.get("content", {}).get("execution_state") == "idle"
+                      ):
+                          break
+                  except Exception:
+                      pass
+      finally:
+          ws.settimeout(prev_to)
+
+  def run_ws_keepalive(interval: int = 30, pid_file: Path = Path("logs/jupyter_ws_keepalive.pid")) -> None:
+      pid_file.parent.mkdir(parents=True, exist_ok=True)
+      pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+      running = True
+
+      def _stop(_sig, _frame):
+          nonlocal running
+          running = False
+
+      signal.signal(signal.SIGTERM, _stop)
+      signal.signal(signal.SIGINT, _stop)
+      try:
+          while running:
+              ws = None
+              try:
+                  host = find_jupyter_host()
+                  if not host:
+                      time.sleep(10); continue
+                  kid = get_or_create_kernel(host)
+                  ws = websocket.create_connection(f"ws://{host}/api/kernels/{kid}/channels", timeout=10)
+                  while running:
+                      try:
+                          info = _http_json(f"http://{host}/api/kernels/{kid}", timeout=4.0)
+                      except urllib.error.HTTPError as exc:
+                          if exc.code == 404:
+                              break
+                          raise
+                      ws.ping("keepalive")
+                      if isinstance(info, dict) and info.get("execution_state") == "idle":
+                          drain_ws(ws, wait_idle_msg_id=send_silent_execute(ws), max_wait=3.0)
+                      else:
+                          drain_ws(ws, wait_idle_msg_id=None, max_wait=0.5)
+                      for _ in range(max(5, interval)):
+                          if not running:
+                              break
+                          time.sleep(1)
+              except Exception:
+                  time.sleep(5)
+              finally:
+                  if ws is not None:
+                      try: ws.close()
+                      except Exception: pass
+      finally:
+          if pid_file.exists() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
+              pid_file.unlink(missing_ok=True)
+  ```
+  ```bash
+  # 在 colab_sync.sh 的 start_keepalive_daemon() 中联动自启（依赖 websocket-client）：
+  WS_KEEPALIVE_PATTERN="^python3 .*src/jupyter_ws_keepalive\.py"
+  if [ -f "${LOCAL_ROOT}/src/jupyter_ws_keepalive.py" ] && ! pgrep -f "${WS_KEEPALIVE_PATTERN}" >/dev/null 2>&1; then
+      setsid -f bash -c "cd '${LOCAL_ROOT}' && python3 -u '${LOCAL_ROOT}/src/jupyter_ws_keepalive.py' >> '${LOCAL_ROOT}/logs/jupyter_ws_keepalive.log' 2>&1" </dev/null >/dev/null 2>&1 || true
+  fi
   ```
 
 ### 经验 11：本机多终端共享单条 Colab SSH 主连接（ControlMaster 多路复用 + 防 `HTTP 429` 代理争用 + 控制套接字丢失排障）
