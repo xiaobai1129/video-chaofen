@@ -712,7 +712,11 @@ class QPAdaptiveTrustClamp(nn.Module):
         if self.training and not qat_fp16:
             temp = 60.0
             y_soft = lo + F.softplus(temp * (y_raw - lo)) / temp - F.softplus(temp * (y_raw - hi)) / temp
-            return y_soft.clamp(0.0, 1.0)
+            # Leaky soft-clamp (0.02 slope outside [lo, hi]) prevents dead-gradient collapse
+            # when high-fan-in tails (e.g., 720p Client-P 64->9) overshoot [lo, hi] early,
+            # while eval / QAT / deploy remain exact hard clamp to [lo, hi] ∩ [0, 1].
+            y_leaky = y_soft + 0.02 * (y_raw - y_soft)
+            return y_leaky.clamp(-0.5, 1.5)
         return torch.minimum(torch.maximum(y_raw, lo), hi).clamp(0.0, 1.0)
 
 
