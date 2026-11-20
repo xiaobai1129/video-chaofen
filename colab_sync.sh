@@ -20,9 +20,14 @@ resolve_gdrive_base() {
     if [ -d "/content/gdrive/MyDrive" ]; then
         echo "/content/gdrive/MyDrive"
     elif [ -d "/content/drive/MyDrive" ]; then
-        mkdir -p /content/gdrive
-        ln -sfn /content/drive/MyDrive /content/gdrive/MyDrive 2>/dev/null || true
-        echo "/content/gdrive/MyDrive"
+        if ! mountpoint -q /content/gdrive 2>/dev/null; then
+            mkdir -p /content/gdrive
+            if ln -sfn /content/drive/MyDrive /content/gdrive/MyDrive 2>/dev/null && [ -d "/content/gdrive/MyDrive" ]; then
+                echo "/content/gdrive/MyDrive"
+                return 0
+            fi
+        fi
+        echo "/content/drive/MyDrive"
     else
         return 1
     fi

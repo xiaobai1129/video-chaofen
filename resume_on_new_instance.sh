@@ -22,9 +22,16 @@ fi
 if [ -d "/content/gdrive/MyDrive" ]; then
     GDRIVE_BASE="/content/gdrive/MyDrive"
 elif [ -d "/content/drive/MyDrive" ]; then
-    mkdir -p /content/gdrive
-    ln -sfn /content/drive/MyDrive /content/gdrive/MyDrive
-    GDRIVE_BASE="/content/gdrive/MyDrive"
+    if ! mountpoint -q /content/gdrive 2>/dev/null; then
+        mkdir -p /content/gdrive
+        if ln -sfn /content/drive/MyDrive /content/gdrive/MyDrive 2>/dev/null && [ -d "/content/gdrive/MyDrive" ]; then
+            GDRIVE_BASE="/content/gdrive/MyDrive"
+        else
+            GDRIVE_BASE="/content/drive/MyDrive"
+        fi
+    else
+        GDRIVE_BASE="/content/drive/MyDrive"
+    fi
 else
     echo "[ERROR] Google Drive 未挂载，请先在 Colab 执行 drive.mount('/content/drive')!"
     exit 1
