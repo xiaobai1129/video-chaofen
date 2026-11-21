@@ -6,8 +6,8 @@
     "num_tensors": 9
   },
   "metrics": {
-    "psnr_u": 37.3362,
-    "psnr_v": 38.8033,
+    "psnr_u": 37.2995,
+    "psnr_v": 38.7971,
     "bicubic_psnr_u": 37.3362,
     "bicubic_psnr_v": 38.8094
   }
