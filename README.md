@@ -207,7 +207,7 @@
 
 ### 2.3 局限
 
-- **Test 规模偏小**：盲测只覆盖 UVG 6 段、每段前 120 帧（120 fps 源，约 1 秒）、仅 VOD 网格。`dataset_manifest.json` 中的 2 段 Xiph Test（`in_to_tree` / `old_town_cross`）没有编码流，**未参与盲测**。
+- **Test 规模偏小**：盲测只覆盖 UVG 6 段、每段前 120 帧（120 fps 源，约 1 秒）、仅 VOD 网格。`dataset_manifest.json` 中的 2 段 Xiph Test（`in_to_tree` / `old_town_cross`）只编了 CRF18 / CRF42 端点流（`dataset/encoded/test/`），没有主编码网格，也没登记到流清单，因此**未参与盲测**。
 - **Val 与 Test 增益差距明显**：Val（含合成屏幕段，Δ VMAF-NEG 达 +10.3）的增益显著高于 UVG 盲测，论文主结论应以盲测为准。
 - **没有真机测试**：可部署性证据只有 GMACs / 包体 / Mesa llvmpipe 软件 GLES 对齐，没有真机延迟和功耗数据。
 - **没有主观实验，也没有同算力 SOTA 对比和系统化消融**（`paper/list.md` Stage E / F / G 未执行）。
@@ -236,7 +236,7 @@
 | 训练日志 | `logs/v3/` | 各模型 metrics CSV 与 `v3_formal_pipeline.log` | 否（云盘） |
 | 历史基线 | `reports/round{1,2}_*.json`、`checkpoints/ta_540p_*.pt`、`checkpoints/client_*_540p_*.pt` | V1 / V2 归档 | 报告入 Git |
 
-云盘主目录：`/content/gdrive/MyDrive/colab/video-chaofen`（或 `/content/drive/MyDrive/colab/video-chaofen`）。数据集分片在其 `dataset/compact_shards/` 下（45 个基础分片 + `val_y_cache.tar` + `v3_supplement.tar`）。
+云盘主目录：`/content/gdrive/MyDrive/colab/video-chaofen`（或 `/content/drive/MyDrive/colab/video-chaofen`）。数据集分片在其 `dataset/compact_shards/` 下（45 个基础分片 + `val_y_cache.tar` + `v3_supplement.tar` + `v35_eval_encoded.tar`）。最后一个是 V3.5 评测新增的 Val/Test 端点流和 UVG 多 CRF 网格，`resume_on_new_instance.sh` 不会自动解压，需要时在项目根目录手动 `tar -xf`。
 
 ---
 
@@ -389,7 +389,7 @@ tail -f logs/v3/v3_formal_pipeline.log
 
 按论文投稿优先级排序（详见 [`paper/list.md`](./paper/list.md)）：
 
-1. **扩充盲测集**：补齐 Xiph 2 段 Test 的编码流，并按 `list.md` Stage B 加入更多外部公开序列（≥ 24 段、全帧、含 Live）。
+1. **扩充盲测集**：为 Xiph 2 段 Test 补齐主编码网格并登记到清单，并按 `list.md` Stage B 加入更多外部公开序列（≥ 24 段、全帧、含 Live）。
 2. **同算力 SOTA 对比**（Stage E）：ESPCN / FSRCNN / ECBSR / RLFN / SPAN。
 3. **系统化消融**（Stage F）：7D 先验、HyperBasis、多帧教师、各损失项、QAT。
 4. **统计检验**：Wilcoxon / Bootstrap 置信区间。

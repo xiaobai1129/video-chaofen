@@ -35,7 +35,7 @@
 | 报告 | `reports/v3/` | Git + 云盘 |
 | 日志 | `logs/v3/` | 云盘 `logs/v3/` |
 | 数据集分片 | `dataset/` | 云盘 `dataset/compact_shards/`（45 分片 + `val_y_cache.tar` + `v3_supplement.tar`） |
-| UVG Test 网格清单 | `manifests/uvg_test_bdrate_streams.jsonl` | Git（编码流在 `dataset/encoded/test_bdrate/`，需要时用 `build_uvg_test_bdrate_grid.py` 重建） |
+| V3.5 评测新增编码流 | `dataset/encoded/test_bdrate/`（UVG 多 CRF 网格）、`dataset/encoded/{val,test}/*_crf{18,42}*`（端点流） | 云盘 `dataset/compact_shards/v35_eval_encoded.tar`（936 个文件，1.35 GB，2026-11-21 结项时上传）；清单 `manifests/uvg_test_bdrate_streams.jsonl` 在 Git 中。恢复：`tar -xf v35_eval_encoded.tar -C /root/workspace/video-chaofen` |
 | Git 仓库备份 | `.git/` | 云盘 `.git/` 与 `git_repo_backup.tar.gz` |
 
 - **唯一云盘主目录**：`/content/gdrive/MyDrive/colab/video-chaofen`（FUSE 挂载点冲突时回退到 `/content/drive/MyDrive/colab/video-chaofen`）。

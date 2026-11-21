@@ -325,7 +325,7 @@ flowchart LR
 - 系统：SR-Aware Rate-Cap 省流 18.77%（RobustMPC 22.23%），VMAF-NEG +1.06、卡顿率 −0.17 pp；省流全部来自 Easy（屏幕）桶，Medium / Hard 为 0%。
 - 发送端：x264 / x265 共享配方老设备 BD-rate 最差 −0.15% / −0.01%，SR 设备 −2.99% / −2.78%。
 - 负结果：色度头未超过 bicubic；热片 Sidecar 相对零样本 SR BD-rate +7.17%；`L_720p_noprior` 盲测 BD-rate vs Lanczos +0.45%。
-- 局限：盲测只有 UVG 6 段 × 120 帧（2 段 Xiph Test 未编码），无 SOTA 对比 / 消融 / 真机。
+- 局限：盲测只有 UVG 6 段 × 120 帧（2 段 Xiph Test 只有 CRF18/42 端点流，未参与），无 SOTA 对比 / 消融 / 真机。
 
 ---
 
