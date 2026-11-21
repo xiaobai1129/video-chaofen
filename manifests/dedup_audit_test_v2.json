@@ -1,0 +1,10 @@
+{
+  "num_test_sequences": 25,
+  "num_train_val_sequences": 1054,
+  "total_cross_split_pairs": 26350,
+  "phash_threshold": 8,
+  "ssim_threshold": 0.85,
+  "flagged_count": 0,
+  "flagged_pairs": [],
+  "passed": true
+}

@@ -15,6 +15,7 @@ Zero retraining. Evaluates on 120-frame Val & Blind Test:
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import json
 import sys
@@ -32,7 +33,7 @@ from client_sdk.baselines.fsr1 import FSR1Baseline, lanczos3_upscale
 from research_core.train_upper_bound import extract_display_rel_packet_bits
 from research_core.upper_bound.models import TANet, UpperBoundMultiFrameNet
 from scripts.eval_protocol import eval_models_bdrate_and_badcases as ev
-from scripts.eval_protocol.metrics import compute_e_temporal, compute_psnr, run_vmaf_y4m
+from scripts.eval_protocol.metrics import compute_e_temporal, compute_psnr, run_vmaf_y4m, warp_tensor
 from scripts.external_sota_models import load_external_sota_models
 
 
@@ -41,97 +42,124 @@ def evaluate_upper_bound_teacher(
     ub_model: UpperBoundMultiFrameNet,
     streams: list[dict[str, Any]],
     gt_u8_map: dict[str, torch.Tensor],
-    lr_u8_map: dict[str, torch.Tensor],
-    raft_map: dict[str, tuple[torch.Tensor, torch.Tensor]],
+    lr_u8_map: Any,
+    raft_map: Any,
     device: torch.device,
     vmaf_workers: int = 8,
 ) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    vmaf_jobs: list[tuple[int, np.ndarray, np.ndarray, int, int]] = []
+    records: list[dict[str, Any]] = [{} for _ in range(len(streams))]
+    max_in_flight = max(2, int(vmaf_workers) * 2)
+    in_flight: deque[tuple[int, Any]] = deque()
     ub_model.eval()
 
-    for idx, s in enumerate(streams):
-        cid = s["source_content_id"]
-        gt_u8 = gt_u8_map[cid]
-        lr_u8 = lr_u8_map[s["encoded_path"]]
-        n_f = min(int(gt_u8.shape[0]), int(lr_u8.shape[0]))
-        gt_t = gt_u8[:n_f].unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
-        lr_t = lr_u8[:n_f].unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
-        prior = ev.build_prior_tensor(s, 7, device)
+    def _run_vmaf(ref_np: np.ndarray, dist_np: np.ndarray, w: int, h: int) -> dict[str, float]:
+        return run_vmaf_y4m(ref_np, dist_np, w, h, threads=2)
 
-        rel_bits = extract_display_rel_packet_bits(s["encoded_path"], max_frames=n_f)
-        if len(rel_bits) < n_f:
-            rel_bits = rel_bits + [0.0] * (n_f - len(rel_bits))
-        rb_t = torch.tensor(rel_bits[:n_f], dtype=torch.float32, device=device)
+    def _drain_one() -> None:
+        j_idx, fut = in_flight.popleft()
+        vm = fut.result()
+        records[j_idx]["vmaf"] = round(vm["vmaf"], 3)
+        records[j_idx]["vmaf_neg"] = round(vm["vmaf_neg"], 3)
+        records[j_idx]["vmaf_phone"] = round(vm.get("vmaf_phone", vm["vmaf"]), 3)
 
-        fl_all, mk_all = raft_map.get(cid, (None, None))
-        out_frames = torch.empty_like(gt_t)
+    with ThreadPoolExecutor(max_workers=max(1, int(vmaf_workers))) as ex:
+        for idx, s in enumerate(streams):
+            cid = s["source_content_id"]
+            gt_u8 = gt_u8_map[cid]
+            lr_u8 = lr_u8_map[s["encoded_path"]]
+            n_f = min(int(gt_u8.shape[0]), int(lr_u8.shape[0]))
+            lr_t = lr_u8[:n_f].unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
+            prior = ev.build_prior_tensor(s, 7, device)
 
-        # Sliding 7-frame window with trim_halo=1 for interior frames, full window at boundaries
-        pos = 0
-        while pos < n_f:
-            t0 = max(0, min(pos - 1, n_f - 7)) if n_f >= 7 else 0
-            t1 = min(n_f, t0 + 7)
-            x_win = lr_t[t0:t1].unsqueeze(0)
-            r_win = rb_t[t0:t1].unsqueeze(0)
-            fl_w = fl_all[t0 : t1 - 1].unsqueeze(0).to(device) if (fl_all is not None and t1 - t0 > 1) else None
-            mk_w = mk_all[t0 : t1 - 1].unsqueeze(0).to(device) if (mk_all is not None and t1 - t0 > 1) else None
-            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                pred_w = ub_model(x_win, flows_to_prev=fl_w, valid_masks=mk_w, prior=prior, frame_rel_bits=r_win, trim_halo=0).float().squeeze(0)
-            if t1 - t0 >= 7:
-                if t0 == 0 and pos == 0:
-                    out_frames[0:6] = pred_w[0:6]
-                    pos = 6
-                elif t1 == n_f:
-                    out_frames[pos:n_f] = pred_w[pos - t0 :]
-                    pos = n_f
+            rel_bits = extract_display_rel_packet_bits(s["encoded_path"], max_frames=n_f)
+            if len(rel_bits) < n_f:
+                rel_bits = rel_bits + [0.0] * (n_f - len(rel_bits))
+            rb_t = torch.tensor(rel_bits[:n_f], dtype=torch.float32, device=device)
+
+            raft_item = raft_map[cid] if cid in raft_map else None
+            fl_all, mk_all = raft_item if raft_item is not None else (None, None)
+            out_frames = torch.empty((n_f, 1, int(gt_u8.shape[1]), int(gt_u8.shape[2])), dtype=torch.float32, device="cpu")
+
+            pos = 0
+            while pos < n_f:
+                t0 = max(0, min(pos - 1, n_f - 7)) if n_f >= 7 else 0
+                t1 = min(n_f, t0 + 7)
+                x_win = lr_t[t0:t1].unsqueeze(0)
+                r_win = rb_t[t0:t1].unsqueeze(0)
+                fl_w = fl_all[t0 : t1 - 1].unsqueeze(0).to(device) if (fl_all is not None and t1 - t0 > 1) else None
+                mk_w = mk_all[t0 : t1 - 1].unsqueeze(0).to(device) if (mk_all is not None and t1 - t0 > 1) else None
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                    pred_w = ub_model(x_win, flows_to_prev=fl_w, valid_masks=mk_w, prior=prior, frame_rel_bits=r_win, trim_halo=0).float().squeeze(0).cpu()
+                if t1 - t0 >= 7:
+                    if t0 == 0 and pos == 0:
+                        out_frames[0:6] = pred_w[0:6]
+                        pos = 6
+                    elif t1 == n_f:
+                        out_frames[pos:n_f] = pred_w[pos - t0 :]
+                        pos = n_f
+                    else:
+                        out_frames[t0 + 1 : t1 - 1] = pred_w[1:-1]
+                        pos = t1 - 1
                 else:
-                    out_frames[t0 + 1 : t1 - 1] = pred_w[1:-1]
-                    pos = t1 - 1
-            else:
-                out_frames[t0:t1] = pred_w
-                pos = t1
+                    out_frames[t0:t1] = pred_w
+                    pos = t1
+            del lr_t
 
-        pred_u8 = (out_frames[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
-        gt_np = gt_u8[:n_f].numpy()
-        psnr_y = compute_psnr(pred_u8, gt_np)
-        overshoot, flat_mse = ev.compute_spatial_diagnostics(out_frames, gt_t)
-        etemp = None
-        if fl_all is not None and mk_all is not None:
-            npairs = min(n_f - 1, int(fl_all.shape[0]))
-            if npairs > 0:
-                etemp = compute_e_temporal(
-                    out_frames[1 : npairs + 1],
-                    out_frames[:npairs],
-                    gt_t[1 : npairs + 1],
-                    gt_t[:npairs],
-                    fl_all[:npairs].to(device),
-                    mk_all[:npairs].to(device),
-                )
+            pred_u8 = (out_frames[:, 0].numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+            gt_np = gt_u8[:n_f].numpy()
+            psnr_y = compute_psnr(pred_u8, gt_np)
 
-        records.append({
-            "source_content_id": cid,
-            "res_label": s["res_label"],
-            "codec": s["codec"],
-            "mode": s["mode"],
-            "crf": int(s["crf"]),
-            "es_bitrate_kbps": float(s["es_bitrate_kbps"]),
-            "psnr_y": round(psnr_y, 4),
-            "e_temporal": round(etemp, 6) if etemp is not None else None,
-            "halo_overshoot": round(overshoot, 5),
-            "flat_mse_1e4": round(flat_mse * 1e4, 4),
-        })
-        vmaf_jobs.append((idx, gt_np, pred_u8, int(gt_np.shape[2]), int(gt_np.shape[1])))
+            gt_cpu_f = gt_u8[:n_f].unsqueeze(1).float() / 255.0
+            over_num = over_den = flat_num = flat_den = 0.0
+            for start in range(0, n_f, 24):
+                p_c = out_frames[start : start + 24].to(device)
+                g_c = gt_cpu_f[start : start + 24].to(device)
+                gp = ev.grad_mag(p_c)
+                gg = ev.grad_mag(g_c)
+                over_num += float(torch.clamp(gp - gg - 0.008, min=0.0).sum().item())
+                over_den += float(gg.sum().item())
+                fm = (gg < 0.02).float()
+                flat_num += float((((p_c - g_c) ** 2) * fm).sum().item())
+                flat_den += float(fm.sum().item())
+            overshoot = over_num / max(over_den, 1e-4 * float(gt_cpu_f.numel()))
+            flat_mse = flat_num / max(flat_den, 1.0)
 
-    def _run(job: tuple[int, np.ndarray, np.ndarray, int, int]) -> tuple[int, dict[str, float]]:
-        j_idx, ref_np, dist_np, w, h = job
-        return j_idx, run_vmaf_y4m(ref_np, dist_np, w, h, threads=2)
+            etemp = None
+            if fl_all is not None and mk_all is not None:
+                npairs = min(n_f - 1, int(fl_all.shape[0]))
+                if npairs > 0:
+                    num_e = den_e = 0.0
+                    for start in range(0, npairs, 24):
+                        end = min(start + 24, npairs)
+                        fl_c = fl_all[start:end].to(device)
+                        mk_c = mk_all[start:end].to(device)
+                        wp_p = warp_tensor(out_frames[start:end].to(device), fl_c)
+                        wp_g = warp_tensor(gt_cpu_f[start:end].to(device), fl_c)
+                        diff = (out_frames[start + 1 : end + 1].to(device) - wp_p) - (gt_cpu_f[start + 1 : end + 1].to(device) - wp_g)
+                        num_e += float((mk_c * diff.abs()).sum().item())
+                        den_e += float(mk_c.sum().item())
+                    etemp = num_e / max(den_e, 1.0)
+            del out_frames, gt_cpu_f
 
-    with ThreadPoolExecutor(max_workers=vmaf_workers) as ex:
-        for j_idx, vm in ex.map(_run, vmaf_jobs):
-            records[j_idx]["vmaf"] = round(vm["vmaf"], 3)
-            records[j_idx]["vmaf_neg"] = round(vm["vmaf_neg"], 3)
-            records[j_idx]["vmaf_phone"] = round(vm.get("vmaf_phone", vm["vmaf"]), 3)
+            records[idx] = {
+                "source_content_id": cid,
+                "res_label": s["res_label"],
+                "codec": s["codec"],
+                "mode": s["mode"],
+                "crf": int(s["crf"]),
+                "es_bitrate_kbps": float(s["es_bitrate_kbps"]),
+                "psnr_y": round(psnr_y, 4),
+                "e_temporal": round(etemp, 6) if etemp is not None else None,
+                "halo_overshoot": round(overshoot, 5),
+                "flat_mse_1e4": round(flat_mse * 1e4, 4),
+            }
+            fut = ex.submit(_run_vmaf, gt_np, pred_u8, int(gt_np.shape[2]), int(gt_np.shape[1]))
+            del pred_u8
+            in_flight.append((idx, fut))
+            while len(in_flight) >= max_in_flight:
+                _drain_one()
+        while in_flight:
+            _drain_one()
     return records
 
 

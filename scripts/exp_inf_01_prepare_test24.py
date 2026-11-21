@@ -61,8 +61,7 @@ TEST_CATALOG: list[dict[str, Any]] = [
     {"cid": "uvg_riverbank", "kind": "uvg_http_7z", "src": "RiverBank_3840x2160_50fps_420_8bit_YUV_RAW.7z", "w": 3840, "h": 2160, "fps": 50.0, "ds": "uvg", "lic": "CC-BY-NC", "sc": False},
     {"cid": "uvg_sunbath", "kind": "uvg_http_7z", "src": "SunBath_3840x2160_50fps_420_8bit_YUV_RAW.7z", "w": 3840, "h": 2160, "fps": 50.0, "ds": "uvg", "lic": "CC-BY-NC", "sc": False},
     {"cid": "uvg_twilight", "kind": "uvg_http_7z", "src": "Twilight_3840x2160_50fps_420_8bit_YUV_RAW.7z", "w": 3840, "h": 2160, "fps": 50.0, "ds": "uvg", "lic": "CC-BY-NC", "sc": False},
-    # 4. 5 HEVC CTC Class B (1080p raw YUV via HTTP Range)
-    {"cid": "hevc_kimono", "kind": "hf_yuv", "url": "https://huggingface.co/datasets/sjcalan/HEVC/resolve/main/ClassB/Kimono1_1920x1080_24.yuv", "w": 1920, "h": 1080, "fps": 24.0, "ds": "hevc_class_b", "lic": "JCT-VC_CTC", "sc": False},
+    # 4. 4 HEVC CTC Class B (1080p raw YUV via HTTP Range; note Kimono1 excluded due to MCL-JCV videosrc17 collision)
     {"cid": "hevc_parkscene", "kind": "hf_yuv", "url": "https://huggingface.co/datasets/sjcalan/HEVC/resolve/main/ClassB/ParkScene_1920x1080_24.yuv", "w": 1920, "h": 1080, "fps": 24.0, "ds": "hevc_class_b", "lic": "JCT-VC_CTC", "sc": False},
     {"cid": "hevc_cactus", "kind": "hf_yuv", "url": "https://huggingface.co/datasets/sjcalan/HEVC/resolve/main/ClassB/Cactus_1920x1080_50.yuv", "w": 1920, "h": 1080, "fps": 50.0, "ds": "hevc_class_b", "lic": "JCT-VC_CTC", "sc": False},
     {"cid": "hevc_basketballdrive", "kind": "hf_yuv", "url": "https://huggingface.co/datasets/sjcalan/HEVC/resolve/main/ClassB/BasketballDrive_1920x1080_50.yuv", "w": 1920, "h": 1080, "fps": 50.0, "ds": "hevc_class_b", "lic": "JCT-VC_CTC", "sc": False},
@@ -155,7 +154,11 @@ def prepare_raw_y4m(item: dict[str, Any], raw_dir: Path, gd_root: Path, max_fram
     if kind == "uvg_http_7z":
         tmp_7z = Path(f"/tmp/{item['src']}")
         url = f"https://ultravideo.fi/video/{item['src']}"
-        subprocess.run(["curl", "-sL", "-C", "-", "-o", str(tmp_7z), url], check=True, timeout=3600)
+        subprocess.run(
+            ["curl", "-fsSL", "--retry", "10", "--retry-delay", "5", "--retry-all-errors", "--connect-timeout", "30", "-C", "-", "-o", str(tmp_7z), url],
+            check=True,
+            timeout=3600,
+        )
         try:
             _stream_first_frames_from_7z(tmp_7z, item["w"], item["h"], item["fps"], out_y4m, max_frames)
         finally:
@@ -166,7 +169,7 @@ def prepare_raw_y4m(item: dict[str, Any], raw_dir: Path, gd_root: Path, max_fram
         need_bytes = item["w"] * item["h"] * 3 // 2 * max_frames
         tmp_yuv = out_y4m.with_suffix(".yuv.tmp")
         subprocess.run(
-            ["curl", "-sL", "-r", f"0-{need_bytes - 1}", "-o", str(tmp_yuv), item["url"]],
+            ["curl", "-fsSL", "--retry", "10", "--retry-delay", "5", "--retry-all-errors", "--connect-timeout", "30", "-r", f"0-{need_bytes - 1}", "-o", str(tmp_yuv), item["url"]],
             check=True,
             timeout=1800,
         )
