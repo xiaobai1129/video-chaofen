@@ -117,12 +117,19 @@ def load_val_y_and_raft(val_streams: list[dict[str, Any]], max_frames: int) -> t
             pt_gt = y_cache_dir / f"gt_{cid}_120.pt"
             mp4_gt = ROOT / "dataset" / "gt_compact" / f"gt_{cid}_120.mp4"
             raw_gt = Path(manifest[cid]["file_path"]) if cid in manifest and manifest[cid].get("file_path") else None
+            gd_raw_gt = (
+                Path("/content/drive/MyDrive/colab/video-chaofen/dataset/raw_y4m") / raw_gt.name
+                if raw_gt is not None
+                else None
+            )
             if pt_gt.is_file():
                 gt_u8_map[cid] = torch.load(pt_gt, map_location="cpu", weights_only=True)[:max_frames]
             elif mp4_gt.is_file():
                 gt_u8_map[cid] = decode_y_planes_uint8(mp4_gt, max_frames=max_frames)
             elif raw_gt is not None and raw_gt.is_file():
                 gt_u8_map[cid] = decode_y_planes_uint8(raw_gt, max_frames=max_frames)
+            elif gd_raw_gt is not None and gd_raw_gt.is_file():
+                gt_u8_map[cid] = decode_y_planes_uint8(gd_raw_gt, max_frames=max_frames)
             else:
                 raise FileNotFoundError(f"No GT source found for {cid}")
             raft_p = raft_dir / f"{cid}_raft.pt"
