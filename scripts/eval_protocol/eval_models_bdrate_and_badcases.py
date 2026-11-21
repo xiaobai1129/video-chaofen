@@ -400,6 +400,9 @@ def load_eval_streams(
     manifest = {m["source_content_id"]: m for m in json.loads((ROOT / "manifests" / "dataset_manifest.json").read_text())}
     sources = [ROOT / "manifests" / "encoded_streams.jsonl"]
     if split == "test":
+        uvg_grid = ROOT / "manifests" / "uvg_test_bdrate_streams.jsonl"
+        if uvg_grid.is_file():
+            sources.append(uvg_grid)
         sources.append(ROOT / "manifests" / "streams.jsonl")
     all_streams: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
