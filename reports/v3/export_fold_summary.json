@@ -14,8 +14,8 @@
       },
       "fold_max_abs_err": 0.0,
       "prior_bake_max_abs_err": 0.0,
-      "fp16_vs_fp32_psnr": 61.1,
-      "baked_fp16_vs_fp32_psnr": 61.1
+      "fp16_vs_fp32_psnr": 61.08,
+      "baked_fp16_vs_fp32_psnr": 61.08
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_L_540p_prior_best.pt",
@@ -30,9 +30,9 @@
         "gmacs": 1.568
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 6.556510925292969e-07,
-      "fp16_vs_fp32_psnr": 60.88,
-      "baked_fp16_vs_fp32_psnr": 61.37
+      "prior_bake_max_abs_err": 7.152557373046875e-07,
+      "fp16_vs_fp32_psnr": 60.9,
+      "baked_fp16_vs_fp32_psnr": 61.39
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_L_720p_noprior_best.pt",
@@ -48,8 +48,8 @@
       },
       "fold_max_abs_err": 0.0,
       "prior_bake_max_abs_err": 0.0,
-      "fp16_vs_fp32_psnr": 61.66,
-      "baked_fp16_vs_fp32_psnr": 61.66
+      "fp16_vs_fp32_psnr": 61.62,
+      "baked_fp16_vs_fp32_psnr": 61.62
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_L_720p_prior_best.pt",
@@ -64,9 +64,9 @@
         "gmacs": 2.555
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 7.748603820800781e-07,
-      "fp16_vs_fp32_psnr": 60.97,
-      "baked_fp16_vs_fp32_psnr": 61.62
+      "prior_bake_max_abs_err": 7.301568984985352e-07,
+      "fp16_vs_fp32_psnr": 60.99,
+      "baked_fp16_vs_fp32_psnr": 61.63
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_P_540p_prior_best.pt",
@@ -81,9 +81,9 @@
         "gmacs": 23.907
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 7.152557373046875e-07,
-      "fp16_vs_fp32_psnr": 61.0,
-      "baked_fp16_vs_fp32_psnr": 61.72
+      "prior_bake_max_abs_err": 6.854534149169922e-07,
+      "fp16_vs_fp32_psnr": 60.98,
+      "baked_fp16_vs_fp32_psnr": 61.7
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_P_720p_prior_best.pt",
@@ -98,9 +98,9 @@
         "gmacs": 37.424
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 7.748603820800781e-07,
-      "fp16_vs_fp32_psnr": 60.71,
-      "baked_fp16_vs_fp32_psnr": 61.47
+      "prior_bake_max_abs_err": 8.344650268554688e-07,
+      "fp16_vs_fp32_psnr": 60.7,
+      "baked_fp16_vs_fp32_psnr": 61.45
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_S_540p_noprior_best.pt",
@@ -116,8 +116,8 @@
       },
       "fold_max_abs_err": 0.0,
       "prior_bake_max_abs_err": 0.0,
-      "fp16_vs_fp32_psnr": 61.17,
-      "baked_fp16_vs_fp32_psnr": 61.18
+      "fp16_vs_fp32_psnr": 61.1,
+      "baked_fp16_vs_fp32_psnr": 61.12
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_S_540p_prior_best.pt",
@@ -132,9 +132,9 @@
         "gmacs": 5.225
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 9.5367431640625e-07,
-      "fp16_vs_fp32_psnr": 60.75,
-      "baked_fp16_vs_fp32_psnr": 61.22
+      "prior_bake_max_abs_err": 8.940696716308594e-07,
+      "fp16_vs_fp32_psnr": 60.76,
+      "baked_fp16_vs_fp32_psnr": 61.25
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_S_720p_noprior_best.pt",
@@ -150,8 +150,8 @@
       },
       "fold_max_abs_err": 0.0,
       "prior_bake_max_abs_err": 0.0,
-      "fp16_vs_fp32_psnr": 61.14,
-      "baked_fp16_vs_fp32_psnr": 61.14
+      "fp16_vs_fp32_psnr": 61.16,
+      "baked_fp16_vs_fp32_psnr": 61.16
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_S_720p_prior_best.pt",
@@ -166,9 +166,9 @@
         "gmacs": 6.619
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 7.748603820800781e-07,
-      "fp16_vs_fp32_psnr": 61.05,
-      "baked_fp16_vs_fp32_psnr": 61.58
+      "prior_bake_max_abs_err": 7.152557373046875e-07,
+      "fp16_vs_fp32_psnr": 61.01,
+      "baked_fp16_vs_fp32_psnr": 61.54
     }
   ],
   "errors": []
