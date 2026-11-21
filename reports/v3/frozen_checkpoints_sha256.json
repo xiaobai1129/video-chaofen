@@ -1,0 +1,61 @@
+{
+  "frozen_utc": "2026-11-21T07:09:27Z",
+  "checkpoints": {
+    "chroma_S_540p_best.pt": {
+      "size_bytes": 12951,
+      "sha256": "90a01dd295b13916203430a112f703c8d0b9018e378c60a7acbdab3044fed408"
+    },
+    "chroma_S_720p_best.pt": {
+      "size_bytes": 49623,
+      "sha256": "2891c6df76844cb510bb235ef6989534206264f4b9becec1b3817d6b59f21367"
+    },
+    "client_L_540p_noprior_best.pt": {
+      "size_bytes": 2040339,
+      "sha256": "a4fdc8c8fd9b419b70c5ad350ba06ebfbcb64ba934bdc324460e9f7b2b04c106"
+    },
+    "client_L_540p_prior_best.pt": {
+      "size_bytes": 3781875,
+      "sha256": "bf01e89f5ad45932b4c0e34189d0fb5897aa58d0126dbcbb3643a04155975ca3"
+    },
+    "client_L_720p_noprior_best.pt": {
+      "size_bytes": 1931219,
+      "sha256": "dbfd32b03218cfa485383028bb91d8554bbed773192b48fbf40a0d9f8cf5cb90"
+    },
+    "client_L_720p_prior_best.pt": {
+      "size_bytes": 3535603,
+      "sha256": "db5ee8def7e4e45422c4e351e6e35d4c88aadca961eb93a1c8cc2c6340d6f094"
+    },
+    "client_P_540p_prior_best.pt": {
+      "size_bytes": 22259659,
+      "sha256": "8acebabb494a61ecde45f0aadc068d87a69c589ff5c704dc28ad7ce3f38874d1"
+    },
+    "client_P_720p_prior_best.pt": {
+      "size_bytes": 20112745,
+      "sha256": "19adcfc82f36677c19f1cee2529ff8f51fbdbcd3777588d014baa07ecaa7b489"
+    },
+    "client_S_540p_noprior_best.pt": {
+      "size_bytes": 5652683,
+      "sha256": "cc884130fd2c227f8c968568d0007c6a84d01f55947078c20f98235f0863475c"
+    },
+    "client_S_540p_prior_best.pt": {
+      "size_bytes": 8864578,
+      "sha256": "aa9e5a8d54427f2a8e21d4998e3560237e7b0e9a0463bab925a6fa82c43f357c"
+    },
+    "client_S_720p_noprior_best.pt": {
+      "size_bytes": 4184907,
+      "sha256": "d758ec6328295fdc096f9bcd4b2013f0592ae04b2eb1f8f0b360fed306f05fa3"
+    },
+    "client_S_720p_prior_best.pt": {
+      "size_bytes": 6474114,
+      "sha256": "c0fe17f66fb203dabefc2e0b566af0a282889d83535cef99ecc457d89c8cf834"
+    },
+    "ub_540p_best.pt": {
+      "size_bytes": 32642507,
+      "sha256": "29a4401cbca0934cd4f5ec838f11694389cb5838769cd3fd6384a53008d4f581"
+    },
+    "ub_720p_best.pt": {
+      "size_bytes": 36679387,
+      "sha256": "f0f2202a074e41833c7f010069d71c78e7209c7aff7c36f38bd195550a7bb34c"
+    }
+  }
+}
