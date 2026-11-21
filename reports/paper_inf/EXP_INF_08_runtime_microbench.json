@@ -1,0 +1,185 @@
+{
+  "gpu_name": "NVIDIA L4",
+  "microbenchmark": [
+    {
+      "ckpt": "client_L_540p_noprior_best.pt",
+      "arch_version": "v3",
+      "use_prior": false,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 11.2554,
+      "cpu_bake_p50_ms": 11.1159,
+      "cpu_bake_p99_ms": 13.2213,
+      "gpu_fp16_bs1_ms": 2.0911,
+      "gpu_fp16_bs1_fps": 478.2
+    },
+    {
+      "ckpt": "client_L_540p_prior_best.pt",
+      "arch_version": "v3",
+      "use_prior": true,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 13.5767,
+      "cpu_bake_p50_ms": 13.4794,
+      "cpu_bake_p99_ms": 14.8655,
+      "gpu_fp16_bs1_ms": 2.158,
+      "gpu_fp16_bs1_fps": 463.4
+    },
+    {
+      "ckpt": "client_L_720p_noprior_best.pt",
+      "arch_version": "v3",
+      "use_prior": false,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 11.5044,
+      "cpu_bake_p50_ms": 11.1554,
+      "cpu_bake_p99_ms": 15.5226,
+      "gpu_fp16_bs1_ms": 2.4561,
+      "gpu_fp16_bs1_fps": 407.1
+    },
+    {
+      "ckpt": "client_L_720p_prior_best.pt",
+      "arch_version": "v3",
+      "use_prior": true,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 15.5465,
+      "cpu_bake_p50_ms": 13.8273,
+      "cpu_bake_p99_ms": 46.3657,
+      "gpu_fp16_bs1_ms": 2.5576,
+      "gpu_fp16_bs1_fps": 391.0
+    },
+    {
+      "ckpt": "client_P_540p_prior_best.pt",
+      "arch_version": "v3",
+      "use_prior": true,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 38.9228,
+      "cpu_bake_p50_ms": 36.9267,
+      "cpu_bake_p99_ms": 73.0853,
+      "gpu_fp16_bs1_ms": 6.6371,
+      "gpu_fp16_bs1_fps": 150.7
+    },
+    {
+      "ckpt": "client_P_720p_prior_best.pt",
+      "arch_version": "v3",
+      "use_prior": true,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 30.6853,
+      "cpu_bake_p50_ms": 30.4423,
+      "cpu_bake_p99_ms": 37.2469,
+      "gpu_fp16_bs1_ms": 9.9845,
+      "gpu_fp16_bs1_fps": 100.2
+    },
+    {
+      "ckpt": "client_S_540p_noprior_best.pt",
+      "arch_version": "v3",
+      "use_prior": false,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 13.7712,
+      "cpu_bake_p50_ms": 13.6777,
+      "cpu_bake_p99_ms": 15.4814,
+      "gpu_fp16_bs1_ms": 2.5624,
+      "gpu_fp16_bs1_fps": 390.3
+    },
+    {
+      "ckpt": "client_S_540p_prior_best.pt",
+      "arch_version": "v3",
+      "use_prior": true,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 17.5145,
+      "cpu_bake_p50_ms": 17.392,
+      "cpu_bake_p99_ms": 19.5908,
+      "gpu_fp16_bs1_ms": 2.5626,
+      "gpu_fp16_bs1_fps": 390.2
+    },
+    {
+      "ckpt": "client_S_720p_noprior_best.pt",
+      "arch_version": "v3",
+      "use_prior": false,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 13.5123,
+      "cpu_bake_p50_ms": 13.367,
+      "cpu_bake_p99_ms": 17.6161,
+      "gpu_fp16_bs1_ms": 3.4315,
+      "gpu_fp16_bs1_fps": 291.4
+    },
+    {
+      "ckpt": "client_S_720p_prior_best.pt",
+      "arch_version": "v3",
+      "use_prior": true,
+      "gpu_name": "NVIDIA L4",
+      "cpu_bake_mean_ms": 17.1681,
+      "cpu_bake_p50_ms": 17.0359,
+      "cpu_bake_p99_ms": 18.5765,
+      "gpu_fp16_bs1_ms": 3.3942,
+      "gpu_fp16_bs1_fps": 294.6
+    }
+  ],
+  "baseline_gpu_timing": [
+    {
+      "method": "Keys_Bicubic",
+      "res_label": "540p",
+      "dtype": "fp16",
+      "gpu_name": "NVIDIA L4",
+      "gpu_bs1_ms": 0.4628,
+      "gpu_bs1_fps": 2160.8
+    },
+    {
+      "method": "AMD_FSR1",
+      "res_label": "540p",
+      "dtype": "fp32",
+      "gpu_name": "NVIDIA L4",
+      "gpu_bs1_ms": 12.7498,
+      "gpu_bs1_fps": 78.4
+    },
+    {
+      "method": "Keys_Bicubic",
+      "res_label": "720p",
+      "dtype": "fp16",
+      "gpu_name": "NVIDIA L4",
+      "gpu_bs1_ms": 0.4918,
+      "gpu_bs1_fps": 2033.5
+    },
+    {
+      "method": "AMD_FSR1",
+      "res_label": "720p",
+      "dtype": "fp32",
+      "gpu_name": "NVIDIA L4",
+      "gpu_bs1_ms": 13.0816,
+      "gpu_bs1_fps": 76.4
+    },
+    {
+      "method": "ZeroShot_SPAN_x2_ch48",
+      "res_label": "540p",
+      "dtype": "amp_fp16",
+      "gpu_name": "NVIDIA L4",
+      "params": 2221140,
+      "gpu_bs1_ms": 58.8401,
+      "gpu_bs1_fps": 17.0
+    },
+    {
+      "method": "ZeroShot_RLFN_x4_NTIRE22",
+      "res_label": "540p",
+      "dtype": "amp_fp16",
+      "gpu_name": "NVIDIA L4",
+      "params": 317218,
+      "gpu_bs1_ms": 54.4659,
+      "gpu_bs1_fps": 18.4
+    },
+    {
+      "method": "ZeroShot_RealESRGAN_AnimeV3_x4",
+      "res_label": "540p",
+      "dtype": "amp_fp16",
+      "gpu_name": "NVIDIA L4",
+      "params": 621424,
+      "gpu_bs1_ms": 59.7805,
+      "gpu_bs1_fps": 16.7
+    },
+    {
+      "method": "ZeroShot_BasicVSRPP_REDS4_x4",
+      "res_label": "540p",
+      "dtype": "amp_fp16",
+      "gpu_name": "NVIDIA L4",
+      "params": 7322927,
+      "gpu_bs1_ms": 935.4867,
+      "gpu_bs1_fps": 1.1
+    }
+  ]
+}
