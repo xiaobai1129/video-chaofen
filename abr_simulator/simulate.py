@@ -153,21 +153,31 @@ def _choose_bola(
     max_buf_s: float,
     gamma: float,
     lam: float,
+    seg_dur_s: float = 2.0,
 ) -> LadderRung:
+    """Standard Lyapunov BOLA objective: (V * (utility(r) + gamma) - buf_s) / size_bits(r).
+
+    When `vmaf_cap` is provided, caps the upper ladder at the cheapest rung meeting the quality
+    floor while preserving lower rungs so buffer depletion still triggers graceful down-switching.
+    """
     pool = candidates or ladder[:1]
     if vmaf_cap is not None:
-        satisfactory = [r for r in pool if _meets_cap(r, vmaf_cap)]
+        satisfactory = [r for r in ladder if _meets_cap(r, vmaf_cap)]
         if satisfactory:
-            pool = satisfactory
+            cap_bitrate = min(r.bitrate_kbps for r in satisfactory)
+            capped_pool = [r for r in pool if r.bitrate_kbps <= cap_bitrate + 1e-6]
+            if capped_pool:
+                pool = capped_pool
     vmin = min(r.eff_vmaf_neg for r in ladder)
     vmax = max(r.eff_vmaf_neg for r in ladder)
-    bmax = max(r.bitrate_kbps for r in ladder) or 1.0
-    buffer_term = gamma * min(buf_s, max_buf_s) / max(max_buf_s, 1e-6)
     vspan = max(vmax - vmin, 1e-6)
+    # Standard Spiteri et al. Lyapunov weight V calibrated to buffer capacity & gamma
+    v_weight = max(max_buf_s, 2.0 * seg_dur_s) / max(gamma + 0.5 * lam, 0.25)
 
     def _score(r: LadderRung) -> float:
         utility = (r.eff_vmaf_neg - vmin) / vspan
-        return utility + buffer_term - lam * (r.bitrate_kbps / bmax)
+        size_bits = max(r.bitrate_kbps * 1000.0 * seg_dur_s, 1.0)
+        return (v_weight * (utility + gamma) - buf_s) / size_bits
 
     return max(pool, key=_score)
 
@@ -283,7 +293,7 @@ def simulate_session(
             chosen = _choose_rate_cap(rungs, candidates, vmaf_cap)
         elif policy == "sr_bola":
             chosen = _choose_bola(
-                rungs, candidates, vmaf_cap, buf_s, max_buf_s, bola_gamma, bola_lambda
+                rungs, candidates, vmaf_cap, buf_s, max_buf_s, bola_gamma, bola_lambda, seg_dur_s
             )
         else:
             chosen = _choose_robust_mpc(

@@ -183,6 +183,16 @@ def compute_native_1080p_rd(
     if not cands:
         return defaultdict(list)
 
+    sig = [[str(s["encoded_path"]), int(Path(s["encoded_path"]).stat().st_size)] for s in sorted(cands, key=lambda x: str(x["encoded_path"]))]
+    cache_p = ROOT / "dataset" / f".cache_native_1080p_rd_{split}_{max_frames}.json"
+    if cache_p.is_file():
+        try:
+            cached = json.loads(cache_p.read_text(encoding="utf-8"))
+            if cached.get("sig") == sig:
+                return _deserialize_native_rd(cached.get("data"))
+        except Exception:
+            pass
+
     def _eval_one(s: dict[str, Any]) -> tuple[tuple[str, str], dict[str, float]]:
         cid = s["source_content_id"]
         gt_u8 = gt_u8_map[cid]
@@ -202,6 +212,11 @@ def compute_native_1080p_rd(
     with ThreadPoolExecutor(max_workers=vmaf_workers) as ex:
         for key, pt in ex.map(_eval_one, cands):
             grouped[key].append(pt)
+    try:
+        cache_p.parent.mkdir(parents=True, exist_ok=True)
+        cache_p.write_text(json.dumps({"sig": sig, "data": _serialize_native_rd(grouped)}), encoding="utf-8")
+    except Exception:
+        pass
     return grouped
 
 
@@ -398,12 +413,17 @@ def load_eval_streams(
     split: str, res_label: str, max_streams: int
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     manifest = {m["source_content_id"]: m for m in json.loads((ROOT / "manifests" / "dataset_manifest.json").read_text())}
-    sources = [ROOT / "manifests" / "encoded_streams.jsonl"]
-    if split == "test":
-        uvg_grid = ROOT / "manifests" / "uvg_test_bdrate_streams.jsonl"
-        if uvg_grid.is_file():
-            sources.append(uvg_grid)
-        sources.append(ROOT / "manifests" / "streams.jsonl")
+    full24_p = ROOT / "manifests" / "test_full24_streams.jsonl"
+    use_full24 = (split == "test" and full24_p.is_file())
+    if use_full24:
+        sources = [full24_p]
+    else:
+        sources = [ROOT / "manifests" / "encoded_streams.jsonl"]
+        if split == "test":
+            uvg_grid = ROOT / "manifests" / "uvg_test_bdrate_streams.jsonl"
+            if uvg_grid.is_file():
+                sources.append(uvg_grid)
+            sources.append(ROOT / "manifests" / "streams.jsonl")
     all_streams: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
     for jp in sources:
@@ -423,7 +443,10 @@ def load_eval_streams(
         val_streams = [s for s in all_streams if s["split"] == "val" and s["res_label"] == res_label]
         return all_streams, _select_stratified_val_subset(val_streams, max_streams), anchor_info
 
-    all_streams, anchor_info = discover_anchor_crf_streams(all_streams, split)
+    if use_full24:
+        anchor_info = {"enabled": True, "split": "test", "source": str(full24_p), "discovered_count": 0}
+    else:
+        all_streams, anchor_info = discover_anchor_crf_streams(all_streams, split)
     test_streams = [
         s for s in all_streams
         if s.get("split") == "test"

@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""EXP-INF-03: External Pretrained SOTA Zero-Shot Inference + Same-Domain Ceiling Teachers.
+
+Zero retraining. Evaluates on 120-frame Val & Blind Test:
+  1. External Zero-Shot Pretrained SOTA:
+     - SPAN x2 (ch48, NTIRE'24 ESR 1st)
+     - RLFN x4 (team04, NTIRE'22 ESR 1st, downscaled to 1080p)
+     - Real-ESRGAN-animevideo-v3 x4 (SRVGGNetCompact, downscaled to 1080p)
+     - BasicVSR++ (REDS4 x4 multi-frame, downscaled to 1080p)
+  2. Same-Domain Ceiling Teachers (already trained in this repo):
+     - TA-Net (`checkpoints/ta_540p_best.pt`, single-frame 1.11M, 540p)
+     - UpperBoundMultiFrameNet (`checkpoints/v3/ub_{540p,720p}_best.pt`, bidirectional T=7 + RAFT)
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+
+ROOT = Path("/root/workspace/video-chaofen")
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from client_sdk.baselines.fsr1 import FSR1Baseline, lanczos3_upscale
+from research_core.train_upper_bound import extract_display_rel_packet_bits
+from research_core.upper_bound.models import TANet, UpperBoundMultiFrameNet
+from scripts.eval_protocol import eval_models_bdrate_and_badcases as ev
+from scripts.eval_protocol.metrics import compute_e_temporal, compute_psnr, run_vmaf_y4m
+from scripts.external_sota_models import load_external_sota_models
+
+
+@torch.no_grad()
+def evaluate_upper_bound_teacher(
+    ub_model: UpperBoundMultiFrameNet,
+    streams: list[dict[str, Any]],
+    gt_u8_map: dict[str, torch.Tensor],
+    lr_u8_map: dict[str, torch.Tensor],
+    raft_map: dict[str, tuple[torch.Tensor, torch.Tensor]],
+    device: torch.device,
+    vmaf_workers: int = 8,
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    vmaf_jobs: list[tuple[int, np.ndarray, np.ndarray, int, int]] = []
+    ub_model.eval()
+
+    for idx, s in enumerate(streams):
+        cid = s["source_content_id"]
+        gt_u8 = gt_u8_map[cid]
+        lr_u8 = lr_u8_map[s["encoded_path"]]
+        n_f = min(int(gt_u8.shape[0]), int(lr_u8.shape[0]))
+        gt_t = gt_u8[:n_f].unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
+        lr_t = lr_u8[:n_f].unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
+        prior = ev.build_prior_tensor(s, 7, device)
+
+        rel_bits = extract_display_rel_packet_bits(s["encoded_path"], max_frames=n_f)
+        if len(rel_bits) < n_f:
+            rel_bits = rel_bits + [0.0] * (n_f - len(rel_bits))
+        rb_t = torch.tensor(rel_bits[:n_f], dtype=torch.float32, device=device)
+
+        fl_all, mk_all = raft_map.get(cid, (None, None))
+        out_frames = torch.empty_like(gt_t)
+
+        # Sliding 7-frame window with trim_halo=1 for interior frames, full window at boundaries
+        pos = 0
+        while pos < n_f:
+            t0 = max(0, min(pos - 1, n_f - 7)) if n_f >= 7 else 0
+            t1 = min(n_f, t0 + 7)
+            x_win = lr_t[t0:t1].unsqueeze(0)
+            r_win = rb_t[t0:t1].unsqueeze(0)
+            fl_w = fl_all[t0 : t1 - 1].unsqueeze(0).to(device) if (fl_all is not None and t1 - t0 > 1) else None
+            mk_w = mk_all[t0 : t1 - 1].unsqueeze(0).to(device) if (mk_all is not None and t1 - t0 > 1) else None
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                pred_w = ub_model(x_win, flows_to_prev=fl_w, valid_masks=mk_w, prior=prior, frame_rel_bits=r_win, trim_halo=0).float().squeeze(0)
+            if t1 - t0 >= 7:
+                if t0 == 0 and pos == 0:
+                    out_frames[0:6] = pred_w[0:6]
+                    pos = 6
+                elif t1 == n_f:
+                    out_frames[pos:n_f] = pred_w[pos - t0 :]
+                    pos = n_f
+                else:
+                    out_frames[t0 + 1 : t1 - 1] = pred_w[1:-1]
+                    pos = t1 - 1
+            else:
+                out_frames[t0:t1] = pred_w
+                pos = t1
+
+        pred_u8 = (out_frames[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
+        gt_np = gt_u8[:n_f].numpy()
+        psnr_y = compute_psnr(pred_u8, gt_np)
+        overshoot, flat_mse = ev.compute_spatial_diagnostics(out_frames, gt_t)
+        etemp = None
+        if fl_all is not None and mk_all is not None:
+            npairs = min(n_f - 1, int(fl_all.shape[0]))
+            if npairs > 0:
+                etemp = compute_e_temporal(
+                    out_frames[1 : npairs + 1],
+                    out_frames[:npairs],
+                    gt_t[1 : npairs + 1],
+                    gt_t[:npairs],
+                    fl_all[:npairs].to(device),
+                    mk_all[:npairs].to(device),
+                )
+
+        records.append({
+            "source_content_id": cid,
+            "res_label": s["res_label"],
+            "codec": s["codec"],
+            "mode": s["mode"],
+            "crf": int(s["crf"]),
+            "es_bitrate_kbps": float(s["es_bitrate_kbps"]),
+            "psnr_y": round(psnr_y, 4),
+            "e_temporal": round(etemp, 6) if etemp is not None else None,
+            "halo_overshoot": round(overshoot, 5),
+            "flat_mse_1e4": round(flat_mse * 1e4, 4),
+        })
+        vmaf_jobs.append((idx, gt_np, pred_u8, int(gt_np.shape[2]), int(gt_np.shape[1])))
+
+    def _run(job: tuple[int, np.ndarray, np.ndarray, int, int]) -> tuple[int, dict[str, float]]:
+        j_idx, ref_np, dist_np, w, h = job
+        return j_idx, run_vmaf_y4m(ref_np, dist_np, w, h, threads=2)
+
+    with ThreadPoolExecutor(max_workers=vmaf_workers) as ex:
+        for j_idx, vm in ex.map(_run, vmaf_jobs):
+            records[j_idx]["vmaf"] = round(vm["vmaf"], 3)
+            records[j_idx]["vmaf_neg"] = round(vm["vmaf_neg"], 3)
+            records[j_idx]["vmaf_phone"] = round(vm.get("vmaf_phone", vm["vmaf"]), 3)
+    return records
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="EXP-INF-03: Zero-Shot External SOTA & Same-Domain Ceiling Teachers")
+    parser.add_argument("--splits", default="val,test")
+    parser.add_argument("--vmaf-workers", type=int, default=8)
+    parser.add_argument("--skip-basicvsrpp", action="store_true")
+    parser.add_argument("--out-dir", type=Path, default=ROOT / "reports" / "paper_inf")
+    args = parser.parse_args()
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    ext_models = load_external_sota_models(device)
+    if args.skip_basicvsrpp:
+        ext_models.pop("ZeroShot_BasicVSRPP_REDS4_x4", None)
+
+    for split in [s.strip() for s in args.splits.split(",") if s.strip()]:
+        split_payload: dict[str, Any] = {"split": split, "resolutions": {}}
+        for res_label in ("540p", "720p"):
+            scale = 2.0 if res_label == "540p" else 1.5
+            all_streams, eval_streams, _ = ev.load_eval_streams(split, res_label, max_streams=0)
+            if not eval_streams:
+                continue
+            gt_map, lr_map, raft_map = ev.load_val_y_and_raft(eval_streams, max_frames=120)
+            nat_rd = ev.compute_native_1080p_rd(all_streams, gt_map, split=split, max_frames=120, vmaf_workers=args.vmaf_workers)
+            bic_recs = ev.evaluate_method("A1_keys_bicubic", lambda x: lanczos3_upscale(x, scale=scale), 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
+            fsr_mod = FSR1Baseline(scale=scale).to(device).eval()
+            fsr_recs = ev.evaluate_method("A1plus_fsr1", lambda x: fsr_mod(x), 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
+
+            res_entry: dict[str, Any] = {"num_streams": len(eval_streams), "models": {}}
+
+            # 1. External Zero-Shot SOTA
+            for m_name, m_wrap in ext_models.items():
+                recs = ev.evaluate_method(m_name, m_wrap, 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
+                summ = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
+                summ["params"] = int(sum(p.numel() for p in m_wrap.parameters()))
+                res_entry["models"][m_name] = summ
+                print(f"[EXP-INF-03] {split} {res_label} {m_name}: {summ['overall']} | bd_vs_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}%", flush=True)
+
+            # 2. TA-Net (540p only)
+            ta_p = ROOT / "checkpoints" / "ta_540p_best.pt"
+            if res_label == "540p" and ta_p.is_file():
+                ta_st = torch.load(ta_p, map_location="cpu", weights_only=False)
+                ta_mod = TANet(scale=2.0, channels=64, num_blocks=10, use_prior=True, prior_dim=2, arch_version="v1").to(device).eval()
+                ta_mod.load_state_dict(ta_st["model"])
+                recs = ev.evaluate_method("Ceiling_TANet_540p", ta_mod, 2, True, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
+                summ = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
+                summ["params"] = int(sum(p.numel() for p in ta_mod.parameters()))
+                res_entry["models"]["Ceiling_TANet_540p"] = summ
+                print(f"[EXP-INF-03] {split} {res_label} Ceiling_TANet_540p: {summ['overall']} | bd_vs_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}%", flush=True)
+
+            # 3. UpperBoundMultiFrameNet (T=7)
+            ub_p = ROOT / "checkpoints" / "v3" / f"ub_{res_label}_best.pt"
+            if ub_p.is_file():
+                ub_st = torch.load(ub_p, map_location="cpu", weights_only=False)
+                ub_mod = UpperBoundMultiFrameNet(
+                    scale=float(ub_st.get("scale", scale)),
+                    channels=int(ub_st.get("channels", 96)),
+                    num_blocks=int(ub_st.get("num_blocks", 8)),
+                    prior_dim=int(ub_st.get("prior_dim", 7)),
+                    arch_version=str(ub_st.get("arch_version", "v3")),
+                ).to(device).eval()
+                ub_mod.load_state_dict(ub_st["model"])
+                recs = evaluate_upper_bound_teacher(ub_mod, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
+                summ = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
+                summ["params"] = int(sum(p.numel() for p in ub_mod.parameters()))
+                res_entry["models"][f"Ceiling_UpperBound_T7_{res_label}"] = summ
+                print(f"[EXP-INF-03] {split} {res_label} Ceiling_UpperBound_T7_{res_label}: {summ['overall']} | bd_vs_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}%", flush=True)
+
+            split_payload["resolutions"][res_label] = res_entry
+
+        out_path = args.out_dir / f"EXP_INF_03_zeroshot_and_ceilings_{split}.json"
+        out_path.write_text(json.dumps(split_payload, indent=2), encoding="utf-8")
+        print(f"[EXP-INF-03] Wrote {out_path}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

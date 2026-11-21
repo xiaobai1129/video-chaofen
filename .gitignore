@@ -1,6 +1,7 @@
 # Datasets & large media assets
 dataset/
 !dataset/.gitkeep
+abr_simulator/traces/
 *.tar
 *.tar.gz
 *.tgz
