@@ -78,3 +78,4 @@ done
 - [x] V3 Stage 2–7 全部跑完收官后，补录 `checkpoints/v3/`、`reports/v3/` 与 `git log` 最终核查记录（见 2026-11-21 结项核查）。
 - [ ] 结项文档提交后执行 `bash colab_sync.sh --sync` 和 `--verify`，确认云盘 `.git/` 与 `git_repo_backup.tar.gz` 更新到最新 HEAD。
 - [ ] 确认不再需要实例后，再停止同步 / 保活守护进程并释放 Colab 实例。
+- [ ] **关机前最后一步**（SSH 终端即可，不需要 Notebook）：`bash flush_gdrive_before_shutdown.sh`。脚本依次执行最后同步、停守护进程、实时显示上传进度，最后调用 `drive --push_changes_and_quit` 推完剩余改动并卸载云盘，等价于 `drive.flush_and_unmount()`。
