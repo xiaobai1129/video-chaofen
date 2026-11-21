@@ -1,69 +1,80 @@
-# video-chaofen 跨实例迁移与 V3 接力交接文档 (`jiaojie.md`)
+# video-chaofen 结项交接文档 (`jiaojie.md`)
 
-> **文档定位**：记录项目 **V1 / V2 历史收官基线**、**V3 全栈方案当前运行进展**，以及当当前 Colab GPU 实例接近 24 小时上限被回收时，在**新实例上一条命令无损接力续训 V3 Stage 1–7** 的完整交接 SOP。  
-> - 运维细节参见 [`COLAB_OPS.md`](./COLAB_OPS.md)；算法诊断参见 [`idea3.md`](./idea3.md)；论文补实验路线参见 [`paper/list.md`](./paper/list.md)。
-
----
-
-## 一、 已归档里程碑与历史基线
-
-- **唯一云盘主目录**：`/content/gdrive/MyDrive/colab/video-chaofen`
-- **本地工作区**：`/root/workspace/video-chaofen`
-- **Round-1（V1）**：完整归档于 `archive/round1_150ep/`，审计报告见 [`reports/round1_v1_badcase_and_bdrate.json`](./reports/round1_v1_badcase_and_bdrate.json)。
-- **Round-2（V2，150 Epoch 收官）**：`main @ 8349d2e / fec661c`，检查点位于 `checkpoints/ta_540p_*.pt` 与 `checkpoints/client_*_540p_*.pt`，完整报告见 [`reports/round2_v2_badcase_and_bdrate.json`](./reports/round2_v2_badcase_and_bdrate.json)（64 条 540p 验证流上 `Client-P` 达到 `29.278 dB / VMAF-NEG 62.00 / BD-rate vs 1080p -21.38%`）。
+> **文档定位**：记录项目**最终状态**、产物位置，以及如需在新 Colab 实例上**复现 / 续做实验**时的 SOP。
+> 最终结果与结论见 [`README.md`](./README.md)；运维细节见 [`COLAB_OPS.md`](./COLAB_OPS.md)；论文后续实验见 [`paper/list.md`](./paper/list.md)。
 
 ---
 
-## 二、 当前状态：V3 全栈正式全量流水线（`run_v3_graduation_pipeline.py --mode formal`）
+## 一、 最终状态（2026-11-21 结项）
 
-V3 已把 [`idea3.md`](./idea3.md)（`#301–#320`）全部代码改造完成，并通过全套单元测试与无头 OpenGL ES 3.2 验证（`reports/pilot_v3/` 10 模型 `fold=0.0`, `bake<1e-6`, `blob 36–407 KB < 420 KB`, `GLES vs FP16 73.71–75.29 dB`），当前已进入**正式全量 7 阶段长训**：
+- **代码基准**：`main @ 77bc9b1`（`feat(v3-test): complete UVG 6-clip multi-CRF blind test BD-rate eval`）。
+- **V3 正式 7 阶段流水线**：`2026-11-21 06:13:54 UTC` 全部完成（`logs/v3_pipeline_all_done.flag`），自动提交 `5cfdd90`。
+- **权重冻结**：`reports/v3/frozen_checkpoints_sha256.json`（`2026-11-21T07:09:27Z`，提交 `8cb353a`），涵盖 2 个上限教师、10 个学生、2 个色度头。
+- **冻结 Test 盲测**：UVG 6 段多 CRF 网格，540p / 720p 各 12/12 曲线对有效（`reports/v3/eval_test_{540p,720p}_bdrate.json`，提交 `77bc9b1`）。
 
-| 阶段 | 执行模块 | 关键配置与状态 |
+| 阶段 | 结果 |
+| :--- | :--- |
+| Stage 1 | ✅ 4,180 条 V3 增补流，云盘 `dataset/compact_shards/v3_supplement.tar`（6,205.5 MB） |
+| Stage 2 | ✅ `UB-540p` / `UB-720p` 各 45 epoch，最佳 Val PSNR `29.870 / 30.985 dB` |
+| Stage 3 | ✅ 540p / 720p 各 5 个学生，120 epoch（A 1–36 / B 37–98 / C 99–120，QAT 109–120） |
+| Stage 4 | ✅ 双倍率色度头（负结果：未超过 bicubic） |
+| Stage 5 | ✅ 10 模型 fold=0、bake ≤ 1.1e-6，FP16 36–407 KB、INT8 26–220 KB |
+| Stage 6 | ✅ GLES 3.2 对齐 73.7–75.2 dB；x264/x265 共享配方通过双群体门控；热片 Sidecar（负结果） |
+| Stage 7 | ✅ Val 评测 + 实测 PCHIP 阶梯 + ABR 仿真（主策略省流 18.77%）；7d Test 盲测 ✅ |
+
+**核心数字（`Client-P`，baked-FP16）**：Val BD-rate vs Lanczos `−24.50%`（540p）/ `−18.17%`（720p）；UVG 盲测 `−10.40%` / `−7.31%`。
+
+---
+
+## 二、 产物位置
+
+| 产物 | 本地路径 | 云盘 / Git |
 | :--- | :--- | :--- |
-| **Stage 1** ✅ | [`scripts/data_governance/build_v3_supplement.py`](./scripts/data_governance/build_v3_supplement.py) | **已完成**：产出 `4,180` 条 train-only 增补流（[`manifests/v3_supplement_streams.jsonl`](./manifests/v3_supplement_streams.jsonl)），已原子上传云盘 `dataset/compact_shards/v3_supplement.tar`（`6,205.5 MB`）并提交 Git（`c7616ca`） |
-| **Stage 2** 🔄 | [`research_core/train_upper_bound.py`](./research_core/train_upper_bound.py) | **正在运行**：`T=7` 双向光流+包长比多帧上限教师（`540p` & `720p` 各 45 Epoch，`~4.6–4.8h/分辨率`，每 `50 步/120s` 步级断点同步云盘）；`UB-540p` 第 9 轮 Val PSNR 已达 **`29.654 dB`**（已超 V2 120 轮单帧 `TA-Net`） |
-| **Stage 3** ⏳ | [`research_core/train_multi_client_gpu.py`](./research_core/train_multi_client_gpu.py) | 排队自动执行：`540p (×2)` 与 `720p (×1.5)` 五档 V3 学生（`L:prior, L:noprior, S:noprior, S:prior, P:prior`）各 150 Epoch，`--compile` + 全层 QAT + `baked-FP16` Pareto Soup（约 `30–37h`，`25 步/120s` 步级同步 `checkpoints/v3/`） |
-| **Stage 4–7** ⏳ | `train_chroma_head.py` → `fold_and_verify.py` → `pack_shader_weights.py` → `verify_compute_shader.py` / `sender_opt` / `hot_vod` → `eval` & `abr_simulator` | 排队自动执行：双倍率 `UV` 头、10 模型折叠打包（FP16 + INT8）、GLES 3.2 逐像素校验、双群体共享编码寻优、热片 `336B/2s` 独立赛道、双倍率 BD-rate（PCHIP+Akima / VMAF-NEG+Phone）与三桶 ABR 省流仿真，每步自动提交 `reports/v3` 至 Git 与云盘（合计约 `1h`） |
+| 最终权重 | `checkpoints/v3/*_best.pt` | 云盘 `checkpoints/v3/` |
+| 部署模型 / 着色器包 | `outputs/v3/exported/`、`outputs/v3/shaders/` | 云盘 `outputs/v3/` |
+| 报告 | `reports/v3/` | Git + 云盘 |
+| 日志 | `logs/v3/` | 云盘 `logs/v3/` |
+| 数据集分片 | `dataset/` | 云盘 `dataset/compact_shards/`（45 分片 + `val_y_cache.tar` + `v3_supplement.tar`） |
+| UVG Test 网格清单 | `manifests/uvg_test_bdrate_streams.jsonl` | Git（编码流在 `dataset/encoded/test_bdrate/`，需要时用 `build_uvg_test_bdrate_grid.py` 重建） |
+| Git 仓库备份 | `.git/` | 云盘 `.git/` 与 `git_repo_backup.tar.gz` |
 
-> **预计总周期**：V3 全量 7 阶段共约 **42–48 小时**，超出单台 Colab 实例 24 小时生命周期约 1 轮次，因此需通过下文第 3 节单命令在新实例上无缝接力收官。
+- **唯一云盘主目录**：`/content/gdrive/MyDrive/colab/video-chaofen`（FUSE 挂载点冲突时回退到 `/content/drive/MyDrive/colab/video-chaofen`）。
+- **历史基线**：V1 报告 `reports/round1_v1_badcase_and_bdrate.json`（权重归档 `archive/round1_150ep/` 仅在云盘）；V2 报告 `reports/round2_v2_badcase_and_bdrate.json`，权重 `checkpoints/ta_540p_*.pt`、`checkpoints/client_*_540p_*.pt`。
 
 ---
 
-## 三、 新 Colab 实例无缝接力 SOP（旧实例满 24h 后执行）
+## 三、 新实例复现 / 续做 SOP
 
-### 第 1 步：在新实例 Notebook 挂载 Google Drive
+### 第 1 步：挂载 Google Drive
 ```python
 from google.colab import drive
 drive.mount('/content/drive')
 ```
 
-### 第 2 步：运行 `keep_alive.ipynb` 挂载保活内核（`k=0 -> k=1`）
-在 VS Code 打开工作区内的 [`keep_alive.ipynb`](./keep_alive.ipynb)（或先在终端执行完第 3 步恢复后再打开）：
-- 右上角 **Select Kernel → Existing Jupyter Server... → `http://172.28.0.12:9000` → Python 3**（或通过官方 `Google Colab` 扩展选择当前已有 Server），运行单元格看到 `✅ [OK] Colab Jupyter ... kernels=1`。
+### 第 2 步：运行 `keep_alive.ipynb` 挂保活内核（`k=0 -> k=1`）
+VS Code 打开 [`keep_alive.ipynb`](./keep_alive.ipynb) → **Select Kernel → Existing Jupyter Server… → `http://172.28.0.12:9000` → Python 3**，运行后看到 `✅ [OK] Colab Jupyter ... kernels=1`。
 
-### 第 3 步：一条命令恢复全部数据并自动从断点续跑 V3！
+### 第 3 步：恢复环境与数据
 ```bash
-bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh
+# 推荐：只恢复，不自动拉起流水线（项目已结项，各阶段都会被幂等跳过）
+bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh --restore-only
 ```
-说明：`resume_on_new_instance.sh` 会自动在几分钟内 4 并发解压 46 个基础分片 + `v3_supplement.tar`、校验恢复后的数据集清单、打印 `checkpoints/` 与 `checkpoints/v3/` 断点摘要、写入 `logs/v3_pipeline.enabled` 并通过 `setsid -f` 拉起 `scripts/run_v3_graduation_pipeline.py --mode formal`：
-- Stage 1 检测到 `manifests/v3_supplement_streams.jsonl` 与本地文件完整后**自动秒跳过**；
-- Stage 2 若已完成某分辨率（`epoch_completed=True` 且 `epoch >= 45`）**自动秒跳过**，否则从 `ub_{res}_latest.pt` 步级断点精确续跑；
-- Stage 3 直接从 `checkpoints/v3/client_*_latest.pt` 的步内断点（`step_in_epoch` + 优化器/调度器/EMA/RNG 状态）继续训完 150 轮并全自动跑完 Stage 4–7。
+不加 `--restore-only` 时，脚本会写入 `logs/v3_pipeline.enabled` 并拉起 `run_v3_graduation_pipeline.py --mode formal`；因为权重和报告都已存在，各 Stage 会依次检测并跳过。
 
-*(若仅恢复环境不自动拉起训练，加 `--restore-only` 参数。)*
+### 第 4 步：验证权重并复现评测
+见 [`README.md` §6.3](./README.md#63-只复现最终评测使用已冻结权重)：先核对 SHA256，再运行 Val / Test 评测。
+
+> [!WARNING]
+> 如果要训练新版本，请换新的 `checkpoints/` / `reports/` 子目录（例如 `v4/`），**不要覆盖 `checkpoints/v3/` 和 `reports/v3/`**，否则 SHA256 冻结记录会失效。
 
 ---
 
-## 四、 实时监控与体检命令
+## 四、 体检命令
 ```bash
-# 查看 V3 全量总控实时日志
-tail -f /root/workspace/video-chaofen/logs/v3/v3_formal_pipeline.log
-
-# 查看 Stage 2 / Stage 3 各模型验证曲线
-cat /root/workspace/video-chaofen/logs/v3/ub_540p_metrics.csv
-tail -n 20 /root/workspace/video-chaofen/logs/v3/client_S_540p_prior_metrics.csv
-
-# 查看 GPU、守护进程、V3 流水线、Git HEAD 与心跳
+cd /root/workspace/video-chaofen
+git log -n 5 --oneline
+bash colab_sync.sh --status
+bash colab_sync.sh --verify
+tail -n 20 logs/v3/v3_formal_pipeline.log
 nvidia-smi
-bash /root/workspace/video-chaofen/colab_sync.sh --status
 ```

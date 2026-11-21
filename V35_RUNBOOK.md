@@ -2,6 +2,8 @@
 
 > 对应 `idea3.5.md` 的落地实现与本次 24h 单实例的实际执行计划。代码入口：
 > `scripts/run_v3_graduation_pipeline.py --mode formal`。
+>
+> **✅ 已执行完毕（2026-11-21 06:13 UTC），本文件作为归档保留。** 最终结果见 [`README.md`](./README.md) §1，交接见 [`jiaojie.md`](./jiaojie.md)。
 
 ## 1. 本次实例实际配置
 

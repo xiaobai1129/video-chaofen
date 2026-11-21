@@ -64,8 +64,17 @@ done
 - 新实例通过 `resume_on_new_instance.sh --restore-only` 恢复全量 46 个基础分片（`total_manifest=1062, valid_clips=1062, pruned_cids=0`），完成 `torch.compile` D4/clamp 同步修复、V3 Layer-1 相对路径同步、`train_upper_bound.py` 步级断点续训与 `keep_alive.ipynb` 部署，提交 `eb3e32e`。
 - Stage 1 生成 `4,180` 条 V3 增补训练流，归档云盘 `dataset/compact_shards/v3_supplement.tar`（`6205.5 MB`），提交 `c7616ca` 并同步云盘；Stage 2 `UB-540p` 顺利开跑，`keep_alive.ipynb` 确认 `jupyter=k=1,c=1`。
 
+### 2026-11-21（V3.5 结项核查）
+- **流水线**：V3 正式 Stage 1–7 于 `2026-11-21 06:13:54 UTC` 全部完成（`logs/v3_pipeline_all_done.flag`），`colab_sync.sh --status` 显示 `Pipeline: IDLE`、`pipe=completed`；`logs/v3_pipeline.enabled` 已移除，keepalive 不会再自动拉起流水线。
+- **权重**：`checkpoints/v3/` 含 `ub_{540p,720p}`、10 个 `client_*`、2 个 `chroma_S_*` 的 `best`（及 `latest`）权重；14 个 best 权重的 SHA256 已于 `07:09:27Z` 冻结到 `reports/v3/frozen_checkpoints_sha256.json`（`8cb353a`）。
+- **报告**：`reports/v3/` 共 17 个报告（Val/Test BD-rate、fold、pack、GLES verify、chroma、sender、sidecar、ladder、ABR、SHA256）均已提交。
+- **Git**：`main @ 77bc9b1` 与 `origin/main` 一致；结项文档更新（README / jiaojie / final_check 等）另行提交。本地分支 `exp/inst2-v2 @ 7449280` 是第二实例的实验分支，**没有推送到远端**，按需决定是否保留。
+- **云盘**：同步守护进程、keepalive、分片同步守护进程均在运行，云盘根目录 `/content/drive/MyDrive/colab/video-chaofen`。
+
 ---
 
 ## 4. 待补充检查项
 
-- [ ] V3 Stage 2–7 全部跑完收官后，补录 `checkpoints/v3/`、`reports/v3/` 与 `git log` 最终核查记录。
+- [x] V3 Stage 2–7 全部跑完收官后，补录 `checkpoints/v3/`、`reports/v3/` 与 `git log` 最终核查记录（见 2026-11-21 结项核查）。
+- [ ] 结项文档提交后执行 `bash colab_sync.sh --sync` 和 `--verify`，确认云盘 `.git/` 与 `git_repo_backup.tar.gz` 更新到最新 HEAD。
+- [ ] 确认不再需要实例后，再停止同步 / 保活守护进程并释放 Colab 实例。

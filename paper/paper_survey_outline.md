@@ -297,7 +297,7 @@ flowchart LR
 - 着色器权重包：`26.22 / 34.68 / 82.35 / 99.41 / 140.55 KB`（全部 `≪ 500 KB`）；
 - TA-Net 教师 Val PSNR：`29.618 dB`（120 Epoch）；训练峰值显存 `82.8 GB`。
 
-### 3.4 系统层现状（V2 基准，V3 正式版正在训练待出分）
+### 3.4 系统层现状（V2 基准；V3 最终结果见 §3.6）
 
 - V2 ABR 仿真（`abr_sim_summary.json`）：SR 感知 ABR 平均 VMAF-NEG `78.26 → 80.22`（+1.96），但 **`cdn_bytes_saving_pct = 0.0%`**（静态单均值阶梯中 540p+SR=77.56、720p+SR=86.72，均未跨 88 阈值；720p 模型当时尚未实训）；
 - V2 发送端配方搜索（`sender_opt_pareto.json`）：激进配方使存量 Lanczos 用户 BD-rate `+5.52%` 被双群体门限拒绝——验证了双群体约束必要性。
@@ -311,6 +311,21 @@ flowchart LR
   - **真实无头 OpenGL ES 3.2 Compute Shader 执行校验**（`client_sr_v3.comp` on Mesa llvmpipe）：10 个模型端侧着色器输出与 PyTorch FP16 对齐 PSNR 达 **`73.71 – 75.29 dB`**（`max_abs_err ≤ 0.000789`）；
   - 双倍率色度头 `chroma_S_540p.bin` (`4.9 KB`) 与 `chroma_S_720p.bin` (`22.8 KB`) 打包打通。
 - **V3 正式全量训练进度（`2026-11-17`）**：Stage 1（`4,180` 条 train-only 增补流，`dedup=PASS`）已完成并归档云盘；Stage 2 多帧上限教师 `UB-540p` 在第 9 轮已达 **`29.654 dB`**（已超越上代 120 轮单帧教师 `29.625 dB`），后续 Stage 3–7 全量结果将在跑完后写入 `reports/v3/`。
+
+### 3.6 V3.5 最终结果（2026-11-21 结项，`reports/v3/`，baked-FP16 部署路径，120 帧）
+
+> 完整表格见 [`../README.md`](../README.md) §1，这里只列写论文时最常引用的数字。§3.5 是试点数据，以本节为准。
+
+| `Client-P` | Val ΔPSNR / ΔVMAF-NEG vs Lanczos | Val BD-rate vs Lanczos | UVG 盲测 ΔPSNR / ΔVMAF-NEG | UVG 盲测 BD-rate vs Lanczos | UVG 盲测 BD-rate vs 原生 1080p |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 540p → 1080p | +1.317 dB / +4.91 | −24.50% | +0.243 dB / +2.13 | −10.40% | −35.46% |
+| 720p → 1080p | +1.186 dB / +3.28 | −18.17% | +0.203 dB / +1.49 | −7.31% | −27.10% |
+
+- 部署：10 模型 fold=0、bake ≤ 1.1e-6、baked-FP16 vs FP32 61.1–61.7 dB，FP16 36–407 KB / INT8 26–220 KB，GLES 3.2（Mesa llvmpipe）对齐 73.7–75.2 dB；`P_720p` 为 37.4 GMACs。
+- 系统：SR-Aware Rate-Cap 省流 18.77%（RobustMPC 22.23%），VMAF-NEG +1.06、卡顿率 −0.17 pp；省流全部来自 Easy（屏幕）桶，Medium / Hard 为 0%。
+- 发送端：x264 / x265 共享配方老设备 BD-rate 最差 −0.15% / −0.01%，SR 设备 −2.99% / −2.78%。
+- 负结果：色度头未超过 bicubic；热片 Sidecar 相对零样本 SR BD-rate +7.17%；`L_720p_noprior` 盲测 BD-rate vs Lanczos +0.45%。
+- 局限：盲测只有 UVG 6 段 × 120 帧（2 段 Xiph Test 未编码），无 SOTA 对比 / 消融 / 真机。
 
 ---
 

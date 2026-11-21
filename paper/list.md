@@ -2,7 +2,8 @@
 
 > **本文件是唯一的实验执行清单**：每一项都写明「为什么做 → 改哪些代码 → 怎么跑 → 产出放哪 → 怎样算完成 → GPU 时长」，按顺序逐项完成并勾选即可。
 > 综述、论文框架与现有结果盘点见 [`paper_survey_outline.md`](./paper_survey_outline.md)。
-> 当前代码基准：`main @ c7616ca`（**V3 `#301–#320` 已全量合入代码并通过试点与 GLES 3.2 验证，目前正式 7 阶段全量流水线 `scripts/run_v3_graduation_pipeline.py --mode formal` 正在运行中**）。
+> 当前代码基准：`main @ 77bc9b1`（**2026-11-21 工程结项**：V3.5 正式 7 阶段全量流水线已跑完，权重 SHA256 已冻结，UVG 6 段多 CRF 盲测已出分，最终数字见 [`../README.md`](../README.md) §1）。
+> 结项状态：Stage C / D ✅；Stage H 仅完成 UVG 6 段的初版盲测（H2 子集）；Stage I 在 Val 实测阶梯上完成初版；**Stage B / E / F / G / J 未执行**，留给论文阶段继续。
 >
 > 状态图例：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成 · `[-]` 放弃（注明原因）
 
@@ -210,17 +211,19 @@ flowchart LR
 
 ---
 
-## Stage D：最终方法全量训练（正在后台运行中 🔄）
+## Stage D：最终方法全量训练（✅ 已完成，2026-11-21）
 
-- [~] **D1 540p → 1080p（×2）五档 V3 Full 150 Epoch**（`run_v3_graduation_pipeline.py --mode formal` Stage 3a 自动执行）
-  - 学生：`L:prior, L:noprior, S:noprior, S:prior, P:prior`；教师：`checkpoints/v3/ub_540p_best.pt`（当前 Stage 2 `UB-540p` 已跑至 Ep 10/45，Ep 9 已达 `29.654 dB`）；
+> 实际执行为 V3.5 的 120 epoch 黄金三阶段方案（见 [`../V35_RUNBOOK.md`](../V35_RUNBOOK.md)），以下 D1–D3 均已完成，结果见 `reports/v3/` 和 [`../README.md`](../README.md) §1。
+
+- [x] **D1 540p → 1080p（×2）五档 V3 Full**（实际 120 epoch；`run_v3_graduation_pipeline.py --mode formal` Stage 3a 自动执行）
+  - 学生：`L:prior, L:noprior, S:noprior, S:prior, P:prior`；教师：`checkpoints/v3/ub_540p_best.pt`（45 epoch，最佳 Val `29.870 dB`）；
   - 输出：`checkpoints/v3/client_*_540p_*_{best,latest}.pt`、`logs/v3/`。
 
-- [~] **D2 720p → 1080p（×1.5）**（`run_v3_graduation_pipeline.py --mode formal` Stage 2b + 3b 自动执行）
+- [x] **D2 720p → 1080p（×1.5）**（`run_v3_graduation_pipeline.py --mode formal` Stage 2b + 3b 自动执行）
   - 教师：`checkpoints/v3/ub_720p_best.pt`（`T=7` 多帧上限教师）；
-  - 学生：`L:prior, L:noprior, S:noprior, S:prior, P:prior`，Full 150 Epoch，直接读取基础湖 + `v3_supplement` 补齐后的 `720p` 全谱流。
+  - 学生：`L:prior, L:noprior, S:noprior, S:prior, P:prior`，实际 120 epoch（教师 `ub_720p_best.pt` 最佳 Val `30.985 dB`），直接读取基础湖 + `v3_supplement` 补齐后的 `720p` 全谱流。
 
-- [~] **D3 折叠、打包与 Val 终版评测**（`run_v3_graduation_pipeline.py --mode formal` Stage 5–7 自动执行）
+- [x] **D3 折叠、打包与 Val 终版评测**（`run_v3_graduation_pipeline.py --mode formal` Stage 5–7 自动执行）
   - `fold_and_verify.py` → `pack_shader_weights.py`（FP16 + INT8）→ `verify_compute_shader.py`（GLES 3.2）→ `eval_models_bdrate_and_badcases.py --baked-fp16`（540p & 720p），产出 `reports/v3/`。
 
 ---
