@@ -6,7 +6,7 @@
       "num_tensors": 24,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_L_540p_noprior.int8.bin",
       "int8_size_kb": 27.02,
-      "int8_vs_fp32_psnr": 46.33
+      "int8_vs_fp32_psnr": 46.3
     },
     {
       "out_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_L_540p_prior.bin",
@@ -14,7 +14,7 @@
       "num_tensors": 44,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_L_540p_prior.int8.bin",
       "int8_size_kb": 82.96,
-      "int8_vs_fp32_psnr": 43.97
+      "int8_vs_fp32_psnr": 43.95
     },
     {
       "out_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_L_720p_noprior.bin",
@@ -22,7 +22,7 @@
       "num_tensors": 24,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_L_720p_noprior.int8.bin",
       "int8_size_kb": 26.0,
-      "int8_vs_fp32_psnr": 46.41
+      "int8_vs_fp32_psnr": 46.4
     },
     {
       "out_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_L_720p_prior.bin",
@@ -30,7 +30,7 @@
       "num_tensors": 44,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_L_720p_prior.int8.bin",
       "int8_size_kb": 77.62,
-      "int8_vs_fp32_psnr": 46.84
+      "int8_vs_fp32_psnr": 46.94
     },
     {
       "out_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_P_540p_prior.bin",
@@ -38,7 +38,7 @@
       "num_tensors": 62,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_P_540p_prior.int8.bin",
       "int8_size_kb": 220.19,
-      "int8_vs_fp32_psnr": 44.82
+      "int8_vs_fp32_psnr": 44.75
     },
     {
       "out_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_P_720p_prior.bin",
@@ -46,7 +46,7 @@
       "num_tensors": 48,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_P_720p_prior.int8.bin",
       "int8_size_kb": 212.36,
-      "int8_vs_fp32_psnr": 38.2
+      "int8_vs_fp32_psnr": 37.94
     },
     {
       "out_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_S_540p_noprior.bin",
@@ -54,7 +54,7 @@
       "num_tensors": 27,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_S_540p_noprior.int8.bin",
       "int8_size_kb": 57.0,
-      "int8_vs_fp32_psnr": 43.79
+      "int8_vs_fp32_psnr": 43.9
     },
     {
       "out_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_S_540p_prior.bin",
@@ -62,7 +62,7 @@
       "num_tensors": 49,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_S_540p_prior.int8.bin",
       "int8_size_kb": 159.48,
-      "int8_vs_fp32_psnr": 41.48
+      "int8_vs_fp32_psnr": 41.46
     },
     {
       "out_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_S_720p_noprior.bin",
@@ -70,7 +70,7 @@
       "num_tensors": 27,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_S_720p_noprior.int8.bin",
       "int8_size_kb": 45.0,
-      "int8_vs_fp32_psnr": 45.23
+      "int8_vs_fp32_psnr": 45.5
     },
     {
       "out_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_S_720p_prior.bin",
@@ -78,7 +78,7 @@
       "num_tensors": 49,
       "out_int8_bin": "/root/workspace/video-chaofen/outputs/v3/shaders/client_S_720p_prior.int8.bin",
       "int8_size_kb": 118.76,
-      "int8_vs_fp32_psnr": 44.18
+      "int8_vs_fp32_psnr": 44.38
     }
   ],
   "errors": []

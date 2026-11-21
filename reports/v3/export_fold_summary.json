@@ -14,8 +14,8 @@
       },
       "fold_max_abs_err": 0.0,
       "prior_bake_max_abs_err": 0.0,
-      "fp16_vs_fp32_psnr": 61.08,
-      "baked_fp16_vs_fp32_psnr": 61.08
+      "fp16_vs_fp32_psnr": 61.1,
+      "baked_fp16_vs_fp32_psnr": 61.1
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_L_540p_prior_best.pt",
@@ -31,8 +31,8 @@
       },
       "fold_max_abs_err": 0.0,
       "prior_bake_max_abs_err": 7.152557373046875e-07,
-      "fp16_vs_fp32_psnr": 60.9,
-      "baked_fp16_vs_fp32_psnr": 61.39
+      "fp16_vs_fp32_psnr": 60.92,
+      "baked_fp16_vs_fp32_psnr": 61.42
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_L_720p_noprior_best.pt",
@@ -64,9 +64,9 @@
         "gmacs": 2.555
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 7.301568984985352e-07,
-      "fp16_vs_fp32_psnr": 60.99,
-      "baked_fp16_vs_fp32_psnr": 61.63
+      "prior_bake_max_abs_err": 7.748603820800781e-07,
+      "fp16_vs_fp32_psnr": 60.97,
+      "baked_fp16_vs_fp32_psnr": 61.62
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_P_540p_prior_best.pt",
@@ -81,9 +81,9 @@
         "gmacs": 23.907
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 6.854534149169922e-07,
-      "fp16_vs_fp32_psnr": 60.98,
-      "baked_fp16_vs_fp32_psnr": 61.7
+      "prior_bake_max_abs_err": 7.152557373046875e-07,
+      "fp16_vs_fp32_psnr": 60.95,
+      "baked_fp16_vs_fp32_psnr": 61.69
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_P_720p_prior_best.pt",
@@ -99,8 +99,8 @@
       },
       "fold_max_abs_err": 0.0,
       "prior_bake_max_abs_err": 8.344650268554688e-07,
-      "fp16_vs_fp32_psnr": 60.7,
-      "baked_fp16_vs_fp32_psnr": 61.45
+      "fp16_vs_fp32_psnr": 60.73,
+      "baked_fp16_vs_fp32_psnr": 61.46
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_S_540p_noprior_best.pt",
@@ -116,8 +116,8 @@
       },
       "fold_max_abs_err": 0.0,
       "prior_bake_max_abs_err": 0.0,
-      "fp16_vs_fp32_psnr": 61.1,
-      "baked_fp16_vs_fp32_psnr": 61.12
+      "fp16_vs_fp32_psnr": 61.15,
+      "baked_fp16_vs_fp32_psnr": 61.16
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_S_540p_prior_best.pt",
@@ -132,9 +132,9 @@
         "gmacs": 5.225
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 8.940696716308594e-07,
-      "fp16_vs_fp32_psnr": 60.76,
-      "baked_fp16_vs_fp32_psnr": 61.25
+      "prior_bake_max_abs_err": 1.1324882507324219e-06,
+      "fp16_vs_fp32_psnr": 60.74,
+      "baked_fp16_vs_fp32_psnr": 61.24
     },
     {
       "source_ckpt": "/root/workspace/video-chaofen/checkpoints/v3/client_S_720p_noprior_best.pt",
@@ -166,7 +166,7 @@
         "gmacs": 6.619
       },
       "fold_max_abs_err": 0.0,
-      "prior_bake_max_abs_err": 7.152557373046875e-07,
+      "prior_bake_max_abs_err": 8.940696716308594e-07,
       "fp16_vs_fp32_psnr": 61.01,
       "baked_fp16_vs_fp32_psnr": 61.54
     }
