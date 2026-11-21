@@ -32,11 +32,16 @@ from research_core.client_archs.models import (
 from research_core.dataset import encode_stream_prior
 from research_core.losses_distill.losses import CharbonnierLoss, EdgeGradientLoss
 from scripts.eval_protocol.metrics import compute_psnr
-from src.gdrive_sync import atomic_torch_save
+from src.gdrive_sync import atomic_torch_save, resolve_gdrive_root
 
 
 PROJECT_ROOT = Path("/root/workspace/video-chaofen")
-GDRIVE_RAW_Y4M = Path("/content/gdrive/MyDrive/colab/video-chaofen/dataset/raw_y4m")
+_GDRIVE_ROOT = resolve_gdrive_root()
+GDRIVE_RAW_Y4M = (
+    (_GDRIVE_ROOT / "dataset" / "raw_y4m")
+    if _GDRIVE_ROOT is not None
+    else Path("/content/drive/MyDrive/colab/video-chaofen/dataset/raw_y4m")
+)
 
 
 def decode_yuv420_planes(path: Path, max_frames: int = 30) -> tuple[np.ndarray, np.ndarray]:

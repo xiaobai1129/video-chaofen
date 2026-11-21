@@ -19,8 +19,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.data_governance.encode_multimode import encode_single_job
+from src.gdrive_sync import resolve_gdrive_root
 
-GDRIVE_RAW_Y4M = Path("/content/gdrive/MyDrive/colab/video-chaofen/dataset/raw_y4m")
+_GDRIVE_ROOT = resolve_gdrive_root()
+GDRIVE_RAW_Y4M = (
+    (_GDRIVE_ROOT / "dataset" / "raw_y4m")
+    if _GDRIVE_ROOT is not None
+    else Path("/content/drive/MyDrive/colab/video-chaofen/dataset/raw_y4m")
+)
 
 ANCHOR_SPECS: list[tuple[int, tuple[str, ...], tuple[str, ...]]] = [
     (18, ("540p", "720p", "1080p"), ("vod", "live")),

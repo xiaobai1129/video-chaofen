@@ -47,7 +47,9 @@ def main() -> None:
             else:
                 pt_p = PROJECT_ROOT / "dataset" / "y_cache" / f"gt_{cid}_120.pt"
                 cmp_p = PROJECT_ROOT / "dataset" / "gt_compact" / f"gt_{cid}_120.mp4"
-                gd_raw_p = Path("/content/gdrive/MyDrive/colab/video-chaofen/dataset/raw_y4m") / raw_p.name
+                gd_raw_p = Path("/content/drive/MyDrive/colab/video-chaofen/dataset/raw_y4m") / raw_p.name
+                if not gd_raw_p.exists():
+                    gd_raw_p = Path("/content/gdrive/MyDrive/colab/video-chaofen/dataset/raw_y4m") / raw_p.name
                 if pt_p.exists():
                     gt_cache[cid] = torch.load(pt_p, map_location="cpu", weights_only=True)[: args.max_frames]
                 elif cmp_p.exists():
