@@ -325,6 +325,12 @@ class BasicVSRPlusPlusNet(nn.Module):
             feats[module_name] = feats[module_name][::-1]
 
     def forward(self, lqs: torch.Tensor) -> torch.Tensor:
+        return self._forward_impl(lqs, out_hw_y=None)
+
+    def forward_y_out(self, lqs: torch.Tensor, out_hw: tuple[int, int]) -> torch.Tensor:
+        return self._forward_impl(lqs, out_hw_y=out_hw)
+
+    def _forward_impl(self, lqs: torch.Tensor, out_hw_y: tuple[int, int] | None = None) -> torch.Tensor:
         # lqs: (B, T, 3, H, W) in [0, 1]
         n, t, c, h, w = lqs.shape
         ff, fb = self._compute_flows(lqs)
@@ -334,6 +340,7 @@ class BasicVSRPlusPlusNet(nn.Module):
         for name in ["backward_1", "forward_1", "backward_2", "forward_2"]:
             feats[name] = []
             self._propagate(feats, (ff, fb), name)
+        del ff, fb
 
         outs = []
         for i in range(t):
@@ -343,8 +350,18 @@ class BasicVSRPlusPlusNet(nn.Module):
             hr = self.lrelu(self.upsample2(hr))
             hr = self.lrelu(self.conv_hr(hr))
             hr = self.conv_last(hr)
-            hr = hr + F.interpolate(lqs[:, i], scale_factor=4, mode="bilinear", align_corners=False)
-            outs.append(hr.clamp(0.0, 1.0))
+            hr = (hr + F.interpolate(lqs[:, i], scale_factor=4, mode="bilinear", align_corners=False)).clamp(0.0, 1.0)
+            if out_hw_y is not None:
+                y = _rgb_to_y(hr.float())
+                if y.shape[-2:] != out_hw_y:
+                    y = F.interpolate(y, size=out_hw_y, mode="bicubic", align_corners=False, antialias=True).clamp(0.0, 1.0)
+                outs.append(y.cpu())
+            else:
+                outs.append(hr)
+            del hr
+        del feats
+        if out_hw_y is not None:
+            return torch.stack(outs, dim=1)
         return torch.stack(outs, dim=1)
 
 
@@ -369,18 +386,22 @@ class LumaExternalSRWrapper(nn.Module):
     def forward(self, lr_y: torch.Tensor, _prior: Any = None) -> torch.Tensor:
         # lr_y: [T, 1, H, W] in [0, 1]
         if self.is_temporal:
-            # Process in overlapping/contiguous temporal windows (max 15 frames per window for L4 23GB)
             t = lr_y.shape[0]
             outs = []
-            win = 12
+            win = 6 if int(lr_y.shape[-2]) >= 700 else 10
             for s0 in range(0, t, win):
                 sub = lr_y[s0 : min(s0 + win, t)].repeat(1, 3, 1, 1).unsqueeze(0)
                 with torch.amp.autocast("cuda", dtype=torch.float16):
-                    sr_rgb = self.model(sub).float().squeeze(0)
-                sr_y = _rgb_to_y(sr_rgb)
-                if sr_y.shape[-2:] != self.out_hw:
-                    sr_y = F.interpolate(sr_y, size=self.out_hw, mode="bicubic", align_corners=False, antialias=True).clamp(0.0, 1.0)
+                    if hasattr(self.model, "forward_y_out"):
+                        sr_y = self.model.forward_y_out(sub, self.out_hw).squeeze(0)
+                    else:
+                        sr_rgb = self.model(sub).float().squeeze(0)
+                        sr_y = _rgb_to_y(sr_rgb)
+                        if sr_y.shape[-2:] != self.out_hw:
+                            sr_y = F.interpolate(sr_y, size=self.out_hw, mode="bicubic", align_corners=False, antialias=True).clamp(0.0, 1.0)
+                        sr_y = sr_y.cpu()
                 outs.append(sr_y)
+                del sub
             return torch.cat(outs, dim=0)
 
         outs = []

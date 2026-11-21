@@ -72,7 +72,7 @@ def _content_block_bootstrap(
     return obs_mean, lo, hi
 
 
-def _stream_domain_meta(manifest_path: Path) -> dict[str, dict[str, Any]]:
+def _clip_domain_meta(manifest_path: Path) -> dict[str, dict[str, Any]]:
     meta: dict[str, dict[str, Any]] = {}
     if not manifest_path.is_file():
         return meta
@@ -80,30 +80,41 @@ def _stream_domain_meta(manifest_path: Path) -> dict[str, dict[str, Any]]:
         if not ln.strip():
             continue
         r = json.loads(ln)
-        sid = str(r["stream_id"])
         cid = str(r["source_content_id"])
+        if cid in meta:
+            continue
         ds = str(r.get("source_dataset", "unknown"))
         if ds == "unknown":
             if cid.startswith("uvg_"):
                 ds = "uvg"
             elif cid.startswith("xiph_"):
                 ds = "xiph_test"
-            elif cid.startswith("hevc_b_"):
+            elif cid.startswith("hevc_"):
                 ds = "hevc_class_b"
-            elif cid.startswith("scc_f_"):
+            elif cid.startswith("scc_"):
                 ds = "jctvc_class_f_scc"
-        meta[sid] = {
+        meta[cid] = {
             "source_content_id": cid,
             "source_dataset": ds,
-            "is_screen_content": bool(r.get("is_screen_content", cid.startswith("scc_f_"))),
+            "is_screen_content": bool(r.get("is_screen_content", cid.startswith("scc_"))),
         }
     return meta
 
 
-def analyze_report(report_path: Path, stream_meta: dict[str, dict[str, Any]], n_boot: int = 10000) -> dict[str, Any]:
+def _rec_key(r: dict[str, Any]) -> tuple[str, str, str, str, int]:
+    return (
+        str(r["source_content_id"]),
+        str(r["res_label"]),
+        str(r["codec"]),
+        str(r["mode"]),
+        int(r["crf"]),
+    )
+
+
+def analyze_report(report_path: Path, clip_meta: dict[str, dict[str, Any]], n_boot: int = 10000) -> dict[str, Any]:
     data = json.loads(report_path.read_text(encoding="utf-8"))
-    lanc_recs = {r["stream_id"]: r for r in data["baselines"]["A1_lanczos3"]["per_stream_records"]}
-    fsr_recs = {r["stream_id"]: r for r in data["baselines"]["A1plus_fsr1"]["per_stream_records"]}
+    lanc_recs = {_rec_key(r): r for r in data["baselines"]["A1_lanczos3"]["per_stream_records"]}
+    fsr_recs = {_rec_key(r): r for r in data["baselines"]["A1plus_fsr1"]["per_stream_records"]}
 
     all_cids = sorted({r["source_content_id"] for r in lanc_recs.values()})
     model_names = list(data["models"].keys())
@@ -135,10 +146,10 @@ def analyze_report(report_path: Path, stream_meta: dict[str, dict[str, Any]], n_
         by_mode = defaultdict(list)
 
         for r in recs:
-            sid = r["stream_id"]
-            cid = r["source_content_id"]
-            lr = lanc_recs.get(sid)
-            fr = fsr_recs.get(sid)
+            rk = _rec_key(r)
+            cid = str(r["source_content_id"])
+            lr = lanc_recs.get(rk)
+            fr = fsr_recs.get(rk)
             if lr is None or fr is None:
                 continue
             dv_l = float(r["vmaf_neg"]) - float(lr["vmaf_neg"])
@@ -157,7 +168,7 @@ def analyze_report(report_path: Path, stream_meta: dict[str, dict[str, Any]], n_
             by_clip_psnr[cid].append(float(r["psnr_y"]))
             by_clip_dpsnr_lanc[cid].append(dp_l)
 
-            meta = stream_meta.get(sid, {})
+            meta = clip_meta.get(cid, {})
             ds = meta.get("source_dataset", "unknown")
             scr = "screen_scc" if meta.get("is_screen_content", False) else "natural"
             row_sub = {
@@ -340,12 +351,12 @@ def main() -> None:
         ladder_out.write_text(json.dumps(ladder_payload, indent=2), encoding="utf-8")
         print(f"[EXP-INF-01] Saved test24 3-bucket ladder -> {ladder_out}", flush=True)
 
-    stream_meta = _stream_domain_meta(ROOT / "manifests" / "test_full24_streams.jsonl")
+    clip_meta = _clip_domain_meta(ROOT / "manifests" / "test_full24_streams.jsonl")
     stats_payload = {
         "n_boot": args.n_boot,
         "max_frames": args.max_frames,
-        "res_540p": analyze_report(r540, stream_meta, n_boot=args.n_boot) if r540.is_file() else None,
-        "res_720p": analyze_report(r720, stream_meta, n_boot=args.n_boot) if r720.is_file() else None,
+        "res_540p": analyze_report(r540, clip_meta, n_boot=args.n_boot) if r540.is_file() else None,
+        "res_720p": analyze_report(r720, clip_meta, n_boot=args.n_boot) if r720.is_file() else None,
     }
     stats_out.write_text(json.dumps(stats_payload, indent=2), encoding="utf-8")
     print(f"[EXP-INF-01] Saved inferential stats & domain breakdown -> {stats_out}", flush=True)

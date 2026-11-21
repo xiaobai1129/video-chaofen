@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import inspect
 import json
 import math
@@ -575,6 +576,17 @@ def _select_stratified_val_subset(val_streams: list[dict[str, Any]], max_streams
     return selected[:max_streams]
 
 
+_CANONICAL_BASELINE_CACHE = {
+    "A1_lanczos3": "keys_bicubic",
+    "A1_keys_bicubic": "keys_bicubic",
+    "bicubic": "keys_bicubic",
+    "A1plus_fsr1": "fsr1",
+    "fsr1": "fsr1",
+    "A1_exact_lanczos3": "exact_lanczos3",
+    "A1plus_ffmpeg_cas05": "ffmpeg_cas05",
+}
+
+
 @torch.no_grad()
 def evaluate_method(
     name: str,
@@ -589,6 +601,35 @@ def evaluate_method(
     vmaf_workers: int = 8,
     baked_fp16: bool = False,
 ) -> list[dict[str, Any]]:
+    canon_key = _CANONICAL_BASELINE_CACHE.get(name)
+    cache_path: Path | None = None
+    if canon_key is not None and val_streams:
+        sig_payload = [
+            [
+                s.get("split", ""),
+                s["source_content_id"],
+                s["res_label"],
+                s["codec"],
+                s["mode"],
+                int(s["crf"]),
+                float(s["es_bitrate_kbps"]),
+                int(gt_u8_map[s["source_content_id"]].shape[0]),
+            ]
+            for s in val_streams
+        ]
+        sig_hash = hashlib.sha256(json.dumps(sig_payload).encode("utf-8")).hexdigest()[:12]
+        split_tag = str(val_streams[0].get("split", "unk"))
+        res_tag = str(val_streams[0].get("res_label", "unk"))
+        cache_path = ROOT / "dataset" / f".cache_eval_{canon_key}_{split_tag}_{res_tag}_{len(val_streams)}_{sig_hash}.json"
+        if cache_path.is_file():
+            try:
+                cached_recs = json.loads(cache_path.read_text(encoding="utf-8"))
+                if isinstance(cached_recs, list) and len(cached_recs) == len(val_streams):
+                    print(f"  [{name}] loaded exact cached records ({len(cached_recs)} streams) <- {cache_path.name}", flush=True)
+                    return cached_recs
+            except Exception:
+                pass
+
     records: list[dict[str, Any]] = [{} for _ in range(len(val_streams))]
     max_in_flight = max(2, int(vmaf_workers) * 2)
     in_flight: deque[tuple[int, Any]] = deque()
@@ -604,6 +645,7 @@ def evaluate_method(
         records[j_idx]["vmaf_phone"] = round(vm.get("vmaf_phone", vm["vmaf"]), 3)
 
     is_temporal_mod = bool(getattr(model_or_fn, "is_temporal", False))
+    single_shot_cpu = bool(getattr(model_or_fn, "single_shot_cpu", False))
     with ThreadPoolExecutor(max_workers=max(1, int(vmaf_workers))) as ex:
         for idx, s in enumerate(val_streams):
             cid = s["source_content_id"]
@@ -614,7 +656,9 @@ def evaluate_method(
 
             prior = build_prior_tensor(s, prior_dim, device) if use_prior else None
             if is_temporal_mod:
-                pred_t = model_or_fn(lr_t, prior).cpu()
+                pred_t = (model_or_fn(lr_t, prior) if isinstance(model_or_fn, torch.nn.Module) else model_or_fn(lr_t)).cpu()
+            elif single_shot_cpu:
+                pred_t = model_or_fn(lr_t.cpu()).cpu()
             elif isinstance(model_or_fn, torch.nn.Module):
                 preds = []
                 for start in range(0, n_f, 12):
@@ -697,6 +741,14 @@ def evaluate_method(
 
         while in_flight:
             _drain_one()
+
+    if cache_path is not None:
+        try:
+            tmp_c = cache_path.with_suffix(".json.tmp")
+            tmp_c.write_text(json.dumps(records), encoding="utf-8")
+            tmp_c.replace(cache_path)
+        except Exception:
+            pass
 
     return records
 

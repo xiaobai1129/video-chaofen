@@ -208,14 +208,18 @@ def run_exp_inf_02_spatial_baselines(
                 "A1plus_fsr1", lambda x: fsr_mod(x),
                 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=vmaf_workers
             )
+            fn_exact = lambda x: _ffmpeg_luma_filter_upscale(x, "scale=1920:1080:flags=lanczos+accurate_rnd+full_chroma_int")
+            fn_exact.single_shot_cpu = True  # type: ignore[attr-defined]
             lanc_exact_recs = ev.evaluate_method(
                 "A1_exact_lanczos3",
-                lambda x: _ffmpeg_luma_filter_upscale(x, "scale=1920:1080:flags=lanczos+accurate_rnd+full_chroma_int"),
+                fn_exact,
                 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=vmaf_workers
             )
+            fn_cas = lambda x: _ffmpeg_luma_filter_upscale(x, "scale=1920:1080:flags=lanczos+accurate_rnd,cas=0.5")
+            fn_cas.single_shot_cpu = True  # type: ignore[attr-defined]
             cas_recs = ev.evaluate_method(
                 "A1plus_ffmpeg_cas05",
-                lambda x: _ffmpeg_luma_filter_upscale(x, "scale=1920:1080:flags=lanczos+accurate_rnd,cas=0.5"),
+                fn_cas,
                 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=vmaf_workers
             )
 
