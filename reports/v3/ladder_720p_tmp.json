@@ -1,0 +1,1062 @@
+{
+  "builder_version": "idea367_measured_pchip_v1",
+  "method": "per_vod_measured_rd_pchip_log2_bitrate",
+  "interpolation": {
+    "scheme": "PchipInterpolator",
+    "domain": "log2(es_bitrate_kbps)",
+    "out_of_range": "clamp_to_nearest_measured_endpoint",
+    "aggregation": "mean_over_codecs_then_stream_count_weighted_mean_over_clips"
+  },
+  "rung_bitrates_kbps": {
+    "360p": 500.0,
+    "540p": 1100.0,
+    "720p": 2200.0,
+    "1080p": 4500.0
+  },
+  "bucket_policy": {
+    "traffic_weights": {
+      "Easy": 0.35,
+      "Medium": 0.45,
+      "Hard": 0.2
+    },
+    "assignment": "measured_content_difficulty_traffic_quantiles",
+    "difficulty_metric": "inverse_measured_vmaf_neg_at_540p_1100kbps",
+    "difficulty_by_clip": {
+      "synth_screen_val": 13.1595,
+      "xiph_life": 34.9875,
+      "xiph_park_joy": 70.57,
+      "xiph_tractor": 29.564
+    },
+    "bucket_members": {
+      "Easy": [
+        "synth_screen_val"
+      ],
+      "Medium": [
+        "xiph_tractor",
+        "xiph_life"
+      ],
+      "Hard": [
+        "xiph_park_joy"
+      ]
+    }
+  },
+  "degraded": false,
+  "warnings": [],
+  "source_report": "/root/workspace/video-chaofen/reports/v3/eval_720p_bdrate.json",
+  "companion_720p_report": null,
+  "primary_model_540p": "client_S_720p_noprior",
+  "measured_540p_vmaf_neg_all": 70.155,
+  "measured_540p_delta_vs_lanczos_all": 1.781,
+  "measured_540p_crf22_vmaf_neg": 88.801,
+  "measured_540p_crf26_vmaf_neg": 75.442,
+  "std_ladder": [
+    {
+      "name": "360p",
+      "bitrate_kbps": 500.0,
+      "eff_vmaf_neg": 50.377,
+      "source": "lanczos_540p_low_end_proxy@360p",
+      "proxy": true,
+      "n_curves": 4,
+      "measured_range_kbps": [
+        455.383,
+        8464.094
+      ],
+      "interpolator": "mixed:clamp,pchip",
+      "extrapolated": true,
+      "extrapolation": [
+        "clamped_below"
+      ]
+    },
+    {
+      "name": "540p",
+      "bitrate_kbps": 1100.0,
+      "eff_vmaf_neg": 67.724,
+      "source": "lanczos_720p_proxy",
+      "proxy": true,
+      "n_curves": 4,
+      "measured_range_kbps": [
+        455.383,
+        8464.094
+      ],
+      "interpolator": "pchip",
+      "extrapolated": false,
+      "extrapolation": [
+        "none"
+      ]
+    },
+    {
+      "name": "720p",
+      "bitrate_kbps": 2200.0,
+      "eff_vmaf_neg": 80.806,
+      "source": "lanczos_720p",
+      "proxy": false,
+      "n_curves": 4,
+      "measured_range_kbps": [
+        455.383,
+        8464.094
+      ],
+      "interpolator": "pchip",
+      "extrapolated": false,
+      "extrapolation": [
+        "none"
+      ]
+    },
+    {
+      "name": "1080p",
+      "bitrate_kbps": 4500.0,
+      "eff_vmaf_neg": 89.939,
+      "source": "native_1080p",
+      "proxy": false,
+      "n_curves": 4,
+      "measured_range_kbps": [
+        459.915,
+        18539.104
+      ],
+      "interpolator": "pchip",
+      "extrapolated": false,
+      "extrapolation": [
+        "none"
+      ]
+    }
+  ],
+  "sr_ladder": [
+    {
+      "name": "360p",
+      "bitrate_kbps": 500.0,
+      "eff_vmaf_neg": 50.377,
+      "source": "lanczos_540p_low_end_proxy@360p",
+      "proxy": true,
+      "n_curves": 4,
+      "measured_range_kbps": [
+        455.383,
+        8464.094
+      ],
+      "interpolator": "mixed:clamp,pchip",
+      "extrapolated": true,
+      "extrapolation": [
+        "clamped_below"
+      ]
+    },
+    {
+      "name": "540p+SR",
+      "bitrate_kbps": 1100.0,
+      "eff_vmaf_neg": 69.115,
+      "source": "client_S_540p_proxy_from_720p",
+      "proxy": true,
+      "n_curves": 4,
+      "measured_range_kbps": [
+        455.383,
+        8464.094
+      ],
+      "interpolator": "pchip",
+      "extrapolated": false,
+      "extrapolation": [
+        "none"
+      ]
+    },
+    {
+      "name": "720p+SR",
+      "bitrate_kbps": 2200.0,
+      "eff_vmaf_neg": 82.137,
+      "source": "client_S_720p",
+      "proxy": false,
+      "n_curves": 4,
+      "measured_range_kbps": [
+        455.383,
+        8464.094
+      ],
+      "interpolator": "pchip",
+      "extrapolated": false,
+      "extrapolation": [
+        "none"
+      ]
+    },
+    {
+      "name": "1080p",
+      "bitrate_kbps": 4500.0,
+      "eff_vmaf_neg": 89.939,
+      "source": "native_1080p",
+      "proxy": false,
+      "n_curves": 4,
+      "measured_range_kbps": [
+        459.915,
+        18539.104
+      ],
+      "interpolator": "pchip",
+      "extrapolated": false,
+      "extrapolation": [
+        "none"
+      ]
+    }
+  ],
+  "bucket_ladders": {
+    "Easy": {
+      "traffic_weight": 0.35,
+      "clips": [
+        "synth_screen_val"
+      ],
+      "difficulty_score": 13.1595,
+      "std_ladder": [
+        {
+          "name": "360p",
+          "bitrate_kbps": 500.0,
+          "eff_vmaf_neg": 81.374,
+          "source": "lanczos_540p_low_end_proxy@360p",
+          "proxy": true,
+          "n_curves": 2,
+          "measured_range_kbps": [
+            227.152,
+            1492.064
+          ],
+          "interpolator": "pchip",
+          "extrapolated": false,
+          "extrapolation": [
+            "none"
+          ]
+        },
+        {
+          "name": "540p",
+          "bitrate_kbps": 1100.0,
+          "eff_vmaf_neg": 86.84,
+          "source": "lanczos_720p_proxy",
+          "proxy": true,
+          "n_curves": 2,
+          "measured_range_kbps": [
+            227.152,
+            1492.064
+          ],
+          "interpolator": "pchip",
+          "extrapolated": false,
+          "extrapolation": [
+            "none"
+          ]
+        },
+        {
+          "name": "720p",
+          "bitrate_kbps": 2200.0,
+          "eff_vmaf_neg": 87.247,
+          "source": "lanczos_720p",
+          "proxy": false,
+          "n_curves": 2,
+          "measured_range_kbps": [
+            227.152,
+            1492.064
+          ],
+          "interpolator": "clamp",
+          "extrapolated": true,
+          "extrapolation": [
+            "clamped_above"
+          ]
+        },
+        {
+          "name": "1080p",
+          "bitrate_kbps": 4500.0,
+          "eff_vmaf_neg": 93.932,
+          "source": "native_1080p",
+          "proxy": false,
+          "n_curves": 2,
+          "measured_range_kbps": [
+            287.4,
+            2234.212
+          ],
+          "interpolator": "clamp",
+          "extrapolated": true,
+          "extrapolation": [
+            "clamped_above"
+          ]
+        }
+      ],
+      "tiers": {
+        "L": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 81.374,
+            "source": "lanczos_540p_low_end_proxy@360p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              227.152,
+              1492.064
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 91.081,
+            "source": "client_L_540p_proxy_from_720p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              227.152,
+              1492.064
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 91.379,
+            "source": "client_L_720p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              227.152,
+              1492.064
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_above"
+            ]
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 93.932,
+            "source": "native_1080p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              287.4,
+              2234.212
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_above"
+            ]
+          }
+        ],
+        "S": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 81.374,
+            "source": "lanczos_540p_low_end_proxy@360p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              227.152,
+              1492.064
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 90.959,
+            "source": "client_S_540p_proxy_from_720p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              227.152,
+              1492.064
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 91.228,
+            "source": "client_S_720p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              227.152,
+              1492.064
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_above"
+            ]
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 93.932,
+            "source": "native_1080p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              287.4,
+              2234.212
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_above"
+            ]
+          }
+        ],
+        "P": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 81.374,
+            "source": "lanczos_540p_low_end_proxy@360p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              227.152,
+              1492.064
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 92.874,
+            "source": "client_P_540p_proxy_from_720p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              227.152,
+              1492.064
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 93.215,
+            "source": "client_P_720p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              227.152,
+              1492.064
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_above"
+            ]
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 93.932,
+            "source": "native_1080p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              287.4,
+              2234.212
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_above"
+            ]
+          }
+        ]
+      }
+    },
+    "Medium": {
+      "traffic_weight": 0.45,
+      "clips": [
+        "xiph_tractor",
+        "xiph_life"
+      ],
+      "difficulty_score": 32.2758,
+      "std_ladder": [
+        {
+          "name": "360p",
+          "bitrate_kbps": 500.0,
+          "eff_vmaf_neg": 50.377,
+          "source": "lanczos_540p_low_end_proxy@360p",
+          "proxy": true,
+          "n_curves": 4,
+          "measured_range_kbps": [
+            455.383,
+            8464.094
+          ],
+          "interpolator": "mixed:clamp,pchip",
+          "extrapolated": true,
+          "extrapolation": [
+            "clamped_below"
+          ]
+        },
+        {
+          "name": "540p",
+          "bitrate_kbps": 1100.0,
+          "eff_vmaf_neg": 67.724,
+          "source": "lanczos_720p_proxy",
+          "proxy": true,
+          "n_curves": 4,
+          "measured_range_kbps": [
+            455.383,
+            8464.094
+          ],
+          "interpolator": "pchip",
+          "extrapolated": false,
+          "extrapolation": [
+            "none"
+          ]
+        },
+        {
+          "name": "720p",
+          "bitrate_kbps": 2200.0,
+          "eff_vmaf_neg": 80.806,
+          "source": "lanczos_720p",
+          "proxy": false,
+          "n_curves": 4,
+          "measured_range_kbps": [
+            455.383,
+            8464.094
+          ],
+          "interpolator": "pchip",
+          "extrapolated": false,
+          "extrapolation": [
+            "none"
+          ]
+        },
+        {
+          "name": "1080p",
+          "bitrate_kbps": 4500.0,
+          "eff_vmaf_neg": 89.939,
+          "source": "native_1080p",
+          "proxy": false,
+          "n_curves": 4,
+          "measured_range_kbps": [
+            459.915,
+            18539.104
+          ],
+          "interpolator": "pchip",
+          "extrapolated": false,
+          "extrapolation": [
+            "none"
+          ]
+        }
+      ],
+      "tiers": {
+        "L": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 50.377,
+            "source": "lanczos_540p_low_end_proxy@360p",
+            "proxy": true,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              455.383,
+              8464.094
+            ],
+            "interpolator": "mixed:clamp,pchip",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_below"
+            ]
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 68.712,
+            "source": "client_L_540p_proxy_from_720p",
+            "proxy": true,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              455.383,
+              8464.094
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 81.919,
+            "source": "client_L_720p",
+            "proxy": false,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              455.383,
+              8464.094
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 89.939,
+            "source": "native_1080p",
+            "proxy": false,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              459.915,
+              18539.104
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          }
+        ],
+        "S": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 50.377,
+            "source": "lanczos_540p_low_end_proxy@360p",
+            "proxy": true,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              455.383,
+              8464.094
+            ],
+            "interpolator": "mixed:clamp,pchip",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_below"
+            ]
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 69.115,
+            "source": "client_S_540p_proxy_from_720p",
+            "proxy": true,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              455.383,
+              8464.094
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 82.137,
+            "source": "client_S_720p",
+            "proxy": false,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              455.383,
+              8464.094
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 89.939,
+            "source": "native_1080p",
+            "proxy": false,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              459.915,
+              18539.104
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          }
+        ],
+        "P": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 50.377,
+            "source": "lanczos_540p_low_end_proxy@360p",
+            "proxy": true,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              455.383,
+              8464.094
+            ],
+            "interpolator": "mixed:clamp,pchip",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_below"
+            ]
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 70.039,
+            "source": "client_P_540p_proxy_from_720p",
+            "proxy": true,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              455.383,
+              8464.094
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 82.818,
+            "source": "client_P_720p",
+            "proxy": false,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              455.383,
+              8464.094
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 89.939,
+            "source": "native_1080p",
+            "proxy": false,
+            "n_curves": 4,
+            "measured_range_kbps": [
+              459.915,
+              18539.104
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          }
+        ]
+      }
+    },
+    "Hard": {
+      "traffic_weight": 0.2,
+      "clips": [
+        "xiph_park_joy"
+      ],
+      "difficulty_score": 70.57,
+      "std_ladder": [
+        {
+          "name": "360p",
+          "bitrate_kbps": 500.0,
+          "eff_vmaf_neg": 29.43,
+          "source": "lanczos_540p_low_end_proxy@360p",
+          "proxy": true,
+          "n_curves": 2,
+          "measured_range_kbps": [
+            1160.323,
+            37163.669
+          ],
+          "interpolator": "clamp",
+          "extrapolated": true,
+          "extrapolation": [
+            "clamped_below"
+          ]
+        },
+        {
+          "name": "540p",
+          "bitrate_kbps": 1100.0,
+          "eff_vmaf_neg": 29.43,
+          "source": "lanczos_720p_proxy",
+          "proxy": true,
+          "n_curves": 2,
+          "measured_range_kbps": [
+            1160.323,
+            37163.669
+          ],
+          "interpolator": "clamp",
+          "extrapolated": true,
+          "extrapolation": [
+            "clamped_below"
+          ]
+        },
+        {
+          "name": "720p",
+          "bitrate_kbps": 2200.0,
+          "eff_vmaf_neg": 40.839,
+          "source": "lanczos_720p",
+          "proxy": false,
+          "n_curves": 2,
+          "measured_range_kbps": [
+            1160.323,
+            37163.669
+          ],
+          "interpolator": "pchip",
+          "extrapolated": false,
+          "extrapolation": [
+            "none"
+          ]
+        },
+        {
+          "name": "1080p",
+          "bitrate_kbps": 4500.0,
+          "eff_vmaf_neg": 53.154,
+          "source": "native_1080p",
+          "proxy": false,
+          "n_curves": 2,
+          "measured_range_kbps": [
+            1151.48,
+            77700.851
+          ],
+          "interpolator": "pchip",
+          "extrapolated": false,
+          "extrapolation": [
+            "none"
+          ]
+        }
+      ],
+      "tiers": {
+        "L": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 29.43,
+            "source": "lanczos_540p_low_end_proxy@360p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1160.323,
+              37163.669
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_below"
+            ]
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 29.47,
+            "source": "client_L_540p_proxy_from_720p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1160.323,
+              37163.669
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_below"
+            ]
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 41.111,
+            "source": "client_L_720p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1160.323,
+              37163.669
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 53.154,
+            "source": "native_1080p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1151.48,
+              77700.851
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          }
+        ],
+        "S": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 29.43,
+            "source": "lanczos_540p_low_end_proxy@360p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1160.323,
+              37163.669
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_below"
+            ]
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 29.716,
+            "source": "client_S_540p_proxy_from_720p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1160.323,
+              37163.669
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_below"
+            ]
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 41.333,
+            "source": "client_S_720p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1160.323,
+              37163.669
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 53.154,
+            "source": "native_1080p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1151.48,
+              77700.851
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          }
+        ],
+        "P": [
+          {
+            "name": "360p",
+            "bitrate_kbps": 500.0,
+            "eff_vmaf_neg": 29.43,
+            "source": "lanczos_540p_low_end_proxy@360p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1160.323,
+              37163.669
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_below"
+            ]
+          },
+          {
+            "name": "540p+SR",
+            "bitrate_kbps": 1100.0,
+            "eff_vmaf_neg": 29.725,
+            "source": "client_P_540p_proxy_from_720p",
+            "proxy": true,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1160.323,
+              37163.669
+            ],
+            "interpolator": "clamp",
+            "extrapolated": true,
+            "extrapolation": [
+              "clamped_below"
+            ]
+          },
+          {
+            "name": "720p+SR",
+            "bitrate_kbps": 2200.0,
+            "eff_vmaf_neg": 41.526,
+            "source": "client_P_720p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1160.323,
+              37163.669
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          },
+          {
+            "name": "1080p",
+            "bitrate_kbps": 4500.0,
+            "eff_vmaf_neg": 53.154,
+            "source": "native_1080p",
+            "proxy": false,
+            "n_curves": 2,
+            "measured_range_kbps": [
+              1151.48,
+              77700.851
+            ],
+            "interpolator": "pchip",
+            "extrapolated": false,
+            "extrapolation": [
+              "none"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
