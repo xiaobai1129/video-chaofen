@@ -39,8 +39,8 @@
     "mean_sidecar_kbps": 0.888,
     "max_sidecar_bytes": 222,
     "all_within_byte_budget": true,
-    "mean_bdrate_sidecar_vs_zeroshot_vmaf_neg_pct": 7.63,
-    "mean_bdrate_sidecar_vs_lanczos_vmaf_neg_pct": -5.254,
+    "mean_bdrate_sidecar_vs_zeroshot_vmaf_neg_pct": 7.373,
+    "mean_bdrate_sidecar_vs_lanczos_vmaf_neg_pct": -5.634,
     "loss_objective": {
       "objective": "Charbonnier + w_vif * FastVIFNegLoss + w_halo * LaplacianGatedAntiHaloEdgeLoss",
       "charbonnier_weight": 1.0,
@@ -66,14 +66,14 @@
       ],
       "bdrate_sidecar_vs_zeroshot_vmaf_neg": {
         "valid": true,
-        "bd_rate_pct": 1.776,
+        "bd_rate_pct": 1.386,
         "q_min": 59.772,
-        "q_max": 87.528
+        "q_max": 87.489
       },
       "bdrate_sidecar_vs_lanczos_vmaf_neg": {
         "valid": true,
-        "bd_rate_pct": -18.388,
-        "q_min": 58.014,
+        "bd_rate_pct": -19.032,
+        "q_min": 58.73,
         "q_max": 82.229
       },
       "mean_sidecar_bytes": 222.0,
@@ -89,13 +89,13 @@
           "total_kbps": 746.39,
           "within_byte_budget": true,
           "trust_clamp_delta": 0.035187,
-          "seam_lut_gain": 1.139648,
+          "seam_lut_gain": 1.137695,
           "lanc_psnr": 32.6452,
           "zero_shot_psnr": 35.4837,
-          "sidecar_psnr": 35.69,
+          "sidecar_psnr": 35.6468,
           "lanc_vmaf_neg": 82.229,
           "zero_shot_vmaf_neg": 87.904,
-          "sidecar_vmaf_neg": 87.528
+          "sidecar_vmaf_neg": 87.489
         },
         {
           "crf": 26,
@@ -104,14 +104,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 567.71,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.037262,
-          "seam_lut_gain": 1.114258,
+          "trust_clamp_delta": 0.037231,
+          "seam_lut_gain": 1.111328,
           "lanc_psnr": 32.3633,
           "zero_shot_psnr": 34.7514,
-          "sidecar_psnr": 35.3584,
+          "sidecar_psnr": 35.3508,
           "lanc_vmaf_neg": 79.053,
           "zero_shot_vmaf_neg": 84.669,
-          "sidecar_vmaf_neg": 84.695
+          "sidecar_vmaf_neg": 84.682
         },
         {
           "crf": 30,
@@ -120,14 +120,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 410.47,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.031006,
-          "seam_lut_gain": 1.144531,
+          "trust_clamp_delta": 0.030838,
+          "seam_lut_gain": 1.130859,
           "lanc_psnr": 31.8236,
           "zero_shot_psnr": 33.609,
-          "sidecar_psnr": 33.9646,
+          "sidecar_psnr": 33.9969,
           "lanc_vmaf_neg": 74.55,
           "zero_shot_vmaf_neg": 80.115,
-          "sidecar_vmaf_neg": 78.79
+          "sidecar_vmaf_neg": 79.293
         },
         {
           "crf": 34,
@@ -136,14 +136,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 303.55,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.036682,
-          "seam_lut_gain": 1.224609,
+          "trust_clamp_delta": 0.036346,
+          "seam_lut_gain": 1.223633,
           "lanc_psnr": 30.8509,
           "zero_shot_psnr": 32.0311,
-          "sidecar_psnr": 32.3796,
+          "sidecar_psnr": 32.4171,
           "lanc_vmaf_neg": 66.061,
           "zero_shot_vmaf_neg": 71.608,
-          "sidecar_vmaf_neg": 71.849
+          "sidecar_vmaf_neg": 71.72
         },
         {
           "crf": 38,
@@ -152,14 +152,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 216.81,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.035645,
-          "seam_lut_gain": 1.185547,
+          "trust_clamp_delta": 0.035797,
+          "seam_lut_gain": 1.177734,
           "lanc_psnr": 29.4305,
           "zero_shot_psnr": 30.1637,
-          "sidecar_psnr": 30.468,
+          "sidecar_psnr": 30.4697,
           "lanc_vmaf_neg": 54.441,
           "zero_shot_vmaf_neg": 59.772,
-          "sidecar_vmaf_neg": 58.014
+          "sidecar_vmaf_neg": 58.73
         }
       ]
     },
@@ -173,14 +173,14 @@
       ],
       "bdrate_sidecar_vs_zeroshot_vmaf_neg": {
         "valid": true,
-        "bd_rate_pct": 7.968,
+        "bd_rate_pct": 8.037,
         "q_min": 27.664,
-        "q_max": 75.626
+        "q_max": 75.615
       },
       "bdrate_sidecar_vs_lanczos_vmaf_neg": {
         "valid": true,
-        "bd_rate_pct": -7.794,
-        "q_min": 25.226,
+        "bd_rate_pct": -8.005,
+        "q_min": 26.138,
         "q_max": 72.261
       },
       "mean_sidecar_bytes": 222.0,
@@ -195,14 +195,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 2296.27,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.0495,
-          "seam_lut_gain": 0.859375,
+          "trust_clamp_delta": 0.050171,
+          "seam_lut_gain": 0.862305,
           "lanc_psnr": 30.0707,
           "zero_shot_psnr": 30.9997,
-          "sidecar_psnr": 30.6878,
+          "sidecar_psnr": 30.6774,
           "lanc_vmaf_neg": 72.261,
           "zero_shot_vmaf_neg": 76.975,
-          "sidecar_vmaf_neg": 75.626
+          "sidecar_vmaf_neg": 75.615
         },
         {
           "crf": 26,
@@ -211,14 +211,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 1411.29,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.055237,
-          "seam_lut_gain": 0.941895,
+          "trust_clamp_delta": 0.047607,
+          "seam_lut_gain": 0.866211,
           "lanc_psnr": 29.322,
           "zero_shot_psnr": 30.0509,
-          "sidecar_psnr": 29.8669,
+          "sidecar_psnr": 29.6893,
           "lanc_vmaf_neg": 64.039,
           "zero_shot_vmaf_neg": 68.71,
-          "sidecar_vmaf_neg": 66.935
+          "sidecar_vmaf_neg": 66.151
         },
         {
           "crf": 30,
@@ -227,14 +227,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 868.19,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.040771,
-          "seam_lut_gain": 0.979004,
+          "trust_clamp_delta": 0.040527,
+          "seam_lut_gain": 0.996094,
           "lanc_psnr": 28.336,
           "zero_shot_psnr": 28.8819,
-          "sidecar_psnr": 28.6045,
+          "sidecar_psnr": 28.6273,
           "lanc_vmaf_neg": 52.969,
           "zero_shot_vmaf_neg": 57.426,
-          "sidecar_vmaf_neg": 54.855
+          "sidecar_vmaf_neg": 55.057
         },
         {
           "crf": 34,
@@ -243,14 +243,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 554.65,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.043182,
-          "seam_lut_gain": 1.051758,
+          "trust_clamp_delta": 0.043243,
+          "seam_lut_gain": 1.083984,
           "lanc_psnr": 27.0869,
           "zero_shot_psnr": 27.492,
-          "sidecar_psnr": 27.3113,
+          "sidecar_psnr": 27.3195,
           "lanc_vmaf_neg": 39.93,
           "zero_shot_vmaf_neg": 43.878,
-          "sidecar_vmaf_neg": 41.976
+          "sidecar_vmaf_neg": 42.373
         },
         {
           "crf": 38,
@@ -259,14 +259,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 354.51,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.043854,
-          "seam_lut_gain": 1.129883,
+          "trust_clamp_delta": 0.043762,
+          "seam_lut_gain": 1.125,
           "lanc_psnr": 25.6112,
           "zero_shot_psnr": 25.8937,
-          "sidecar_psnr": 25.7268,
+          "sidecar_psnr": 25.756,
           "lanc_vmaf_neg": 24.817,
           "zero_shot_vmaf_neg": 27.664,
-          "sidecar_vmaf_neg": 25.226
+          "sidecar_vmaf_neg": 26.138
         }
       ]
     },
@@ -280,15 +280,15 @@
       ],
       "bdrate_sidecar_vs_zeroshot_vmaf_neg": {
         "valid": true,
-        "bd_rate_pct": 9.822,
+        "bd_rate_pct": 8.601,
         "q_min": 34.721,
-        "q_max": 87.157
+        "q_max": 86.955
       },
       "bdrate_sidecar_vs_lanczos_vmaf_neg": {
         "valid": true,
-        "bd_rate_pct": 3.882,
+        "bd_rate_pct": 2.731,
         "q_min": 33.553,
-        "q_max": 87.089
+        "q_max": 86.955
       },
       "mean_sidecar_bytes": 222.0,
       "mean_sidecar_kbps": 0.888,
@@ -302,14 +302,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 4037.17,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.058289,
-          "seam_lut_gain": 0.962891,
+          "trust_clamp_delta": 0.05838,
+          "seam_lut_gain": 0.979492,
           "lanc_psnr": 33.7814,
           "zero_shot_psnr": 34.0927,
-          "sidecar_psnr": 33.5213,
+          "sidecar_psnr": 33.5205,
           "lanc_vmaf_neg": 87.089,
           "zero_shot_vmaf_neg": 88.427,
-          "sidecar_vmaf_neg": 87.157
+          "sidecar_vmaf_neg": 86.955
         },
         {
           "crf": 26,
@@ -318,14 +318,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 2449.91,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.059479,
-          "seam_lut_gain": 1.085938,
+          "trust_clamp_delta": 0.059753,
+          "seam_lut_gain": 1.112305,
           "lanc_psnr": 32.005,
           "zero_shot_psnr": 32.2563,
-          "sidecar_psnr": 32.0054,
+          "sidecar_psnr": 31.8541,
           "lanc_vmaf_neg": 75.657,
           "zero_shot_vmaf_neg": 77.227,
-          "sidecar_vmaf_neg": 75.025
+          "sidecar_vmaf_neg": 75.382
         },
         {
           "crf": 30,
@@ -334,14 +334,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 1496.53,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.055359,
-          "seam_lut_gain": 1.111328,
+          "trust_clamp_delta": 0.051819,
+          "seam_lut_gain": 1.082031,
           "lanc_psnr": 30.122,
           "zero_shot_psnr": 30.348,
-          "sidecar_psnr": 30.1784,
+          "sidecar_psnr": 30.1739,
           "lanc_vmaf_neg": 62.236,
           "zero_shot_vmaf_neg": 63.884,
-          "sidecar_vmaf_neg": 60.798
+          "sidecar_vmaf_neg": 61.147
         },
         {
           "crf": 34,
@@ -350,14 +350,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 918.71,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.047852,
-          "seam_lut_gain": 1.164062,
+          "trust_clamp_delta": 0.047729,
+          "seam_lut_gain": 1.085938,
           "lanc_psnr": 28.1687,
           "zero_shot_psnr": 28.3711,
-          "sidecar_psnr": 28.1477,
+          "sidecar_psnr": 28.222,
           "lanc_vmaf_neg": 47.72,
           "zero_shot_vmaf_neg": 49.239,
-          "sidecar_vmaf_neg": 46.435
+          "sidecar_vmaf_neg": 46.877
         },
         {
           "crf": 38,
@@ -366,14 +366,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 553.69,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.046112,
-          "seam_lut_gain": 1.09082,
+          "trust_clamp_delta": 0.046143,
+          "seam_lut_gain": 1.097656,
           "lanc_psnr": 26.1333,
           "zero_shot_psnr": 26.2804,
-          "sidecar_psnr": 26.1846,
+          "sidecar_psnr": 26.1845,
           "lanc_vmaf_neg": 33.553,
           "zero_shot_vmaf_neg": 34.721,
-          "sidecar_vmaf_neg": 31.985
+          "sidecar_vmaf_neg": 32.16
         }
       ]
     },
@@ -387,13 +387,13 @@
       ],
       "bdrate_sidecar_vs_zeroshot_vmaf_neg": {
         "valid": true,
-        "bd_rate_pct": 10.952,
+        "bd_rate_pct": 11.47,
         "q_min": 19.416,
-        "q_max": 77.24
+        "q_max": 77.234
       },
       "bdrate_sidecar_vs_lanczos_vmaf_neg": {
         "valid": true,
-        "bd_rate_pct": 1.283,
+        "bd_rate_pct": 1.77,
         "q_min": 18.942,
         "q_max": 75.429
       },
@@ -409,14 +409,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 5374.29,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.071411,
-          "seam_lut_gain": 0.979004,
+          "trust_clamp_delta": 0.071472,
+          "seam_lut_gain": 0.96875,
           "lanc_psnr": 28.6846,
           "zero_shot_psnr": 29.2229,
-          "sidecar_psnr": 29.0829,
+          "sidecar_psnr": 29.0743,
           "lanc_vmaf_neg": 75.429,
           "zero_shot_vmaf_neg": 79.136,
-          "sidecar_vmaf_neg": 77.24
+          "sidecar_vmaf_neg": 77.234
         },
         {
           "crf": 26,
@@ -425,14 +425,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 3117.65,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.069214,
-          "seam_lut_gain": 1.057617,
+          "trust_clamp_delta": 0.068115,
+          "seam_lut_gain": 1.035156,
           "lanc_psnr": 27.548,
           "zero_shot_psnr": 27.8304,
-          "sidecar_psnr": 27.7148,
+          "sidecar_psnr": 27.6676,
           "lanc_vmaf_neg": 63.352,
           "zero_shot_vmaf_neg": 66.542,
-          "sidecar_vmaf_neg": 64.202
+          "sidecar_vmaf_neg": 63.933
         },
         {
           "crf": 30,
@@ -441,14 +441,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 1701.37,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.065063,
-          "seam_lut_gain": 1.124023,
+          "trust_clamp_delta": 0.065308,
+          "seam_lut_gain": 1.115234,
           "lanc_psnr": 26.0987,
           "zero_shot_psnr": 26.2238,
-          "sidecar_psnr": 26.2206,
+          "sidecar_psnr": 26.2102,
           "lanc_vmaf_neg": 48.553,
           "zero_shot_vmaf_neg": 50.985,
-          "sidecar_vmaf_neg": 48.263
+          "sidecar_vmaf_neg": 48.395
         },
         {
           "crf": 34,
@@ -457,14 +457,14 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 890.79,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.047241,
-          "seam_lut_gain": 1.091797,
+          "trust_clamp_delta": 0.046692,
+          "seam_lut_gain": 1.143555,
           "lanc_psnr": 24.5642,
           "zero_shot_psnr": 24.6412,
-          "sidecar_psnr": 24.6671,
+          "sidecar_psnr": 24.6722,
           "lanc_vmaf_neg": 33.629,
           "zero_shot_vmaf_neg": 35.107,
-          "sidecar_vmaf_neg": 32.165
+          "sidecar_vmaf_neg": 31.97
         },
         {
           "crf": 38,
@@ -473,28 +473,28 @@
           "sidecar_kbps": 0.888,
           "total_kbps": 481.33,
           "within_byte_budget": true,
-          "trust_clamp_delta": 0.044891,
-          "seam_lut_gain": 1.134766,
+          "trust_clamp_delta": 0.045197,
+          "seam_lut_gain": 1.12793,
           "lanc_psnr": 23.1694,
           "zero_shot_psnr": 23.2275,
-          "sidecar_psnr": 23.2338,
+          "sidecar_psnr": 23.2507,
           "lanc_vmaf_neg": 18.942,
           "zero_shot_vmaf_neg": 19.416,
-          "sidecar_vmaf_neg": 17.507
+          "sidecar_vmaf_neg": 17.3
         }
       ]
     }
   ],
   "bdrate_sidecar_vs_zeroshot_vmaf_neg": {
     "valid": true,
-    "bd_rate_pct": 1.776,
+    "bd_rate_pct": 1.386,
     "q_min": 59.772,
-    "q_max": 87.528
+    "q_max": 87.489
   },
   "bdrate_sidecar_vs_lanczos_vmaf_neg": {
     "valid": true,
-    "bd_rate_pct": -18.388,
-    "q_min": 58.014,
+    "bd_rate_pct": -19.032,
+    "q_min": 58.73,
     "q_max": 82.229
   },
   "points": [
@@ -506,13 +506,13 @@
       "total_kbps": 746.39,
       "within_byte_budget": true,
       "trust_clamp_delta": 0.035187,
-      "seam_lut_gain": 1.139648,
+      "seam_lut_gain": 1.137695,
       "lanc_psnr": 32.6452,
       "zero_shot_psnr": 35.4837,
-      "sidecar_psnr": 35.69,
+      "sidecar_psnr": 35.6468,
       "lanc_vmaf_neg": 82.229,
       "zero_shot_vmaf_neg": 87.904,
-      "sidecar_vmaf_neg": 87.528
+      "sidecar_vmaf_neg": 87.489
     },
     {
       "crf": 26,
@@ -521,14 +521,14 @@
       "sidecar_kbps": 0.888,
       "total_kbps": 567.71,
       "within_byte_budget": true,
-      "trust_clamp_delta": 0.037262,
-      "seam_lut_gain": 1.114258,
+      "trust_clamp_delta": 0.037231,
+      "seam_lut_gain": 1.111328,
       "lanc_psnr": 32.3633,
       "zero_shot_psnr": 34.7514,
-      "sidecar_psnr": 35.3584,
+      "sidecar_psnr": 35.3508,
       "lanc_vmaf_neg": 79.053,
       "zero_shot_vmaf_neg": 84.669,
-      "sidecar_vmaf_neg": 84.695
+      "sidecar_vmaf_neg": 84.682
     },
     {
       "crf": 30,
@@ -537,14 +537,14 @@
       "sidecar_kbps": 0.888,
       "total_kbps": 410.47,
       "within_byte_budget": true,
-      "trust_clamp_delta": 0.031006,
-      "seam_lut_gain": 1.144531,
+      "trust_clamp_delta": 0.030838,
+      "seam_lut_gain": 1.130859,
       "lanc_psnr": 31.8236,
       "zero_shot_psnr": 33.609,
-      "sidecar_psnr": 33.9646,
+      "sidecar_psnr": 33.9969,
       "lanc_vmaf_neg": 74.55,
       "zero_shot_vmaf_neg": 80.115,
-      "sidecar_vmaf_neg": 78.79
+      "sidecar_vmaf_neg": 79.293
     },
     {
       "crf": 34,
@@ -553,14 +553,14 @@
       "sidecar_kbps": 0.888,
       "total_kbps": 303.55,
       "within_byte_budget": true,
-      "trust_clamp_delta": 0.036682,
-      "seam_lut_gain": 1.224609,
+      "trust_clamp_delta": 0.036346,
+      "seam_lut_gain": 1.223633,
       "lanc_psnr": 30.8509,
       "zero_shot_psnr": 32.0311,
-      "sidecar_psnr": 32.3796,
+      "sidecar_psnr": 32.4171,
       "lanc_vmaf_neg": 66.061,
       "zero_shot_vmaf_neg": 71.608,
-      "sidecar_vmaf_neg": 71.849
+      "sidecar_vmaf_neg": 71.72
     },
     {
       "crf": 38,
@@ -569,14 +569,14 @@
       "sidecar_kbps": 0.888,
       "total_kbps": 216.81,
       "within_byte_budget": true,
-      "trust_clamp_delta": 0.035645,
-      "seam_lut_gain": 1.185547,
+      "trust_clamp_delta": 0.035797,
+      "seam_lut_gain": 1.177734,
       "lanc_psnr": 29.4305,
       "zero_shot_psnr": 30.1637,
-      "sidecar_psnr": 30.468,
+      "sidecar_psnr": 30.4697,
       "lanc_vmaf_neg": 54.441,
       "zero_shot_vmaf_neg": 59.772,
-      "sidecar_vmaf_neg": 58.014
+      "sidecar_vmaf_neg": 58.73
     }
   ],
   "points_clip": "gt_synth_screen_val_120.pt"
