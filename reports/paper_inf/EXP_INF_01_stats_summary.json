@@ -1,0 +1,1740 @@
+{
+  "n_boot": 10000,
+  "max_frames": 120,
+  "res_540p": {
+    "report_path": "/root/workspace/video-chaofen/reports/paper_inf/EXP_INF_01_test_540p_full24.json",
+    "n_clips": 25,
+    "clips": [
+      "hevc_basketballdrive",
+      "hevc_bqterrace",
+      "hevc_cactus",
+      "hevc_parkscene",
+      "scc_china_speed",
+      "scc_slide_editing",
+      "scc_slide_show",
+      "uvg_beauty",
+      "uvg_bosphorus",
+      "uvg_cityalley",
+      "uvg_flowerfocus",
+      "uvg_flowerkids",
+      "uvg_flowerpan",
+      "uvg_honeybee",
+      "uvg_jockey",
+      "uvg_lips",
+      "uvg_racenight",
+      "uvg_readysetgo",
+      "uvg_riverbank",
+      "uvg_shakendry",
+      "uvg_sunbath",
+      "uvg_twilight",
+      "uvg_yachtride",
+      "xiph_in_to_tree",
+      "xiph_old_town_cross"
+    ],
+    "num_streams": 450,
+    "baselines": {
+      "A1_lanczos3": {
+        "psnr_y": 29.76,
+        "vmaf_neg": 52.427,
+        "vmaf_phone": 71.962,
+        "e_temporal": 0.011003
+      },
+      "A1plus_fsr1": {
+        "psnr_y": 28.2002,
+        "vmaf_neg": 52.81,
+        "vmaf_phone": 73.022,
+        "e_temporal": 0.014158
+      }
+    },
+    "models": {
+      "client_L_540p_noprior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            54.367,
+            50.66,
+            58.324
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            1.94,
+            1.189,
+            2.736
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            1.557,
+            0.676,
+            2.544
+          ],
+          "psnr_y": [
+            30.0757,
+            29.1527,
+            31.0003
+          ],
+          "d_psnr_vs_lanc": [
+            0.3157,
+            0.1682,
+            0.4814
+          ],
+          "e_temporal": [
+            0.010965,
+            0.009081,
+            0.012843
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 8.23125056780782e-57,
+          "d_vmaf_neg_vs_fsr1": 2.5518958874055376e-24,
+          "d_psnr_vs_lanc": 9.659222909703196e-41,
+          "d_etemp_vs_lanc": 1.9306188931806096e-16,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 28.3563,
+              "d_psnr_vs_lanc": 0.3549,
+              "vmaf_neg": 55.355,
+              "d_vmaf_neg_vs_lanc": 2.837,
+              "d_vmaf_neg_vs_fsr1": 2.349,
+              "e_temporal": 0.016896
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 28.4532,
+              "d_psnr_vs_lanc": 1.1356,
+              "vmaf_neg": 68.894,
+              "d_vmaf_neg_vs_lanc": 5.563,
+              "d_vmaf_neg_vs_fsr1": 6.305,
+              "e_temporal": 0.004316
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 30.867,
+              "d_psnr_vs_lanc": 0.1688,
+              "vmaf_neg": 51.504,
+              "d_vmaf_neg_vs_lanc": 1.028,
+              "d_vmaf_neg_vs_fsr1": 0.528,
+              "e_temporal": 0.010066
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 29.6181,
+              "d_psnr_vs_lanc": 0.1823,
+              "vmaf_neg": 53.509,
+              "d_vmaf_neg_vs_lanc": 2.007,
+              "d_vmaf_neg_vs_fsr1": 1.091,
+              "e_temporal": 0.016267
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 30.297,
+              "d_psnr_vs_lanc": 0.2039,
+              "vmaf_neg": 52.386,
+              "d_vmaf_neg_vs_lanc": 1.446,
+              "d_vmaf_neg_vs_fsr1": 0.91,
+              "e_temporal": 0.011871
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 28.4532,
+              "d_psnr_vs_lanc": 1.1356,
+              "vmaf_neg": 68.894,
+              "d_vmaf_neg_vs_lanc": 5.563,
+              "d_vmaf_neg_vs_fsr1": 6.305,
+              "e_temporal": 0.004316
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 29.6821,
+              "d_psnr_vs_lanc": 0.2845,
+              "vmaf_neg": 51.322,
+              "d_vmaf_neg_vs_lanc": 1.837,
+              "d_vmaf_neg_vs_fsr1": 1.421,
+              "e_temporal": 0.011299
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 30.4694,
+              "d_psnr_vs_lanc": 0.3468,
+              "vmaf_neg": 57.413,
+              "d_vmaf_neg_vs_lanc": 2.042,
+              "d_vmaf_neg_vs_fsr1": 1.693,
+              "e_temporal": 0.01063
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 28.8828,
+              "d_psnr_vs_lanc": 0.2111,
+              "vmaf_neg": 43.773,
+              "d_vmaf_neg_vs_lanc": 1.689,
+              "d_vmaf_neg_vs_fsr1": 1.113,
+              "e_temporal": 0.011683
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 30.6722,
+              "d_psnr_vs_lanc": 0.368,
+              "vmaf_neg": 59.664,
+              "d_vmaf_neg_vs_lanc": 2.065,
+              "d_vmaf_neg_vs_fsr1": 1.779,
+              "e_temporal": 0.010606
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 8.23125056780782e-57,
+          "d_vmaf_neg_vs_fsr1": 2.5518958874055376e-24,
+          "d_psnr_vs_lanc": 9.659222909703196e-41,
+          "d_etemp_vs_lanc": 1.9306188931806096e-16,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      },
+      "client_L_540p_prior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            54.623,
+            50.954,
+            58.546
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            2.196,
+            1.479,
+            2.925
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            1.813,
+            0.988,
+            2.694
+          ],
+          "psnr_y": [
+            30.1367,
+            29.1984,
+            31.0698
+          ],
+          "d_psnr_vs_lanc": [
+            0.3766,
+            0.2662,
+            0.5004
+          ],
+          "e_temporal": [
+            0.010896,
+            0.009021,
+            0.01277
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 5.5814212575698305e-65,
+          "d_vmaf_neg_vs_fsr1": 9.207410210466809e-40,
+          "d_psnr_vs_lanc": 2.97995268029633e-62,
+          "d_etemp_vs_lanc": 1.83950213178324e-36,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 28.4107,
+              "d_psnr_vs_lanc": 0.4093,
+              "vmaf_neg": 55.602,
+              "d_vmaf_neg_vs_lanc": 3.084,
+              "d_vmaf_neg_vs_fsr1": 2.596,
+              "e_temporal": 0.016812
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 28.2648,
+              "d_psnr_vs_lanc": 0.9472,
+              "vmaf_neg": 68.19,
+              "d_vmaf_neg_vs_lanc": 4.859,
+              "d_vmaf_neg_vs_fsr1": 5.601,
+              "e_temporal": 0.004311
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 30.9787,
+              "d_psnr_vs_lanc": 0.2806,
+              "vmaf_neg": 51.904,
+              "d_vmaf_neg_vs_lanc": 1.428,
+              "d_vmaf_neg_vs_fsr1": 0.928,
+              "e_temporal": 0.009984
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 29.6596,
+              "d_psnr_vs_lanc": 0.2237,
+              "vmaf_neg": 54.066,
+              "d_vmaf_neg_vs_lanc": 2.565,
+              "d_vmaf_neg_vs_fsr1": 1.649,
+              "e_temporal": 0.01623
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 30.3919,
+              "d_psnr_vs_lanc": 0.2988,
+              "vmaf_neg": 52.773,
+              "d_vmaf_neg_vs_lanc": 1.832,
+              "d_vmaf_neg_vs_fsr1": 1.297,
+              "e_temporal": 0.011794
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 28.2648,
+              "d_psnr_vs_lanc": 0.9472,
+              "vmaf_neg": 68.19,
+              "d_vmaf_neg_vs_lanc": 4.859,
+              "d_vmaf_neg_vs_fsr1": 5.601,
+              "e_temporal": 0.004311
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 29.741,
+              "d_psnr_vs_lanc": 0.3435,
+              "vmaf_neg": 51.471,
+              "d_vmaf_neg_vs_lanc": 1.986,
+              "d_vmaf_neg_vs_fsr1": 1.571,
+              "e_temporal": 0.011215
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 30.5323,
+              "d_psnr_vs_lanc": 0.4098,
+              "vmaf_neg": 57.775,
+              "d_vmaf_neg_vs_lanc": 2.405,
+              "d_vmaf_neg_vs_fsr1": 2.056,
+              "e_temporal": 0.010577
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 28.9463,
+              "d_psnr_vs_lanc": 0.2746,
+              "vmaf_neg": 43.959,
+              "d_vmaf_neg_vs_lanc": 1.875,
+              "d_vmaf_neg_vs_fsr1": 1.299,
+              "e_temporal": 0.011576
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 30.7318,
+              "d_psnr_vs_lanc": 0.4276,
+              "vmaf_neg": 59.955,
+              "d_vmaf_neg_vs_lanc": 2.356,
+              "d_vmaf_neg_vs_fsr1": 2.07,
+              "e_temporal": 0.010555
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 1.1162842515139661e-64,
+          "d_vmaf_neg_vs_fsr1": 2.7622230631400427e-39,
+          "d_psnr_vs_lanc": 8.93985804088899e-62,
+          "d_etemp_vs_lanc": 5.51850639534972e-36,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      },
+      "client_P_540p_prior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            56.353,
+            52.574,
+            60.367
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            3.926,
+            3.058,
+            4.83
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            3.543,
+            2.544,
+            4.641
+          ],
+          "psnr_y": [
+            30.3495,
+            29.4733,
+            31.2462
+          ],
+          "d_psnr_vs_lanc": [
+            0.5895,
+            0.4072,
+            0.8024
+          ],
+          "e_temporal": [
+            0.010773,
+            0.008915,
+            0.012642
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 8.867815121891942e-75,
+          "d_vmaf_neg_vs_fsr1": 2.033017174578973e-71,
+          "d_psnr_vs_lanc": 1.3610747401105794e-65,
+          "d_etemp_vs_lanc": 7.335697810766028e-55,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 28.7059,
+              "d_psnr_vs_lanc": 0.7045,
+              "vmaf_neg": 57.178,
+              "d_vmaf_neg_vs_lanc": 4.66,
+              "d_vmaf_neg_vs_fsr1": 4.173,
+              "e_temporal": 0.016632
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 28.8979,
+              "d_psnr_vs_lanc": 1.5803,
+              "vmaf_neg": 71.449,
+              "d_vmaf_neg_vs_lanc": 8.119,
+              "d_vmaf_neg_vs_fsr1": 8.86,
+              "e_temporal": 0.004056
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 31.1053,
+              "d_psnr_vs_lanc": 0.4071,
+              "vmaf_neg": 53.401,
+              "d_vmaf_neg_vs_lanc": 2.925,
+              "d_vmaf_neg_vs_fsr1": 2.425,
+              "e_temporal": 0.009876
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 29.7681,
+              "d_psnr_vs_lanc": 0.3322,
+              "vmaf_neg": 55.673,
+              "d_vmaf_neg_vs_lanc": 4.172,
+              "d_vmaf_neg_vs_fsr1": 3.256,
+              "e_temporal": 0.016299
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 30.5475,
+              "d_psnr_vs_lanc": 0.4544,
+              "vmaf_neg": 54.295,
+              "d_vmaf_neg_vs_lanc": 3.354,
+              "d_vmaf_neg_vs_fsr1": 2.818,
+              "e_temporal": 0.011688
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 28.8979,
+              "d_psnr_vs_lanc": 1.5803,
+              "vmaf_neg": 71.449,
+              "d_vmaf_neg_vs_lanc": 8.119,
+              "d_vmaf_neg_vs_fsr1": 8.86,
+              "e_temporal": 0.004056
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 29.9567,
+              "d_psnr_vs_lanc": 0.5592,
+              "vmaf_neg": 53.401,
+              "d_vmaf_neg_vs_lanc": 3.917,
+              "d_vmaf_neg_vs_fsr1": 3.501,
+              "e_temporal": 0.011086
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 30.7423,
+              "d_psnr_vs_lanc": 0.6198,
+              "vmaf_neg": 59.305,
+              "d_vmaf_neg_vs_lanc": 3.934,
+              "d_vmaf_neg_vs_fsr1": 3.586,
+              "e_temporal": 0.010459
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 29.1065,
+              "d_psnr_vs_lanc": 0.4348,
+              "vmaf_neg": 45.618,
+              "d_vmaf_neg_vs_lanc": 3.535,
+              "d_vmaf_neg_vs_fsr1": 2.959,
+              "e_temporal": 0.011474
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 30.971,
+              "d_psnr_vs_lanc": 0.6668,
+              "vmaf_neg": 61.721,
+              "d_vmaf_neg_vs_lanc": 4.121,
+              "d_vmaf_neg_vs_fsr1": 3.836,
+              "e_temporal": 0.010422
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 4.433907560945971e-74,
+          "d_vmaf_neg_vs_fsr1": 1.0165085872894865e-70,
+          "d_psnr_vs_lanc": 6.8053737005528976e-65,
+          "d_etemp_vs_lanc": 3.667848905383014e-54,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      },
+      "client_S_540p_noprior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            54.692,
+            51.008,
+            58.647
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            2.265,
+            1.511,
+            3.061
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            1.883,
+            1.011,
+            2.862
+          ],
+          "psnr_y": [
+            30.1337,
+            29.219,
+            31.0569
+          ],
+          "d_psnr_vs_lanc": [
+            0.3736,
+            0.2162,
+            0.5482
+          ],
+          "e_temporal": [
+            0.010928,
+            0.009044,
+            0.01281
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 5.903395450854337e-67,
+          "d_vmaf_neg_vs_fsr1": 1.154671589415892e-37,
+          "d_psnr_vs_lanc": 2.661415486469148e-47,
+          "d_etemp_vs_lanc": 1.2749527726060802e-25,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 28.4467,
+              "d_psnr_vs_lanc": 0.4453,
+              "vmaf_neg": 55.573,
+              "d_vmaf_neg_vs_lanc": 3.055,
+              "d_vmaf_neg_vs_fsr1": 2.568,
+              "e_temporal": 0.016855
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 28.559,
+              "d_psnr_vs_lanc": 1.2414,
+              "vmaf_neg": 69.257,
+              "d_vmaf_neg_vs_lanc": 5.927,
+              "d_vmaf_neg_vs_fsr1": 6.669,
+              "e_temporal": 0.00426
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 30.9113,
+              "d_psnr_vs_lanc": 0.2132,
+              "vmaf_neg": 51.861,
+              "d_vmaf_neg_vs_lanc": 1.385,
+              "d_vmaf_neg_vs_fsr1": 0.885,
+              "e_temporal": 0.010026
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 29.6482,
+              "d_psnr_vs_lanc": 0.2123,
+              "vmaf_neg": 53.735,
+              "d_vmaf_neg_vs_lanc": 2.233,
+              "d_vmaf_neg_vs_fsr1": 1.317,
+              "e_temporal": 0.01629
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 30.3484,
+              "d_psnr_vs_lanc": 0.2553,
+              "vmaf_neg": 52.706,
+              "d_vmaf_neg_vs_lanc": 1.766,
+              "d_vmaf_neg_vs_fsr1": 1.23,
+              "e_temporal": 0.011837
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 28.559,
+              "d_psnr_vs_lanc": 1.2414,
+              "vmaf_neg": 69.257,
+              "d_vmaf_neg_vs_lanc": 5.927,
+              "d_vmaf_neg_vs_fsr1": 6.669,
+              "e_temporal": 0.00426
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 29.7441,
+              "d_psnr_vs_lanc": 0.3466,
+              "vmaf_neg": 51.636,
+              "d_vmaf_neg_vs_lanc": 2.151,
+              "d_vmaf_neg_vs_fsr1": 1.736,
+              "e_temporal": 0.011259
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 30.5232,
+              "d_psnr_vs_lanc": 0.4007,
+              "vmaf_neg": 57.749,
+              "d_vmaf_neg_vs_lanc": 2.379,
+              "d_vmaf_neg_vs_fsr1": 2.03,
+              "e_temporal": 0.010597
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 28.9271,
+              "d_psnr_vs_lanc": 0.2554,
+              "vmaf_neg": 44.028,
+              "d_vmaf_neg_vs_lanc": 1.945,
+              "d_vmaf_neg_vs_fsr1": 1.369,
+              "e_temporal": 0.011653
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 30.737,
+              "d_psnr_vs_lanc": 0.4328,
+              "vmaf_neg": 60.025,
+              "d_vmaf_neg_vs_lanc": 2.425,
+              "d_vmaf_neg_vs_fsr1": 2.14,
+              "e_temporal": 0.010565
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 1.7710186352563013e-66,
+          "d_vmaf_neg_vs_fsr1": 2.309343178831784e-37,
+          "d_psnr_vs_lanc": 5.322830972938296e-47,
+          "d_etemp_vs_lanc": 2.5499055452121604e-25,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      },
+      "client_S_540p_prior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            55.278,
+            51.629,
+            59.145
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            2.85,
+            2.153,
+            3.549
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            2.468,
+            1.681,
+            3.292
+          ],
+          "psnr_y": [
+            30.1931,
+            29.2711,
+            31.1136
+          ],
+          "d_psnr_vs_lanc": [
+            0.433,
+            0.3028,
+            0.5768
+          ],
+          "e_temporal": [
+            0.010862,
+            0.008992,
+            0.012743
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 1.3302799331090942e-73,
+          "d_vmaf_neg_vs_fsr1": 2.26795811087436e-63,
+          "d_psnr_vs_lanc": 3.8354133319321805e-64,
+          "d_etemp_vs_lanc": 6.349484591958961e-39,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 28.5171,
+              "d_psnr_vs_lanc": 0.5157,
+              "vmaf_neg": 56.34,
+              "d_vmaf_neg_vs_lanc": 3.822,
+              "d_vmaf_neg_vs_fsr1": 3.334,
+              "e_temporal": 0.016787
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 28.4315,
+              "d_psnr_vs_lanc": 1.1138,
+              "vmaf_neg": 68.592,
+              "d_vmaf_neg_vs_lanc": 5.262,
+              "d_vmaf_neg_vs_fsr1": 6.003,
+              "e_temporal": 0.004255
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 31.0045,
+              "d_psnr_vs_lanc": 0.3063,
+              "vmaf_neg": 52.605,
+              "d_vmaf_neg_vs_lanc": 2.128,
+              "d_vmaf_neg_vs_fsr1": 1.628,
+              "e_temporal": 0.009943
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 29.6963,
+              "d_psnr_vs_lanc": 0.2604,
+              "vmaf_neg": 54.565,
+              "d_vmaf_neg_vs_lanc": 3.064,
+              "d_vmaf_neg_vs_fsr1": 2.148,
+              "e_temporal": 0.016272
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 30.4333,
+              "d_psnr_vs_lanc": 0.3402,
+              "vmaf_neg": 53.462,
+              "d_vmaf_neg_vs_lanc": 2.521,
+              "d_vmaf_neg_vs_fsr1": 1.986,
+              "e_temporal": 0.011763
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 28.4315,
+              "d_psnr_vs_lanc": 1.1138,
+              "vmaf_neg": 68.592,
+              "d_vmaf_neg_vs_lanc": 5.262,
+              "d_vmaf_neg_vs_fsr1": 6.003,
+              "e_temporal": 0.004255
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 29.7978,
+              "d_psnr_vs_lanc": 0.4003,
+              "vmaf_neg": 52.226,
+              "d_vmaf_neg_vs_lanc": 2.741,
+              "d_vmaf_neg_vs_fsr1": 2.325,
+              "e_temporal": 0.011182
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 30.5883,
+              "d_psnr_vs_lanc": 0.4658,
+              "vmaf_neg": 58.329,
+              "d_vmaf_neg_vs_lanc": 2.959,
+              "d_vmaf_neg_vs_fsr1": 2.61,
+              "e_temporal": 0.010542
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 28.9859,
+              "d_psnr_vs_lanc": 0.3142,
+              "vmaf_neg": 44.587,
+              "d_vmaf_neg_vs_lanc": 2.504,
+              "d_vmaf_neg_vs_fsr1": 1.928,
+              "e_temporal": 0.011548
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 30.7966,
+              "d_psnr_vs_lanc": 0.4924,
+              "vmaf_neg": 60.623,
+              "d_vmaf_neg_vs_lanc": 3.023,
+              "d_vmaf_neg_vs_fsr1": 2.738,
+              "e_temporal": 0.010519
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 5.321119732436377e-73,
+          "d_vmaf_neg_vs_fsr1": 9.07183244349744e-63,
+          "d_psnr_vs_lanc": 1.5341653327728722e-63,
+          "d_etemp_vs_lanc": 2.5397938367835845e-38,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      }
+    }
+  },
+  "res_720p": {
+    "report_path": "/root/workspace/video-chaofen/reports/paper_inf/EXP_INF_01_test_720p_full24.json",
+    "n_clips": 25,
+    "clips": [
+      "hevc_basketballdrive",
+      "hevc_bqterrace",
+      "hevc_cactus",
+      "hevc_parkscene",
+      "scc_china_speed",
+      "scc_slide_editing",
+      "scc_slide_show",
+      "uvg_beauty",
+      "uvg_bosphorus",
+      "uvg_cityalley",
+      "uvg_flowerfocus",
+      "uvg_flowerkids",
+      "uvg_flowerpan",
+      "uvg_honeybee",
+      "uvg_jockey",
+      "uvg_lips",
+      "uvg_racenight",
+      "uvg_readysetgo",
+      "uvg_riverbank",
+      "uvg_shakendry",
+      "uvg_sunbath",
+      "uvg_twilight",
+      "uvg_yachtride",
+      "xiph_in_to_tree",
+      "xiph_old_town_cross"
+    ],
+    "num_streams": 450,
+    "baselines": {
+      "A1_lanczos3": {
+        "psnr_y": 31.5901,
+        "vmaf_neg": 62.431,
+        "vmaf_phone": 80.747,
+        "e_temporal": 0.010655
+      },
+      "A1plus_fsr1": {
+        "psnr_y": 30.4297,
+        "vmaf_neg": 63.324,
+        "vmaf_phone": 82.154,
+        "e_temporal": 0.012518
+      }
+    },
+    "models": {
+      "client_L_720p_noprior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            62.988,
+            59.245,
+            66.841
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            0.557,
+            0.216,
+            0.911
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            -0.336,
+            -0.908,
+            0.28
+          ],
+          "psnr_y": [
+            31.8274,
+            31.0902,
+            32.6101
+          ],
+          "d_psnr_vs_lanc": [
+            0.2372,
+            0.1474,
+            0.3257
+          ],
+          "e_temporal": [
+            0.010598,
+            0.008778,
+            0.012428
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 1.5250507163796302e-24,
+          "d_vmaf_neg_vs_fsr1": 3.03652082240282e-08,
+          "d_psnr_vs_lanc": 4.704832848364213e-46,
+          "d_etemp_vs_lanc": 2.0793974221990104e-41,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 29.9065,
+              "d_psnr_vs_lanc": 0.2999,
+              "vmaf_neg": 64.649,
+              "d_vmaf_neg_vs_lanc": 1.21,
+              "d_vmaf_neg_vs_fsr1": 0.284,
+              "e_temporal": 0.015878
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 31.5011,
+              "d_psnr_vs_lanc": 0.5473,
+              "vmaf_neg": 78.401,
+              "d_vmaf_neg_vs_lanc": 0.965,
+              "d_vmaf_neg_vs_fsr1": 2.434,
+              "e_temporal": 0.00344
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 32.5068,
+              "d_psnr_vs_lanc": 0.1756,
+              "vmaf_neg": 59.761,
+              "d_vmaf_neg_vs_lanc": 0.302,
+              "d_vmaf_neg_vs_fsr1": -0.911,
+              "e_temporal": 0.009956
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 30.7225,
+              "d_psnr_vs_lanc": 0.1398,
+              "vmaf_neg": 62.365,
+              "d_vmaf_neg_vs_lanc": 0.678,
+              "d_vmaf_neg_vs_fsr1": -1.131,
+              "e_temporal": 0.015912
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 31.8718,
+              "d_psnr_vs_lanc": 0.195,
+              "vmaf_neg": 60.887,
+              "d_vmaf_neg_vs_lanc": 0.501,
+              "d_vmaf_neg_vs_fsr1": -0.714,
+              "e_temporal": 0.011574
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 31.5011,
+              "d_psnr_vs_lanc": 0.5473,
+              "vmaf_neg": 78.401,
+              "d_vmaf_neg_vs_lanc": 0.965,
+              "d_vmaf_neg_vs_fsr1": 2.434,
+              "e_temporal": 0.00344
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 31.3761,
+              "d_psnr_vs_lanc": 0.2106,
+              "vmaf_neg": 59.788,
+              "d_vmaf_neg_vs_lanc": 0.526,
+              "d_vmaf_neg_vs_fsr1": -0.38,
+              "e_temporal": 0.010968
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 32.2786,
+              "d_psnr_vs_lanc": 0.2638,
+              "vmaf_neg": 66.189,
+              "d_vmaf_neg_vs_lanc": 0.587,
+              "d_vmaf_neg_vs_fsr1": -0.292,
+              "e_temporal": 0.010229
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 30.5618,
+              "d_psnr_vs_lanc": 0.1494,
+              "vmaf_neg": 53.5,
+              "d_vmaf_neg_vs_lanc": 0.463,
+              "d_vmaf_neg_vs_fsr1": -0.674,
+              "e_temporal": 0.011251
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 32.4601,
+              "d_psnr_vs_lanc": 0.2812,
+              "vmaf_neg": 67.732,
+              "d_vmaf_neg_vs_lanc": 0.604,
+              "d_vmaf_neg_vs_fsr1": -0.167,
+              "e_temporal": 0.010272
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 1.5250507163796302e-24,
+          "d_vmaf_neg_vs_fsr1": 1.214608328961128e-07,
+          "d_psnr_vs_lanc": 9.409665696728425e-46,
+          "d_etemp_vs_lanc": 2.0793974221990104e-41,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      },
+      "client_L_720p_prior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            63.221,
+            59.547,
+            66.964
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            0.79,
+            0.356,
+            1.209
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            -0.103,
+            -0.609,
+            0.445
+          ],
+          "psnr_y": [
+            31.8864,
+            31.1347,
+            32.6657
+          ],
+          "d_psnr_vs_lanc": [
+            0.2963,
+            0.2198,
+            0.3717
+          ],
+          "e_temporal": [
+            0.010534,
+            0.008723,
+            0.01235
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 3.844988160061523e-39,
+          "d_vmaf_neg_vs_fsr1": 0.009061882948105572,
+          "d_psnr_vs_lanc": 1.1326591577177792e-57,
+          "d_etemp_vs_lanc": 2.2595563935350204e-48,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 29.9774,
+              "d_psnr_vs_lanc": 0.3708,
+              "vmaf_neg": 64.966,
+              "d_vmaf_neg_vs_lanc": 1.527,
+              "d_vmaf_neg_vs_fsr1": 0.601,
+              "e_temporal": 0.015814
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 31.2766,
+              "d_psnr_vs_lanc": 0.3228,
+              "vmaf_neg": 77.754,
+              "d_vmaf_neg_vs_lanc": 0.318,
+              "d_vmaf_neg_vs_fsr1": 1.787,
+              "e_temporal": 0.003463
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 32.6161,
+              "d_psnr_vs_lanc": 0.2849,
+              "vmaf_neg": 60.088,
+              "d_vmaf_neg_vs_lanc": 0.629,
+              "d_vmaf_neg_vs_fsr1": -0.584,
+              "e_temporal": 0.009869
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 30.7812,
+              "d_psnr_vs_lanc": 0.1985,
+              "vmaf_neg": 63.0,
+              "d_vmaf_neg_vs_lanc": 1.313,
+              "d_vmaf_neg_vs_fsr1": -0.495,
+              "e_temporal": 0.015908
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 31.9695,
+              "d_psnr_vs_lanc": 0.2927,
+              "vmaf_neg": 61.239,
+              "d_vmaf_neg_vs_lanc": 0.854,
+              "d_vmaf_neg_vs_fsr1": -0.361,
+              "e_temporal": 0.011499
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 31.2766,
+              "d_psnr_vs_lanc": 0.3228,
+              "vmaf_neg": 77.754,
+              "d_vmaf_neg_vs_lanc": 0.318,
+              "d_vmaf_neg_vs_fsr1": 1.787,
+              "e_temporal": 0.003463
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 31.4208,
+              "d_psnr_vs_lanc": 0.2554,
+              "vmaf_neg": 60.053,
+              "d_vmaf_neg_vs_lanc": 0.791,
+              "d_vmaf_neg_vs_fsr1": -0.115,
+              "e_temporal": 0.010882
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 32.352,
+              "d_psnr_vs_lanc": 0.3372,
+              "vmaf_neg": 66.39,
+              "d_vmaf_neg_vs_lanc": 0.788,
+              "d_vmaf_neg_vs_fsr1": -0.091,
+              "e_temporal": 0.010187
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 30.5911,
+              "d_psnr_vs_lanc": 0.1787,
+              "vmaf_neg": 53.846,
+              "d_vmaf_neg_vs_lanc": 0.808,
+              "d_vmaf_neg_vs_fsr1": -0.328,
+              "e_temporal": 0.011158
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 32.5341,
+              "d_psnr_vs_lanc": 0.3551,
+              "vmaf_neg": 67.909,
+              "d_vmaf_neg_vs_lanc": 0.78,
+              "d_vmaf_neg_vs_fsr1": 0.01,
+              "e_temporal": 0.010222
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 7.689976320123047e-39,
+          "d_vmaf_neg_vs_fsr1": 0.018123765896211144,
+          "d_psnr_vs_lanc": 3.397977473153338e-57,
+          "d_etemp_vs_lanc": 4.519112787070041e-48,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      },
+      "client_P_720p_prior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            64.576,
+            60.798,
+            68.452
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            2.144,
+            1.769,
+            2.545
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            1.252,
+            0.621,
+            1.941
+          ],
+          "psnr_y": [
+            32.0172,
+            31.2669,
+            32.8034
+          ],
+          "d_psnr_vs_lanc": [
+            0.4271,
+            0.2963,
+            0.5572
+          ],
+          "e_temporal": [
+            0.01039,
+            0.008591,
+            0.01219
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 2.2783392426997334e-75,
+          "d_vmaf_neg_vs_fsr1": 6.207860164306486e-38,
+          "d_psnr_vs_lanc": 3.292907160330282e-62,
+          "d_etemp_vs_lanc": 7.209495377217617e-69,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 30.1823,
+              "d_psnr_vs_lanc": 0.5756,
+              "vmaf_neg": 66.145,
+              "d_vmaf_neg_vs_lanc": 2.706,
+              "d_vmaf_neg_vs_fsr1": 1.78,
+              "e_temporal": 0.015584
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 31.4265,
+              "d_psnr_vs_lanc": 0.4728,
+              "vmaf_neg": 80.155,
+              "d_vmaf_neg_vs_lanc": 2.719,
+              "d_vmaf_neg_vs_fsr1": 4.188,
+              "e_temporal": 0.003308
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 32.7316,
+              "d_psnr_vs_lanc": 0.4004,
+              "vmaf_neg": 61.339,
+              "d_vmaf_neg_vs_lanc": 1.88,
+              "d_vmaf_neg_vs_fsr1": 0.667,
+              "e_temporal": 0.009731
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 30.8583,
+              "d_psnr_vs_lanc": 0.2756,
+              "vmaf_neg": 63.96,
+              "d_vmaf_neg_vs_lanc": 2.273,
+              "d_vmaf_neg_vs_fsr1": 0.464,
+              "e_temporal": 0.015892
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 32.0978,
+              "d_psnr_vs_lanc": 0.4209,
+              "vmaf_neg": 62.451,
+              "d_vmaf_neg_vs_lanc": 2.066,
+              "d_vmaf_neg_vs_fsr1": 0.851,
+              "e_temporal": 0.011355
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 31.4265,
+              "d_psnr_vs_lanc": 0.4728,
+              "vmaf_neg": 80.155,
+              "d_vmaf_neg_vs_lanc": 2.719,
+              "d_vmaf_neg_vs_fsr1": 4.188,
+              "e_temporal": 0.003308
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 31.573,
+              "d_psnr_vs_lanc": 0.4076,
+              "vmaf_neg": 61.533,
+              "d_vmaf_neg_vs_lanc": 2.271,
+              "d_vmaf_neg_vs_fsr1": 1.365,
+              "e_temporal": 0.010729
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 32.4615,
+              "d_psnr_vs_lanc": 0.4467,
+              "vmaf_neg": 67.619,
+              "d_vmaf_neg_vs_lanc": 2.017,
+              "d_vmaf_neg_vs_fsr1": 1.138,
+              "e_temporal": 0.01005
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 30.7156,
+              "d_psnr_vs_lanc": 0.3032,
+              "vmaf_neg": 55.284,
+              "d_vmaf_neg_vs_lanc": 2.247,
+              "d_vmaf_neg_vs_fsr1": 1.11,
+              "e_temporal": 0.01101
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 32.668,
+              "d_psnr_vs_lanc": 0.4891,
+              "vmaf_neg": 69.221,
+              "d_vmaf_neg_vs_lanc": 2.093,
+              "d_vmaf_neg_vs_fsr1": 1.322,
+              "e_temporal": 0.010079
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 1.1391696213498666e-74,
+          "d_vmaf_neg_vs_fsr1": 3.103930082153243e-37,
+          "d_psnr_vs_lanc": 1.646453580165141e-61,
+          "d_etemp_vs_lanc": 3.6047476886088084e-68,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      },
+      "client_S_720p_noprior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            63.316,
+            59.543,
+            67.205
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            0.885,
+            0.549,
+            1.242
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            -0.008,
+            -0.616,
+            0.647
+          ],
+          "psnr_y": [
+            31.8448,
+            31.1081,
+            32.6257
+          ],
+          "d_psnr_vs_lanc": [
+            0.2547,
+            0.1529,
+            0.3521
+          ],
+          "e_temporal": [
+            0.010569,
+            0.008748,
+            0.012393
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 2.1067596251734572e-54,
+          "d_vmaf_neg_vs_fsr1": 0.02157407592054275,
+          "d_psnr_vs_lanc": 1.1399611977011703e-45,
+          "d_etemp_vs_lanc": 1.5642735071169059e-49,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 29.9508,
+              "d_psnr_vs_lanc": 0.3442,
+              "vmaf_neg": 64.93,
+              "d_vmaf_neg_vs_lanc": 1.49,
+              "d_vmaf_neg_vs_fsr1": 0.564,
+              "e_temporal": 0.015851
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 31.4756,
+              "d_psnr_vs_lanc": 0.5219,
+              "vmaf_neg": 79.0,
+              "d_vmaf_neg_vs_lanc": 1.564,
+              "d_vmaf_neg_vs_fsr1": 3.033,
+              "e_temporal": 0.003416
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 32.5272,
+              "d_psnr_vs_lanc": 0.196,
+              "vmaf_neg": 60.057,
+              "d_vmaf_neg_vs_lanc": 0.598,
+              "d_vmaf_neg_vs_fsr1": -0.615,
+              "e_temporal": 0.009918
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 30.7277,
+              "d_psnr_vs_lanc": 0.145,
+              "vmaf_neg": 62.636,
+              "d_vmaf_neg_vs_lanc": 0.949,
+              "d_vmaf_neg_vs_fsr1": -0.86,
+              "e_temporal": 0.015942
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 31.8952,
+              "d_psnr_vs_lanc": 0.2183,
+              "vmaf_neg": 61.177,
+              "d_vmaf_neg_vs_lanc": 0.792,
+              "d_vmaf_neg_vs_fsr1": -0.423,
+              "e_temporal": 0.011545
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 31.4756,
+              "d_psnr_vs_lanc": 0.5219,
+              "vmaf_neg": 79.0,
+              "d_vmaf_neg_vs_lanc": 1.564,
+              "d_vmaf_neg_vs_fsr1": 3.033,
+              "e_temporal": 0.003416
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 31.3978,
+              "d_psnr_vs_lanc": 0.2324,
+              "vmaf_neg": 60.111,
+              "d_vmaf_neg_vs_lanc": 0.849,
+              "d_vmaf_neg_vs_fsr1": -0.057,
+              "e_temporal": 0.010935
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 32.2919,
+              "d_psnr_vs_lanc": 0.2771,
+              "vmaf_neg": 66.521,
+              "d_vmaf_neg_vs_lanc": 0.92,
+              "d_vmaf_neg_vs_fsr1": 0.041,
+              "e_temporal": 0.010203
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 30.5737,
+              "d_psnr_vs_lanc": 0.1613,
+              "vmaf_neg": 53.806,
+              "d_vmaf_neg_vs_lanc": 0.768,
+              "d_vmaf_neg_vs_fsr1": -0.369,
+              "e_temporal": 0.011227
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 32.4804,
+              "d_psnr_vs_lanc": 0.3014,
+              "vmaf_neg": 68.071,
+              "d_vmaf_neg_vs_lanc": 0.943,
+              "d_vmaf_neg_vs_fsr1": 0.172,
+              "e_temporal": 0.010241
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 6.320278875520371e-54,
+          "d_vmaf_neg_vs_fsr1": 0.02157407592054275,
+          "d_psnr_vs_lanc": 1.1399611977011703e-45,
+          "d_etemp_vs_lanc": 4.6928205213507175e-49,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      },
+      "client_S_720p_prior": {
+        "n_streams": 450,
+        "n_clips": 25,
+        "bdrate_valid_pairs_vs_lanczos": null,
+        "bdrate_valid_pairs_vs_1080p": "50/50",
+        "bootstrap_95ci_10k_content_block": {
+          "vmaf_neg": [
+            63.731,
+            60.027,
+            67.497
+          ],
+          "d_vmaf_neg_vs_lanc": [
+            1.299,
+            0.879,
+            1.71
+          ],
+          "d_vmaf_neg_vs_fsr1": [
+            0.407,
+            -0.107,
+            0.961
+          ],
+          "psnr_y": [
+            31.9066,
+            31.1565,
+            32.6859
+          ],
+          "d_psnr_vs_lanc": [
+            0.3165,
+            0.2273,
+            0.404
+          ],
+          "e_temporal": [
+            0.010501,
+            0.008689,
+            0.012309
+          ],
+          "bdrate_vmaf_neg_vs_lanczos_pct": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "bdrate_vmaf_neg_vs_1080p_pct": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "wilcoxon_raw_p": {
+          "d_vmaf_neg_vs_lanc": 1.8439687533226848e-60,
+          "d_vmaf_neg_vs_fsr1": 6.55296061172234e-06,
+          "d_psnr_vs_lanc": 4.848828449589322e-59,
+          "d_etemp_vs_lanc": 7.201309618534805e-51,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        },
+        "subgroups": {
+          "by_dataset": {
+            "hevc_class_b": {
+              "count": 72,
+              "psnr_y": 30.0399,
+              "d_psnr_vs_lanc": 0.4333,
+              "vmaf_neg": 65.478,
+              "d_vmaf_neg_vs_lanc": 2.039,
+              "d_vmaf_neg_vs_fsr1": 1.113,
+              "e_temporal": 0.015757
+            },
+            "jctvc_class_f_scc": {
+              "count": 54,
+              "psnr_y": 31.2802,
+              "d_psnr_vs_lanc": 0.3264,
+              "vmaf_neg": 78.323,
+              "d_vmaf_neg_vs_lanc": 0.887,
+              "d_vmaf_neg_vs_fsr1": 2.356,
+              "e_temporal": 0.003436
+            },
+            "uvg": {
+              "count": 288,
+              "psnr_y": 32.6308,
+              "d_psnr_vs_lanc": 0.2996,
+              "vmaf_neg": 60.614,
+              "d_vmaf_neg_vs_lanc": 1.155,
+              "d_vmaf_neg_vs_fsr1": -0.057,
+              "e_temporal": 0.009833
+            },
+            "xiph_test": {
+              "count": 36,
+              "psnr_y": 30.7867,
+              "d_psnr_vs_lanc": 0.204,
+              "vmaf_neg": 63.277,
+              "d_vmaf_neg_vs_lanc": 1.591,
+              "d_vmaf_neg_vs_fsr1": -0.218,
+              "e_temporal": 0.015932
+            }
+          },
+          "by_content_type": {
+            "natural": {
+              "count": 396,
+              "psnr_y": 31.9921,
+              "d_psnr_vs_lanc": 0.3152,
+              "vmaf_neg": 61.741,
+              "d_vmaf_neg_vs_lanc": 1.355,
+              "d_vmaf_neg_vs_fsr1": 0.141,
+              "e_temporal": 0.011464
+            },
+            "screen_scc": {
+              "count": 54,
+              "psnr_y": 31.2802,
+              "d_psnr_vs_lanc": 0.3264,
+              "vmaf_neg": 78.323,
+              "d_vmaf_neg_vs_lanc": 0.887,
+              "d_vmaf_neg_vs_fsr1": 2.356,
+              "e_temporal": 0.003436
+            }
+          },
+          "by_codec": {
+            "libx264": {
+              "count": 225,
+              "psnr_y": 31.4477,
+              "d_psnr_vs_lanc": 0.2823,
+              "vmaf_neg": 60.615,
+              "d_vmaf_neg_vs_lanc": 1.354,
+              "d_vmaf_neg_vs_fsr1": 0.448,
+              "e_temporal": 0.010847
+            },
+            "libx265": {
+              "count": 225,
+              "psnr_y": 32.3656,
+              "d_psnr_vs_lanc": 0.3508,
+              "vmaf_neg": 66.846,
+              "d_vmaf_neg_vs_lanc": 1.245,
+              "d_vmaf_neg_vs_fsr1": 0.365,
+              "e_temporal": 0.010155
+            }
+          },
+          "by_mode": {
+            "live": {
+              "count": 150,
+              "psnr_y": 30.6179,
+              "d_psnr_vs_lanc": 0.2055,
+              "vmaf_neg": 54.337,
+              "d_vmaf_neg_vs_lanc": 1.299,
+              "d_vmaf_neg_vs_fsr1": 0.162,
+              "e_temporal": 0.011124
+            },
+            "vod": {
+              "count": 300,
+              "psnr_y": 32.551,
+              "d_psnr_vs_lanc": 0.3721,
+              "vmaf_neg": 68.428,
+              "d_vmaf_neg_vs_lanc": 1.299,
+              "d_vmaf_neg_vs_fsr1": 0.529,
+              "e_temporal": 0.010189
+            }
+          }
+        },
+        "wilcoxon_holm_p": {
+          "d_vmaf_neg_vs_lanc": 7.375875013290739e-60,
+          "d_vmaf_neg_vs_fsr1": 1.965888183516702e-05,
+          "d_psnr_vs_lanc": 1.9395313798357287e-58,
+          "d_etemp_vs_lanc": 2.880523847413922e-50,
+          "bdrate_vmaf_neg_vs_lanc": 1.0,
+          "bdrate_vmaf_neg_vs_1080p": 1.0
+        }
+      }
+    }
+  }
+}
