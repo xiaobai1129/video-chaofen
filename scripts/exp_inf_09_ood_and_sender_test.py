@@ -147,8 +147,8 @@ def _eval_stream_set(
                 "vmaf": round(vm["vmaf"], 3),
             }
 
-        per_method["Keys_Bicubic"].append(_score(lanczos3_upscale(lr_t, 2.0)))
-        per_method["AMD_FSR1"].append(_score(fsr(lr_t)))
+        per_method["Keys_Bicubic"].append(_score(torch.cat([lanczos3_upscale(lr_t[i0 : i0 + 20], 2.0) for i0 in range(0, nf, 20)], dim=0)))
+        per_method["AMD_FSR1"].append(_score(torch.cat([fsr(lr_t[i0 : i0 + 20]) for i0 in range(0, nf, 20)], dim=0)))
 
         for mname, (mod, prior_mode) in models.items():
             drop = (prior_mode == "drop")
@@ -186,6 +186,7 @@ def _eval_stream_set(
             "mean_bdrate_vmaf_neg_vs_bicubic_pct": round(float(np.mean(bds_v)), 3) if bds_v else None,
             "mean_bdrate_psnr_vs_bicubic_pct": round(float(np.mean(bds_p)), 3) if bds_p else None,
             "valid_clips": f"{len(bds_v)}/{len(by_cid)}",
+            "per_stream": recs,
         }
     return summary
 
@@ -258,8 +259,8 @@ def main() -> None:
                     eval_dict[f"CodecSR_{tier}_prior"] = (m, "full")
 
             res = _eval_stream_set(fam_streams, gt_map, eval_dict, device)
-            payload["ood_codecs"][fam] = res
-            print(f"[EXP-INF-09 OOD] {fam}: {json.dumps(res)}", flush=True)
+            payload["ood_codecs"][fam] = {k: {kk: vv for kk, vv in v.items() if kk != "per_stream"} for k, v in res.items()}
+            print(f"[EXP-INF-09 OOD] {fam}: {json.dumps(payload['ood_codecs'][fam])}", flush=True)
 
         # 2. Sender Shared Recipe Blind-Test Verification
         sender_ref = json.loads((ROOT / "reports" / "v3" / "sender_opt_pareto.json").read_text())
@@ -287,30 +288,15 @@ def main() -> None:
                         "codec_id": 0 if codec == "libx264" else 1, "es_bitrate_kbps": kbps_o, "segment_qp_mean": qp_o, "q": crf,
                     })
 
-            # Compare Optimal Recipe (Legacy Bicubic & CodecSR-S) vs Anchor Recipe (Legacy Bicubic & CodecSR-S)
-            fsr_tmp = None
             eval_anc = _eval_stream_set(anc_streams, gt_map, {"CodecSR_S": (base_models["S"], "full")}, device)
             eval_opt = _eval_stream_set(opt_streams, gt_map, {"CodecSR_S": (base_models["S"], "full")}, device)
 
             # Direct cross-recipe BD-rate: Optimal-Legacy vs Anchor-Legacy, and Optimal-SR vs Anchor-SR
-            def _direct_cross_bdrate(anc_list: list[dict], opt_list: list[dict], use_sr: bool) -> dict[str, Any]:
+            def _direct_cross_bdrate(anc_recs: list[dict[str, Any]], opt_recs: list[dict[str, Any]]) -> dict[str, Any]:
                 bds = []
                 for cid in cids:
-                    a_pts, o_pts = [], []
-                    for s_a, s_o in zip([x for x in anc_list if x["source_content_id"] == cid], [x for x in opt_list if x["source_content_id"] == cid]):
-                        for target_pts, st_dict in ((a_pts, s_a), (o_pts, s_o)):
-                            lr_u8 = decode_y_planes_uint8(Path(st_dict["encoded_path"]), max_frames=args.max_frames)
-                            nf = min(gt_map[cid].shape[0], int(lr_u8.shape[0]))
-                            lr_t = lr_u8[:nf].unsqueeze(1).to(device=device, dtype=torch.float32) / 255.0
-                            if use_sr:
-                                pr_t = torch.tensor([encode_stream_prior_7d(st_dict)], dtype=torch.float32, device=device)
-                                bk = base_models["S"].bake_segment_prior(pr_t[0]).half()
-                                pred_t = torch.cat([bk(lr_t[i0 : i0 + 10].half(), None).float() for i0 in range(0, nf, 10)], dim=0)
-                            else:
-                                pred_t = lanczos3_upscale(lr_t, 2.0)
-                            pu8 = (pred_t[:, 0].cpu().numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
-                            vm = run_vmaf_y4m(gt_map[cid][:nf], pu8, 1920, 1080, threads=4)
-                            target_pts.append((st_dict["es_bitrate_kbps"], vm["vmaf_neg"]))
+                    a_pts = [(r["kbps"], r["vmaf_neg"]) for r in anc_recs if r["cid"] == cid]
+                    o_pts = [(r["kbps"], r["vmaf_neg"]) for r in opt_recs if r["cid"] == cid]
                     bd = compute_pchip_bdrate([x[0] for x in a_pts], [x[1] for x in a_pts], [x[0] for x in o_pts], [x[1] for x in o_pts])
                     if bd.get("valid"):
                         bds.append(float(bd["bd_rate_pct"]))
@@ -320,15 +306,15 @@ def main() -> None:
                     "per_clip_bdrate_pct": [round(x, 3) for x in bds],
                 }
 
-            leg_cross = _direct_cross_bdrate(anc_streams, opt_streams, use_sr=False)
-            sr_cross = _direct_cross_bdrate(anc_streams, opt_streams, use_sr=True)
+            leg_cross = _direct_cross_bdrate(eval_anc["Keys_Bicubic"]["per_stream"], eval_opt["Keys_Bicubic"]["per_stream"])
+            sr_cross = _direct_cross_bdrate(eval_anc["CodecSR_S"]["per_stream"], eval_opt["CodecSR_S"]["per_stream"])
             payload["sender_recipe_blind_test"][codec] = {
                 "anchor_recipe": anchor_rec["name"],
                 "optimal_recipe": opt_rec["name"],
                 "legacy_bicubic_vs_anchor_bdrate": leg_cross,
                 "codecsr_s_vs_anchor_sr_bdrate": sr_cross,
-                "anchor_summary": eval_anc,
-                "optimal_summary": eval_opt,
+                "anchor_summary": {k: {kk: vv for kk, vv in v.items() if kk != "per_stream"} for k, v in eval_anc.items()},
+                "optimal_summary": {k: {kk: vv for kk, vv in v.items() if kk != "per_stream"} for k, v in eval_opt.items()},
             }
             print(f"[EXP-INF-09 Sender] {codec}: legacy_vs_anchor={leg_cross['mean_bdrate_vmaf_neg_pct']}% (max={leg_cross['max_bdrate_vmaf_neg_pct']}%), sr_vs_anchor_sr={sr_cross['mean_bdrate_vmaf_neg_pct']}%", flush=True)
 
