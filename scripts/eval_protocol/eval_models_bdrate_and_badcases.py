@@ -260,9 +260,12 @@ def compute_native_1080p_rd(
         }
 
     grouped: dict[tuple[str, str], list[dict[str, float]]] = defaultdict(list)
+    print(f"[Native1080pRD] Computing RD for {len(cands)} 1080p VOD streams (split={split}, max_frames={max_frames}) ...", flush=True)
     with ThreadPoolExecutor(max_workers=vmaf_workers) as ex:
-        for key, pt in ex.map(_eval_one, cands):
+        for done_i, (key, pt) in enumerate(ex.map(_eval_one, cands), start=1):
             grouped[key].append(pt)
+            if done_i % 50 == 0 or done_i == len(cands):
+                print(f"  [Native1080pRD] {done_i}/{len(cands)} done", flush=True)
     try:
         cache_p.parent.mkdir(parents=True, exist_ok=True)
         cache_p.write_text(json.dumps({"sig": sig, "data": _serialize_native_rd(grouped)}), encoding="utf-8")
@@ -1631,19 +1634,35 @@ def main() -> None:
         state = torch.load(ckpt_p, map_location="cpu", weights_only=False)
         model, arch_v, p_dim = instantiate_model_from_ckpt(state, device)
         tag = ckpt_p.name.replace("_best.pt", "").replace("_latest.pt", "")
-        recs = evaluate_method(
-            tag,
-            model,
-            p_dim,
-            bool(state.get("use_prior", True)),
-            val_streams,
-            gt_u8_map,
-            lr_u8_map,
-            raft_map,
-            device,
-            vmaf_workers=args.vmaf_workers,
-            baked_fp16=args.baked_fp16,
-        )
+        ckpt_sz = int(ckpt_p.stat().st_size)
+        m_cache = ROOT / "dataset" / f".cache_eval_ckpt_{tag}_{args.split}_{args.res}_{len(val_streams)}_{args.max_frames}_fp16{int(args.baked_fp16)}_{ckpt_sz}.json"
+        recs = None
+        if m_cache.is_file():
+            try:
+                loaded_r = json.loads(m_cache.read_text(encoding="utf-8"))
+                if isinstance(loaded_r, list) and len(loaded_r) == len(val_streams):
+                    recs = loaded_r
+                    print(f"  [{tag}] loaded cached checkpoint eval ({len(recs)} streams) <- {m_cache.name}", flush=True)
+            except Exception:
+                recs = None
+        if recs is None:
+            recs = evaluate_method(
+                tag,
+                model,
+                p_dim,
+                bool(state.get("use_prior", True)),
+                val_streams,
+                gt_u8_map,
+                lr_u8_map,
+                raft_map,
+                device,
+                vmaf_workers=args.vmaf_workers,
+                baked_fp16=args.baked_fp16,
+            )
+            try:
+                m_cache.write_text(json.dumps(recs), encoding="utf-8")
+            except Exception:
+                pass
         summary = summarize_records(recs, lanc_recs, fsr_recs, native1080_rd)
         summary["ckpt_path"] = str(ckpt_p)
         summary["epoch"] = int(state.get("epoch", 0))
