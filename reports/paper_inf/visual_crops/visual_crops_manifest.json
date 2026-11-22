@@ -1,0 +1,38 @@
+[
+  {
+    "scenario": "scc_ui_text",
+    "cid": "scc_slide_editing",
+    "stream": "libx265_vod_crf26",
+    "frame": 20,
+    "crop_yx": [
+      400,
+      280,
+      320
+    ],
+    "out_dir": "/root/workspace/video-chaofen/reports/paper_inf/visual_crops/scc_ui_text_scc_slide_editing_libx265_crf26"
+  },
+  {
+    "scenario": "hevc_deblock",
+    "cid": "hevc_cactus",
+    "stream": "libx265_vod_crf34",
+    "frame": 40,
+    "crop_yx": [
+      120,
+      920,
+      320
+    ],
+    "out_dir": "/root/workspace/video-chaofen/reports/paper_inf/visual_crops/hevc_deblock_hevc_cactus_libx265_crf34"
+  },
+  {
+    "scenario": "uvg_motion",
+    "cid": "uvg_jockey",
+    "stream": "libx264_vod_crf30",
+    "frame": 30,
+    "crop_yx": [
+      120,
+      1160,
+      320
+    ],
+    "out_dir": "/root/workspace/video-chaofen/reports/paper_inf/visual_crops/uvg_motion_uvg_jockey_libx264_crf30"
+  }
+]
