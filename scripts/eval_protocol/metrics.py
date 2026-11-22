@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -27,8 +28,15 @@ VMAF_MODEL_NEG = PROJECT_ROOT / "tools" / "vmaf_models" / "vmaf_v0.6.1neg.json"
 
 def compute_psnr(pred: np.ndarray, target: np.ndarray, data_range: float = 255.0) -> float:
     """Compute PSNR between two arrays in [0, data_range]."""
-    diff = pred.astype(np.float64) - target.astype(np.float64)
-    mse = float(np.mean(diff * diff))
+    if pred.ndim >= 3 and pred.shape[0] > 16:
+        sq_sum = 0.0
+        for s0 in range(0, int(pred.shape[0]), 12):
+            d = pred[s0 : s0 + 12].astype(np.float32) - target[s0 : s0 + 12].astype(np.float32)
+            sq_sum += float(np.sum(d * d, dtype=np.float64))
+        mse = sq_sum / float(pred.size)
+    else:
+        diff = pred.astype(np.float64) - target.astype(np.float64)
+        mse = float(np.mean(diff * diff))
     if mse <= 1e-12:
         return 100.0
     return float(10.0 * np.log10((data_range * data_range) / mse))
@@ -41,16 +49,23 @@ def run_vmaf_y4m(
     height: int,
     threads: int = 8,
 ) -> dict[str, float]:
-    """Run official Netflix VMAF binary on uint8 Y-plane stacks (T, H, W) via raw YUV420p pipes.
+    """Run official Netflix VMAF binary on uint8 Y-plane stacks (T, H, W) via raw YUV420p files.
 
     Neutral U/V planes (128) are supplied when evaluating Y-only SR outputs so Y-plane
     VMAF v0.6.1 and VMAF v0.6.1 NEG scores are exact and reproducible.
     """
     t, h, w = ref_y_frames.shape
     assert dist_y_frames.shape == (t, h, w)
-    uv_bytes = bytes([128]) * ((w // 2) * (h // 2))
+    uv_2_bytes = bytes([128]) * (2 * (w // 2) * (h // 2))
 
-    with tempfile.TemporaryDirectory() as tmpdir:
+    tmp_base = None
+    try:
+        if Path("/dev/shm").is_dir() and shutil.disk_usage("/dev/shm").free > 4 * 1024**3:
+            tmp_base = "/dev/shm"
+    except OSError:
+        tmp_base = None
+
+    with tempfile.TemporaryDirectory(dir=tmp_base) as tmpdir:
         tmp = Path(tmpdir)
         ref_yuv = tmp / "ref.yuv"
         dist_yuv = tmp / "dist.yuv"
@@ -59,11 +74,9 @@ def run_vmaf_y4m(
         with open(ref_yuv, "wb") as fr, open(dist_yuv, "wb") as fd:
             for i in range(t):
                 fr.write(ref_y_frames[i].tobytes())
-                fr.write(uv_bytes)
-                fr.write(uv_bytes)
+                fr.write(uv_2_bytes)
                 fd.write(dist_y_frames[i].tobytes())
-                fd.write(uv_bytes)
-                fd.write(uv_bytes)
+                fd.write(uv_2_bytes)
 
         cmd = [
             str(VMAF_BIN),

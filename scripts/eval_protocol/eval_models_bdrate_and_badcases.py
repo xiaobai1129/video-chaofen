@@ -649,6 +649,10 @@ def evaluate_method(
 
     is_temporal_mod = bool(getattr(model_or_fn, "is_temporal", False))
     single_shot_cpu = bool(getattr(model_or_fn, "single_shot_cpu", False))
+    gt_gpu_cid: str | None = None
+    gt_gpu_u8: torch.Tensor | None = None
+    gt_gpu_f: torch.Tensor | None = None
+
     with ThreadPoolExecutor(max_workers=max(1, int(vmaf_workers))) as ex:
         for idx, s in enumerate(val_streams):
             cid = s["source_content_id"]
@@ -659,39 +663,52 @@ def evaluate_method(
 
             prior = build_prior_tensor(s, prior_dim, device) if use_prior else None
             if is_temporal_mod:
-                pred_t = (model_or_fn(lr_t, prior) if isinstance(model_or_fn, torch.nn.Module) else model_or_fn(lr_t)).cpu()
+                pred_t = (model_or_fn(lr_t, prior) if isinstance(model_or_fn, torch.nn.Module) else model_or_fn(lr_t)).to(device)
             elif single_shot_cpu:
-                pred_t = model_or_fn(lr_t.cpu()).cpu()
+                pred_t = model_or_fn(lr_t.cpu()).to(device)
             elif isinstance(model_or_fn, torch.nn.Module):
                 preds = []
                 for start in range(0, n_f, 12):
                     batch_lr = lr_t[start : start + 12]
                     pr_b = prior.expand(batch_lr.shape[0], -1) if prior is not None else None
                     if baked_fp16 and hasattr(model_or_fn, "forward_baked_fp16"):
-                        preds.append(model_or_fn.forward_baked_fp16(batch_lr, pr_b).cpu())
+                        preds.append(model_or_fn.forward_baked_fp16(batch_lr, pr_b))
                     else:
-                        preds.append(model_or_fn(batch_lr, pr_b).cpu())
+                        preds.append(model_or_fn(batch_lr, pr_b))
                 pred_t = torch.cat(preds, dim=0)
             else:
                 preds = []
                 for start in range(0, n_f, 24):
-                    preds.append(model_or_fn(lr_t[start : start + 24]).cpu())
+                    preds.append(model_or_fn(lr_t[start : start + 24]))
                 pred_t = torch.cat(preds, dim=0)
             del lr_t
 
-            pred_u8 = (pred_t[:, 0].numpy() * 255.0).round().clip(0, 255).astype(np.uint8)
-            gt_np = gt_u8[:n_f].numpy()
-            psnr_y = compute_psnr(pred_u8, gt_np)
+            if gt_gpu_cid != cid or gt_gpu_u8 is None or int(gt_gpu_u8.shape[0]) != int(gt_u8.shape[0]):
+                gt_gpu_u8 = gt_u8.to(device=device)
+                gt_gpu_f = gt_gpu_u8.unsqueeze(1).float() / 255.0
+                gt_gpu_cid = cid
+            assert gt_gpu_u8 is not None and gt_gpu_f is not None
 
-            # Chunked spatial diagnostics on GPU (keeps VRAM < 1.5 GB)
-            gt_cpu_f = gt_u8[:n_f].unsqueeze(1).float() / 255.0
+            pred_u8_gpu = (pred_t[:, 0] * 255.0).round().clamp(0, 255).to(torch.uint8)
+            mse_sum = 0.0
+            for start in range(0, n_f, 24):
+                d_u8 = pred_u8_gpu[start : start + 24].float() - gt_gpu_u8[start : start + 24].float()
+                mse_sum += float((d_u8 * d_u8).sum().item())
+            mse_val = mse_sum / max(float(n_f * int(gt_u8.shape[1]) * int(gt_u8.shape[2])), 1.0)
+            psnr_y = 100.0 if mse_val <= 1e-12 else float(10.0 * math.log10((255.0 * 255.0) / mse_val))
+
+            pred_u8 = pred_u8_gpu.cpu().numpy()
+            del pred_u8_gpu
+            gt_np = gt_u8[:n_f].numpy()
+
+            # Chunked spatial diagnostics directly on GPU (zero CPU<->GPU ping-pong)
             over_num = 0.0
             over_den = 0.0
             flat_num = 0.0
             flat_den = 0.0
             for start in range(0, n_f, 24):
-                p_c = pred_t[start : start + 24].to(device)
-                g_c = gt_cpu_f[start : start + 24].to(device)
+                p_c = pred_t[start : start + 24]
+                g_c = gt_gpu_f[start : start + 24]
                 gp = grad_mag(p_c)
                 gg = grad_mag(g_c)
                 over_num += float(torch.clamp(gp - gg - 0.008, min=0.0).sum().item())
@@ -699,7 +716,7 @@ def evaluate_method(
                 fm = (gg < 0.02).float()
                 flat_num += float((((p_c - g_c) ** 2) * fm).sum().item())
                 flat_den += float(fm.sum().item())
-            overshoot = over_num / max(over_den, 1e-4 * float(gt_cpu_f.numel()))
+            overshoot = over_num / max(over_den, 1e-4 * float(n_f * int(gt_u8.shape[1]) * int(gt_u8.shape[2])))
             flat_mse = flat_num / max(flat_den, 1.0)
 
             etemp = None
@@ -714,13 +731,13 @@ def evaluate_method(
                         end = min(start + 24, npairs)
                         fl_c = fl[start:end].to(device)
                         mk_c = mk[start:end].to(device)
-                        wp_p = warp_tensor(pred_t[start:end].to(device), fl_c)
-                        wp_g = warp_tensor(gt_cpu_f[start:end].to(device), fl_c)
-                        diff = (pred_t[start + 1 : end + 1].to(device) - wp_p) - (gt_cpu_f[start + 1 : end + 1].to(device) - wp_g)
+                        wp_p = warp_tensor(pred_t[start:end], fl_c)
+                        wp_g = warp_tensor(gt_gpu_f[start:end], fl_c)
+                        diff = (pred_t[start + 1 : end + 1] - wp_p) - (gt_gpu_f[start + 1 : end + 1] - wp_g)
                         num_e += float((mk_c * diff.abs()).sum().item())
                         den_e += float(mk_c.sum().item())
                     etemp = num_e / max(den_e, 1.0)
-            del pred_t, gt_cpu_f
+            del pred_t
 
             records[idx] = {
                 "source_content_id": cid,
@@ -744,6 +761,7 @@ def evaluate_method(
 
         while in_flight:
             _drain_one()
+    del gt_gpu_u8, gt_gpu_f
 
     if cache_path is not None:
         try:
