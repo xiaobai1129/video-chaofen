@@ -45,6 +45,22 @@ def _setup_project_imports(root: Path) -> None:
         sys.path.insert(0, str(root))
 
 
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _load_existing_json(path: Path) -> dict[str, Any] | None:
+    if not path.is_file() or path.stat().st_size == 0:
+        return None
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
 def bake_surgical_variant(base_model: Any, prior_1d: Any, mode: str) -> Any:
     """Create a surgically decomposed deployed FP16 copy of a frozen V3.5 ClientSRNet (0% training)."""
     import torch
@@ -268,12 +284,42 @@ def run_exp_inf_04_surgical_ablation(
     ]
 
     for split in splits:
-        split_res: dict[str, Any] = {"split": split, "models": {}}
+        out_path = out_dir / f"EXP_INF_04_surgical_ablation_{split}.json"
+        existing = _load_existing_json(out_path)
+        split_res: dict[str, Any] = (
+            existing if (existing and isinstance(existing.get("models"), dict))
+            else {"split": split, "models": {}}
+        )
+        split_res["split"] = split
+
+        # Fast-skip if every existing checkpoint x mode is already saved
+        all_done = True
+        for ckpt_name, _res_label, modes in matrix:
+            if not (ckpt_dir / ckpt_name).is_file():
+                continue
+            done_modes = split_res["models"].get(ckpt_name, {})
+            if any(m not in done_modes for m in modes):
+                all_done = False
+                break
+        if all_done:
+            if not split_res.get("complete"):
+                split_res["complete"] = True
+                _atomic_write_json(out_path, split_res)
+            print(f"[EXP-INF-04] {split} already complete, skipping ({out_path})", flush=True)
+            continue
+
+        split_res["complete"] = False
         cache_by_res: dict[str, tuple[list, dict, dict, dict, dict, list, list]] = {}
         for ckpt_name, res_label, modes in matrix:
             ckpt_p = ckpt_dir / ckpt_name
             if not ckpt_p.is_file():
                 continue
+            existing_modes = split_res["models"].setdefault(ckpt_name, {})
+            pending_modes = [m for m in modes if m not in existing_modes]
+            if not pending_modes:
+                print(f"[EXP-INF-04] {split} {ckpt_name} already complete ({len(modes)}/{len(modes)}), skipping", flush=True)
+                continue
+
             if res_label not in cache_by_res:
                 scale = 2.0 if res_label == "540p" else 1.5
                 all_streams, eval_streams, _ = ev.load_eval_streams(split, res_label, max_streams=0)
@@ -289,9 +335,8 @@ def run_exp_inf_04_surgical_ablation(
             eval_streams, gt_map, lr_map, raft_map, nat_rd, bic_recs, fsr_recs = cache_by_res[res_label]
             state = torch.load(ckpt_p, map_location=device, weights_only=False)
             base_model, _, pdim = ev.instantiate_model_from_ckpt(state, device)
-            split_res["models"][ckpt_name] = {}
 
-            for mode in modes:
+            for mode in pending_modes:
                 class _SurgicalRunner(torch.nn.Module):
                     def __init__(self, bm: Any, md: str):
                         super().__init__()
@@ -312,12 +357,13 @@ def run_exp_inf_04_surgical_ablation(
                     f"{ckpt_name}__{mode}", _SurgicalRunner(base_model, mode),
                     pdim, True, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=vmaf_workers, baked_fp16=False
                 )
-                split_res["models"][ckpt_name][mode] = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
-                print(f"[EXP-INF-04] {split} {ckpt_name} {mode}: {split_res['models'][ckpt_name][mode]['overall']}", flush=True)
+                existing_modes[mode] = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
+                _atomic_write_json(out_path, split_res)
+                print(f"[EXP-INF-04] {split} {ckpt_name} {mode}: {existing_modes[mode]['overall']} [saved]", flush=True)
 
-        out_path = out_dir / f"EXP_INF_04_surgical_ablation_{split}.json"
-        out_path.write_text(json.dumps(split_res, indent=2), encoding="utf-8")
-        print(f"[EXP-INF-04] Wrote {out_path}", flush=True)
+        split_res["complete"] = True
+        _atomic_write_json(out_path, split_res)
+        print(f"[EXP-INF-04] Wrote {out_path} (complete)", flush=True)
 
 
 def run_exp_inf_05_prior_perturbation(
@@ -355,7 +401,34 @@ def run_exp_inf_05_prior_perturbation(
         "screen_flip",
     )
 
+    ckpt_names = ("client_S_540p_prior_best.pt", "client_P_540p_prior_best.pt")
+
     for split in splits:
+        out_path = out_dir / f"EXP_INF_05_prior_perturbation_{split}.json"
+        existing = _load_existing_json(out_path)
+        payload: dict[str, Any] = (
+            existing if (existing and isinstance(existing.get("models"), dict))
+            else {"split": split, "train_prior_mean": TRAIN_PRIOR_MEAN, "models": {}}
+        )
+        payload["split"] = split
+        payload["train_prior_mean"] = TRAIN_PRIOR_MEAN
+
+        all_done = True
+        for ckpt_name in ckpt_names:
+            if not (ckpt_dir / ckpt_name).is_file():
+                continue
+            done_kinds = payload["models"].get(ckpt_name, {})
+            if any(k not in done_kinds for k in perturb_kinds):
+                all_done = False
+                break
+        if all_done:
+            if not payload.get("complete"):
+                payload["complete"] = True
+                _atomic_write_json(out_path, payload)
+            print(f"[EXP-INF-05] {split} already complete, skipping ({out_path})", flush=True)
+            continue
+
+        payload["complete"] = False
         all_streams, eval_streams, _ = ev.load_eval_streams(split, "540p", max_streams=0)
         if not eval_streams:
             continue
@@ -365,16 +438,20 @@ def run_exp_inf_05_prior_perturbation(
         fsr_mod = FSR1Baseline(scale=2.0).to(device).eval()
         fsr_recs = ev.evaluate_method("fsr1", lambda x: fsr_mod(x), 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=vmaf_workers)
 
-        payload: dict[str, Any] = {"split": split, "train_prior_mean": TRAIN_PRIOR_MEAN, "models": {}}
-        for ckpt_name in ("client_S_540p_prior_best.pt", "client_P_540p_prior_best.pt"):
+        for ckpt_name in ckpt_names:
             ckpt_p = ckpt_dir / ckpt_name
             if not ckpt_p.is_file():
                 continue
+            existing_kinds = payload["models"].setdefault(ckpt_name, {})
+            pending_kinds = [k for k in perturb_kinds if k not in existing_kinds]
+            if not pending_kinds:
+                print(f"[EXP-INF-05] {split} {ckpt_name} already complete ({len(perturb_kinds)}/{len(perturb_kinds)}), skipping", flush=True)
+                continue
+
             state = torch.load(ckpt_p, map_location=device, weights_only=False)
             base_model, _, pdim = ev.instantiate_model_from_ckpt(state, device)
-            payload["models"][ckpt_name] = {}
 
-            for kind in perturb_kinds:
+            for kind in pending_kinds:
                 class _PerturbRunner(torch.nn.Module):
                     def __init__(self, bm: Any, kd: str):
                         super().__init__()
@@ -396,12 +473,13 @@ def run_exp_inf_05_prior_perturbation(
                     f"{ckpt_name}__{kind}", _PerturbRunner(base_model, kind),
                     pdim, True, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=vmaf_workers, baked_fp16=False
                 )
-                payload["models"][ckpt_name][kind] = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
-                print(f"[EXP-INF-05] {split} {ckpt_name} {kind}: {payload['models'][ckpt_name][kind]['overall']}", flush=True)
+                existing_kinds[kind] = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
+                _atomic_write_json(out_path, payload)
+                print(f"[EXP-INF-05] {split} {ckpt_name} {kind}: {existing_kinds[kind]['overall']} [saved]", flush=True)
 
-        out_path = out_dir / f"EXP_INF_05_prior_perturbation_{split}.json"
-        out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        print(f"[EXP-INF-05] Wrote {out_path}", flush=True)
+        payload["complete"] = True
+        _atomic_write_json(out_path, payload)
+        print(f"[EXP-INF-05] Wrote {out_path} (complete)", flush=True)
 
 
 def run_exp_inf_07_perceptual_metrics(
@@ -532,6 +610,16 @@ def run_exp_inf_07_perceptual_metrics(
 
     for split in splits:
         for res_label in ("540p", "720p"):
+            out_path = out_dir / f"EXP_INF_07_perceptual_metrics_{split}_{res_label}.json"
+            existing = _load_existing_json(out_path)
+            res_dict: dict[str, Any] = dict(existing) if existing else {}
+            ckpts = sorted(ckpt_dir.glob(f"client_*_{res_label}_*_best.pt"))
+            baseline_names = ("Keys_Bicubic", "Exact_Lanczos3", "FFmpeg_CAS05", "AMD_FSR1")
+            expected_keys = list(baseline_names) + [p.stem for p in ckpts]
+            if all(k in res_dict for k in expected_keys):
+                print(f"[EXP-INF-07] {split} {res_label} already complete, skipping ({out_path})", flush=True)
+                continue
+
             scale = 2.0 if res_label == "540p" else 1.5
             _, eval_streams, _ = ev.load_eval_streams(split, res_label, max_streams=0)
             if not eval_streams:
@@ -539,21 +627,22 @@ def run_exp_inf_07_perceptual_metrics(
             gt_map, lr_map, _ = ev.load_val_y_and_raft(eval_streams, max_frames=120)
             fsr_mod = FSR1Baseline(scale=scale).to(device).eval()
 
-            res_dict: dict[str, Any] = {
-                "Keys_Bicubic": _eval_perceptual(lambda x, _p: lanczos3_upscale(x, scale=scale), False, eval_streams, gt_map, lr_map),
-                "Exact_Lanczos3": _eval_perceptual(
-                    lambda x, _p: _ffmpeg_luma_filter_upscale(x, "scale=1920:1080:flags=lanczos+accurate_rnd+full_chroma_int"),
-                    False, eval_streams, gt_map, lr_map, is_ffmpeg=True
-                ),
-                "FFmpeg_CAS05": _eval_perceptual(
-                    lambda x, _p: _ffmpeg_luma_filter_upscale(x, "scale=1920:1080:flags=lanczos+accurate_rnd,cas=0.5"),
-                    False, eval_streams, gt_map, lr_map, is_ffmpeg=True
-                ),
-                "AMD_FSR1": _eval_perceptual(lambda x, _p: fsr_mod(x), False, eval_streams, gt_map, lr_map),
-            }
-            print(f"[EXP-INF-07] {split} {res_label} baselines: {res_dict}", flush=True)
+            baseline_fns: list[tuple[str, Callable, bool]] = [
+                ("Keys_Bicubic", lambda x, _p: lanczos3_upscale(x, scale=scale), False),
+                ("Exact_Lanczos3", lambda x, _p: _ffmpeg_luma_filter_upscale(x, "scale=1920:1080:flags=lanczos+accurate_rnd+full_chroma_int"), True),
+                ("FFmpeg_CAS05", lambda x, _p: _ffmpeg_luma_filter_upscale(x, "scale=1920:1080:flags=lanczos+accurate_rnd,cas=0.5"), True),
+                ("AMD_FSR1", lambda x, _p: fsr_mod(x), False),
+            ]
+            for bname, bfn, is_ff in baseline_fns:
+                if bname in res_dict:
+                    continue
+                res_dict[bname] = _eval_perceptual(bfn, False, eval_streams, gt_map, lr_map, is_ffmpeg=is_ff)
+                _atomic_write_json(out_path, res_dict)
+                print(f"[EXP-INF-07] {split} {res_label} {bname}: {res_dict[bname]} [saved]", flush=True)
 
-            for ckpt_p in sorted(ckpt_dir.glob(f"client_*_{res_label}_*_best.pt")):
+            for ckpt_p in ckpts:
+                if ckpt_p.stem in res_dict:
+                    continue
                 st = torch.load(ckpt_p, map_location=device, weights_only=False)
                 mod, _, _ = ev.instantiate_model_from_ckpt(st, device)
                 use_p = bool(st.get("use_prior", True))
@@ -579,11 +668,11 @@ def run_exp_inf_07_perceptual_metrics(
 
                 runner = _BakedPerStream(mod, use_p)
                 res_dict[ckpt_p.stem] = _eval_perceptual(runner, use_p, eval_streams, gt_map, lr_map)
-                print(f"[EXP-INF-07] {split} {res_label} {ckpt_p.stem}: {res_dict[ckpt_p.stem]}", flush=True)
+                _atomic_write_json(out_path, res_dict)
+                print(f"[EXP-INF-07] {split} {res_label} {ckpt_p.stem}: {res_dict[ckpt_p.stem]} [saved]", flush=True)
 
-            out_path = out_dir / f"EXP_INF_07_perceptual_metrics_{split}_{res_label}.json"
-            out_path.write_text(json.dumps(res_dict, indent=2), encoding="utf-8")
-            print(f"[EXP-INF-07] Wrote {out_path}", flush=True)
+            _atomic_write_json(out_path, res_dict)
+            print(f"[EXP-INF-07] Wrote {out_path} (complete)", flush=True)
 
 
 def run_microbenchmark_exp_inf_08(root: Path, out_json: Path) -> None:
