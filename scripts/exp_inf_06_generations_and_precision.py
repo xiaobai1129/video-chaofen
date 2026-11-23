@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -167,6 +168,22 @@ def run_gles_sampled_audit(
     return results
 
 
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _load_existing_json(path: Path) -> dict[str, Any] | None:
+    if not path.is_file() or path.stat().st_size == 0:
+        return None
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="EXP-INF-06: Cross-Generation Alignment & 6-Stage Precision Chain")
     parser.add_argument("--splits", default="val,test")
@@ -176,7 +193,12 @@ def main() -> None:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     args.out_json.parent.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, Any] = {"generations": {}, "precision_chain": {}}
+    existing = _load_existing_json(args.out_json)
+    payload: dict[str, Any] = (
+        existing if (existing and isinstance(existing.get("generations"), dict) and isinstance(existing.get("precision_chain"), dict))
+        else {"generations": {}, "precision_chain": {}}
+    )
+    payload["complete"] = False
 
     # Part 1: Cross-generation V1 -> V2 -> V3.5 on 540p (120 frames, identical grid)
     gen_dirs = {
@@ -185,6 +207,25 @@ def main() -> None:
         "V35_final": ROOT / "checkpoints" / "v3",
     }
     for split in [s.strip() for s in args.splits.split(",") if s.strip()]:
+        split_gen: dict[str, Any] = payload["generations"].setdefault(split, {"versions": {}})
+        versions_map: dict[str, Any] = split_gen.setdefault("versions", {})
+
+        # Fast-skip split if all existing checkpoints across all gen_dirs are already saved
+        pending_any = False
+        for gen_name, cdir in gen_dirs.items():
+            if not cdir.is_dir():
+                continue
+            done_g = versions_map.get(gen_name, {})
+            for ckpt_p in sorted(cdir.glob("client_*_540p_*_best.pt")):
+                if ckpt_p.stem not in done_g:
+                    pending_any = True
+                    break
+            if pending_any:
+                break
+        if not pending_any:
+            print(f"[EXP-INF-06 Gen] {split} already complete, skipping", flush=True)
+            continue
+
         all_streams, eval_streams, _ = ev.load_eval_streams(split, "540p", max_streams=0)
         if not eval_streams:
             continue
@@ -194,12 +235,15 @@ def main() -> None:
         fsr_mod = FSR1Baseline(scale=2.0).to(device).eval()
         fsr_recs = ev.evaluate_method("A1plus_fsr1", lambda x: fsr_mod(x), 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
 
-        split_gen: dict[str, Any] = {"num_streams": len(eval_streams), "versions": {}}
+        split_gen["num_streams"] = len(eval_streams)
         for gen_name, cdir in gen_dirs.items():
             if not cdir.is_dir():
                 continue
-            split_gen["versions"][gen_name] = {}
+            gen_map = versions_map.setdefault(gen_name, {})
             for ckpt_p in sorted(cdir.glob("client_*_540p_*_best.pt")):
+                if ckpt_p.stem in gen_map:
+                    print(f"[EXP-INF-06 Gen] {split} {gen_name} {ckpt_p.stem} already saved, skipping", flush=True)
+                    continue
                 st = torch.load(ckpt_p, map_location="cpu", weights_only=False)
                 mod, arch_v, pdim = ev.instantiate_model_from_ckpt(st, device)
                 use_p = bool(st.get("use_prior", True))
@@ -212,14 +256,33 @@ def main() -> None:
                 summ = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
                 summ["arch_version"] = arch_v
                 summ["baked_fp16"] = use_fp16
-                split_gen["versions"][gen_name][ckpt_p.stem] = summ
-                print(f"[EXP-INF-06 Gen] {split} {gen_name} {ckpt_p.stem}: {summ['overall']} | bd_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}%", flush=True)
-        payload["generations"][split] = split_gen
+                gen_map[ckpt_p.stem] = summ
+                _atomic_write_json(args.out_json, payload)
+                print(f"[EXP-INF-06 Gen] {split} {gen_name} {ckpt_p.stem}: {summ['overall']} | bd_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}% [saved]", flush=True)
 
     # Part 2: 6-stage compilation precision chain on Val (120f) for 540p & 720p CodecSR-{L,S,P}
     v3_dir = ROOT / "checkpoints" / "v3"
     shader_dir = ROOT / "outputs" / "v3" / "shaders"
     for res_label in ("540p", "720p"):
+        res_prec: dict[str, Any] = payload["precision_chain"].setdefault(res_label, {"models": {}})
+        models_map: dict[str, Any] = res_prec.setdefault("models", {})
+
+        # Check if all tiers + GLES audit are already saved for this res_label
+        pending_prec = ("6_gles32_ssbo_sampled" not in res_prec)
+        if not pending_prec:
+            for tier in ("L", "S", "P"):
+                mkey = f"client_{tier}_{res_label}_prior"
+                st_map = models_map.get(mkey, {})
+                req = ["1_unfolded_fp32", "2_folded_fp32", "3_baked_fp32", "4_baked_fp16"]
+                if (shader_dir / f"client_{tier}_{res_label}_prior.int8.bin").is_file():
+                    req.append("5_csr8_dequant_int8")
+                if any(k not in st_map for k in req):
+                    pending_prec = True
+                    break
+        if not pending_prec:
+            print(f"[EXP-INF-06 Prec] {res_label} already complete, skipping", flush=True)
+            continue
+
         scale = 2.0 if res_label == "540p" else 1.5
         all_streams, val_streams, _ = ev.load_eval_streams("val", res_label, max_streams=0)
         gt_map, lr_map, raft_map = ev.load_val_y_and_raft(val_streams, max_frames=120)
@@ -228,48 +291,51 @@ def main() -> None:
         fsr_mod = FSR1Baseline(scale=scale).to(device).eval()
         fsr_recs = ev.evaluate_method("A1plus_fsr1", lambda x: fsr_mod(x), 7, False, val_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
 
-        res_prec: dict[str, Any] = {"models": {}}
         for tier in ("L", "S", "P"):
+            mkey = f"client_{tier}_{res_label}_prior"
+            stages: dict[str, Any] = models_map.setdefault(mkey, {})
             ckpt_p = v3_dir / f"client_{tier}_{res_label}_prior_best.pt"
             st = torch.load(ckpt_p, map_location="cpu", weights_only=False)
             unfolded, _, pdim = ev.instantiate_model_from_ckpt(st, device)
             folded = copy.deepcopy(unfolded).eval()
             folded.switch_to_deploy()
 
-            stages: dict[str, Any] = {
-                "1_unfolded_fp32": ev.summarize_records(
-                    ev.evaluate_method(f"{tier}_{res_label}_unfolded", unfolded, pdim, True, val_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers, baked_fp16=False),
+            stage_specs: list[tuple[str, str, Any]] = [
+                ("1_unfolded_fp32", f"{tier}_{res_label}_unfolded", unfolded),
+                ("2_folded_fp32", f"{tier}_{res_label}_folded", folded),
+                ("3_baked_fp32", f"{tier}_{res_label}_baked_fp32", _cached_baked_runner(unfolded, fp16=False)),
+                ("4_baked_fp16", f"{tier}_{res_label}_baked_fp16", _cached_baked_runner(unfolded, fp16=True)),
+            ]
+            for sn, mname, mrunner in stage_specs:
+                if sn in stages:
+                    continue
+                stages[sn] = ev.summarize_records(
+                    ev.evaluate_method(mname, mrunner, pdim, True, val_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers, baked_fp16=False),
                     bic_recs, fsr_recs, nat_rd,
-                ),
-                "2_folded_fp32": ev.summarize_records(
-                    ev.evaluate_method(f"{tier}_{res_label}_folded", folded, pdim, True, val_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers, baked_fp16=False),
-                    bic_recs, fsr_recs, nat_rd,
-                ),
-                "3_baked_fp32": ev.summarize_records(
-                    ev.evaluate_method(f"{tier}_{res_label}_baked_fp32", _cached_baked_runner(unfolded, fp16=False), pdim, True, val_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers, baked_fp16=False),
-                    bic_recs, fsr_recs, nat_rd,
-                ),
-                "4_baked_fp16": ev.summarize_records(
-                    ev.evaluate_method(f"{tier}_{res_label}_baked_fp16", _cached_baked_runner(unfolded, fp16=True), pdim, True, val_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers, baked_fp16=False),
-                    bic_recs, fsr_recs, nat_rd,
-                ),
-            }
+                )
+                _atomic_write_json(args.out_json, payload)
+                sv = stages[sn]
+                print(f"[EXP-INF-06 Prec] {res_label} {tier} {sn}: PSNR={sv['overall']['psnr_y']} VMAF-NEG={sv['overall']['vmaf_neg']} BD-Lanc={sv['mean_bdrate_vmaf_neg_vs_lanczos_pct']}% [saved]", flush=True)
+
             int8_bin = shader_dir / f"client_{tier}_{res_label}_prior.int8.bin"
-            if int8_bin.is_file():
+            if int8_bin.is_file() and "5_csr8_dequant_int8" not in stages:
                 m_i8 = load_dequantized_csr8_model(int8_bin, device)
                 stages["5_csr8_dequant_int8"] = ev.summarize_records(
                     ev.evaluate_method(f"{tier}_{res_label}_csr8", m_i8, pdim, True, val_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers, baked_fp16=False),
                     bic_recs, fsr_recs, nat_rd,
                 )
-            res_prec["models"][f"client_{tier}_{res_label}_prior"] = stages
-            for sn, sv in stages.items():
-                print(f"[EXP-INF-06 Prec] {res_label} {tier} {sn}: PSNR={sv['overall']['psnr_y']} VMAF-NEG={sv['overall']['vmaf_neg']} BD-Lanc={sv['mean_bdrate_vmaf_neg_vs_lanczos_pct']}%", flush=True)
+                _atomic_write_json(args.out_json, payload)
+                sv = stages["5_csr8_dequant_int8"]
+                print(f"[EXP-INF-06 Prec] {res_label} {tier} 5_csr8_dequant_int8: PSNR={sv['overall']['psnr_y']} VMAF-NEG={sv['overall']['vmaf_neg']} BD-Lanc={sv['mean_bdrate_vmaf_neg_vs_lanczos_pct']}% [saved]", flush=True)
 
-        res_prec["6_gles32_ssbo_sampled"] = run_gles_sampled_audit(v3_dir, val_streams, gt_map, lr_map, res_label)
-        payload["precision_chain"][res_label] = res_prec
+        if "6_gles32_ssbo_sampled" not in res_prec:
+            res_prec["6_gles32_ssbo_sampled"] = run_gles_sampled_audit(v3_dir, val_streams, gt_map, lr_map, res_label)
+            _atomic_write_json(args.out_json, payload)
+            print(f"[EXP-INF-06 Prec] {res_label} 6_gles32_ssbo_sampled [saved]", flush=True)
 
-    args.out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    print(f"[EXP-INF-06] Wrote {args.out_json}", flush=True)
+    payload["complete"] = True
+    _atomic_write_json(args.out_json, payload)
+    print(f"[EXP-INF-06] Wrote {args.out_json} (complete)", flush=True)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -163,6 +164,22 @@ def evaluate_upper_bound_teacher(
     return records
 
 
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _load_existing_json(path: Path) -> dict[str, Any] | None:
+    if not path.is_file() or path.stat().st_size == 0:
+        return None
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="EXP-INF-03: Zero-Shot External SOTA & Same-Domain Ceiling Teachers")
     parser.add_argument("--splits", default="val,test")
@@ -177,9 +194,48 @@ def main() -> None:
     if args.skip_basicvsrpp:
         ext_models.pop("ZeroShot_BasicVSRPP_REDS4_x4", None)
 
+    ta_p = ROOT / "checkpoints" / "ta_540p_best.pt"
+
     for split in [s.strip() for s in args.splits.split(",") if s.strip()]:
-        split_payload: dict[str, Any] = {"split": split, "resolutions": {}}
+        out_path = args.out_dir / f"EXP_INF_03_zeroshot_and_ceilings_{split}.json"
+        existing = _load_existing_json(out_path)
+        split_payload: dict[str, Any] = (
+            existing if (existing and isinstance(existing.get("resolutions"), dict))
+            else {"split": split, "resolutions": {}}
+        )
+        split_payload["split"] = split
+
+        def _expected_for_res(rl: str) -> list[str]:
+            names = list(ext_models.keys())
+            if rl == "540p" and ta_p.is_file():
+                names.append("Ceiling_TANet_540p")
+            if (ROOT / "checkpoints" / "v3" / f"ub_{rl}_best.pt").is_file():
+                names.append(f"Ceiling_UpperBound_T7_{rl}")
+            return names
+
+        # Fast-skip split if all expected models for 540p & 720p are already saved
+        all_done = True
+        for rl in ("540p", "720p"):
+            done_m = split_payload["resolutions"].get(rl, {}).get("models", {})
+            if any(k not in done_m for k in _expected_for_res(rl)):
+                all_done = False
+                break
+        if all_done:
+            if not split_payload.get("complete"):
+                split_payload["complete"] = True
+                _atomic_write_json(out_path, split_payload)
+            print(f"[EXP-INF-03] {split} already complete, skipping ({out_path})", flush=True)
+            continue
+
+        split_payload["complete"] = False
         for res_label in ("540p", "720p"):
+            res_entry: dict[str, Any] = split_payload["resolutions"].setdefault(res_label, {"models": {}})
+            models_map: dict[str, Any] = res_entry.setdefault("models", {})
+            exp_names = _expected_for_res(res_label)
+            if all(k in models_map for k in exp_names):
+                print(f"[EXP-INF-03] {split} {res_label} already complete ({len(exp_names)}/{len(exp_names)}), skipping", flush=True)
+                continue
+
             scale = 2.0 if res_label == "540p" else 1.5
             all_streams, eval_streams, _ = ev.load_eval_streams(split, res_label, max_streams=0)
             if not eval_streams:
@@ -190,31 +246,36 @@ def main() -> None:
             fsr_mod = FSR1Baseline(scale=scale).to(device).eval()
             fsr_recs = ev.evaluate_method("A1plus_fsr1", lambda x: fsr_mod(x), 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
 
-            res_entry: dict[str, Any] = {"num_streams": len(eval_streams), "models": {}}
+            res_entry["num_streams"] = len(eval_streams)
 
             # 1. External Zero-Shot SOTA
             for m_name, m_wrap in ext_models.items():
+                if m_name in models_map:
+                    print(f"[EXP-INF-03] {split} {res_label} {m_name} already saved, skipping", flush=True)
+                    continue
                 recs = ev.evaluate_method(m_name, m_wrap, 7, False, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
                 summ = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
                 summ["params"] = int(sum(p.numel() for p in m_wrap.parameters()))
-                res_entry["models"][m_name] = summ
-                print(f"[EXP-INF-03] {split} {res_label} {m_name}: {summ['overall']} | bd_vs_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}%", flush=True)
+                models_map[m_name] = summ
+                _atomic_write_json(out_path, split_payload)
+                print(f"[EXP-INF-03] {split} {res_label} {m_name}: {summ['overall']} | bd_vs_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}% [saved]", flush=True)
 
             # 2. TA-Net (540p only)
-            ta_p = ROOT / "checkpoints" / "ta_540p_best.pt"
-            if res_label == "540p" and ta_p.is_file():
+            if res_label == "540p" and ta_p.is_file() and "Ceiling_TANet_540p" not in models_map:
                 ta_st = torch.load(ta_p, map_location="cpu", weights_only=False)
                 ta_mod = TANet(scale=2.0, channels=64, num_blocks=10, use_prior=True, prior_dim=2, arch_version="v1").to(device).eval()
                 ta_mod.load_state_dict(ta_st["model"])
                 recs = ev.evaluate_method("Ceiling_TANet_540p", ta_mod, 2, True, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
                 summ = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
                 summ["params"] = int(sum(p.numel() for p in ta_mod.parameters()))
-                res_entry["models"]["Ceiling_TANet_540p"] = summ
-                print(f"[EXP-INF-03] {split} {res_label} Ceiling_TANet_540p: {summ['overall']} | bd_vs_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}%", flush=True)
+                models_map["Ceiling_TANet_540p"] = summ
+                _atomic_write_json(out_path, split_payload)
+                print(f"[EXP-INF-03] {split} {res_label} Ceiling_TANet_540p: {summ['overall']} | bd_vs_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}% [saved]", flush=True)
 
             # 3. UpperBoundMultiFrameNet (T=7)
             ub_p = ROOT / "checkpoints" / "v3" / f"ub_{res_label}_best.pt"
-            if ub_p.is_file():
+            ub_key = f"Ceiling_UpperBound_T7_{res_label}"
+            if ub_p.is_file() and ub_key not in models_map:
                 ub_st = torch.load(ub_p, map_location="cpu", weights_only=False)
                 ub_mod = UpperBoundMultiFrameNet(
                     scale=float(ub_st.get("scale", scale)),
@@ -227,14 +288,13 @@ def main() -> None:
                 recs = evaluate_upper_bound_teacher(ub_mod, eval_streams, gt_map, lr_map, raft_map, device, vmaf_workers=args.vmaf_workers)
                 summ = ev.summarize_records(recs, bic_recs, fsr_recs, nat_rd)
                 summ["params"] = int(sum(p.numel() for p in ub_mod.parameters()))
-                res_entry["models"][f"Ceiling_UpperBound_T7_{res_label}"] = summ
-                print(f"[EXP-INF-03] {split} {res_label} Ceiling_UpperBound_T7_{res_label}: {summ['overall']} | bd_vs_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}%", flush=True)
+                models_map[ub_key] = summ
+                _atomic_write_json(out_path, split_payload)
+                print(f"[EXP-INF-03] {split} {res_label} {ub_key}: {summ['overall']} | bd_vs_lanc={summ['mean_bdrate_vmaf_neg_vs_lanczos_pct']}% [saved]", flush=True)
 
-            split_payload["resolutions"][res_label] = res_entry
-
-        out_path = args.out_dir / f"EXP_INF_03_zeroshot_and_ceilings_{split}.json"
-        out_path.write_text(json.dumps(split_payload, indent=2), encoding="utf-8")
-        print(f"[EXP-INF-03] Wrote {out_path}", flush=True)
+        split_payload["complete"] = True
+        _atomic_write_json(out_path, split_payload)
+        print(f"[EXP-INF-03] Wrote {out_path} (complete)", flush=True)
 
 
 if __name__ == "__main__":
