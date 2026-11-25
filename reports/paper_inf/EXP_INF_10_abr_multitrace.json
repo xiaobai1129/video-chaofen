@@ -1,6 +1,7 @@
 {
+  "evaluation_mode": "per_title_measured_pchip_ladder_weighted_by_3bucket_traffic",
   "vmaf_cap": 88.0,
-  "bola_formula": "Lyapunov BOLA: (V * (utility(r) + gamma) - buf_s) / size_bits(r)",
+  "bola_formula": "Spiteri et al. (INFOCOM 2016) finite-buffer Lyapunov BOLA (Q_low=2s, Q_high=10s, log bitrate utility)",
   "test_ladder_meta": {
     "source_540p": "/root/workspace/video-chaofen/reports/paper_inf/EXP_INF_01_test_540p_full24.json",
     "source_720p": "/root/workspace/video-chaofen/reports/paper_inf/EXP_INF_01_test_720p_full24.json",
@@ -984,56 +985,136 @@
             0.0
           ],
           "avg_vmaf_neg": 51.98,
+          "d_avg_vmaf_neg": 0.0,
           "rebuf_ratio_pct": 1.717,
+          "d_rebuf_ratio_pp": 0.0,
           "switches": 3.29,
           "qoe_vmaf": 48.094,
+          "d_qoe_vmaf": 0.0,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_rate_cap": {
           "label": "SR-Aware Rate-Cap",
-          "mb_per_min": 5.867,
-          "cdn_bytes_saving_pct": 0.0,
+          "mb_per_min": 5.826,
+          "cdn_bytes_saving_pct": 0.7,
           "saving_95ci_pct": [
-            -0.0,
-            0.0
+            0.49,
+            0.88
           ],
-          "avg_vmaf_neg": 52.66,
-          "rebuf_ratio_pct": 1.717,
-          "switches": 3.29,
+          "avg_vmaf_neg": 52.65,
+          "d_avg_vmaf_neg": 0.67,
+          "rebuf_ratio_pct": 1.713,
+          "d_rebuf_ratio_pp": -0.004,
+          "switches": 3.24,
           "qoe_vmaf": 48.706,
+          "d_qoe_vmaf": 0.612,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_bola": {
           "label": "SR-Aware BOLA",
-          "mb_per_min": 5.633,
-          "cdn_bytes_saving_pct": 3.98,
+          "mb_per_min": 5.779,
+          "cdn_bytes_saving_pct": 1.5,
           "saving_95ci_pct": [
-            2.92,
-            4.91
+            1.04,
+            1.91
           ],
-          "avg_vmaf_neg": 52.22,
-          "rebuf_ratio_pct": 1.472,
-          "switches": 3.42,
-          "qoe_vmaf": 48.655,
+          "avg_vmaf_neg": 52.59,
+          "d_avg_vmaf_neg": 0.61,
+          "rebuf_ratio_pct": 1.621,
+          "d_rebuf_ratio_pp": -0.095,
+          "switches": 3.34,
+          "qoe_vmaf": 48.786,
+          "d_qoe_vmaf": 0.692,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_robust_mpc": {
           "label": "SR-Aware RobustMPC",
-          "mb_per_min": 5.744,
-          "cdn_bytes_saving_pct": 2.1,
+          "mb_per_min": 5.63,
+          "cdn_bytes_saving_pct": 4.03,
           "saving_95ci_pct": [
-            1.18,
-            3.08
+            2.81,
+            5.18
           ],
-          "avg_vmaf_neg": 52.58,
-          "rebuf_ratio_pct": 1.618,
-          "switches": 3.94,
-          "qoe_vmaf": 48.615,
+          "avg_vmaf_neg": 52.53,
+          "d_avg_vmaf_neg": 0.54,
+          "rebuf_ratio_pct": 1.617,
+          "d_rebuf_ratio_pp": -0.1,
+          "switches": 3.72,
+          "qoe_vmaf": 48.581,
+          "d_qoe_vmaf": 0.487,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
+        }
+      },
+      "by_bucket": {
+        "Easy": {
+          "standard_abr": {
+            "mb_per_min": 5.867,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 68.92
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 5.75,
+            "cdn_bytes_saving_pct": 1.99,
+            "avg_vmaf_neg": 69.69
+          },
+          "sr_bola": {
+            "mb_per_min": 5.691,
+            "cdn_bytes_saving_pct": 3.01,
+            "avg_vmaf_neg": 69.65
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 5.301,
+            "cdn_bytes_saving_pct": 9.65,
+            "avg_vmaf_neg": 69.42
+          }
+        },
+        "Medium": {
+          "standard_abr": {
+            "mb_per_min": 5.867,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 47.37
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 5.867,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 48.08
+          },
+          "sr_bola": {
+            "mb_per_min": 5.823,
+            "cdn_bytes_saving_pct": 0.74,
+            "avg_vmaf_neg": 48.01
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 5.81,
+            "cdn_bytes_saving_pct": 0.96,
+            "avg_vmaf_neg": 48.05
+          }
+        },
+        "Hard": {
+          "standard_abr": {
+            "mb_per_min": 5.867,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 32.72
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 5.867,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 33.11
+          },
+          "sr_bola": {
+            "mb_per_min": 5.832,
+            "cdn_bytes_saving_pct": 0.59,
+            "avg_vmaf_neg": 33.06
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 5.801,
+            "cdn_bytes_saving_pct": 1.13,
+            "avg_vmaf_neg": 33.04
+          }
         }
       }
     },
@@ -1055,56 +1136,136 @@
             0.0
           ],
           "avg_vmaf_neg": 57.55,
+          "d_avg_vmaf_neg": 0.0,
           "rebuf_ratio_pct": 1.743,
-          "switches": 8.78,
+          "d_rebuf_ratio_pp": 0.0,
+          "switches": 8.77,
           "qoe_vmaf": 52.252,
+          "d_qoe_vmaf": 0.0,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_rate_cap": {
           "label": "SR-Aware Rate-Cap",
-          "mb_per_min": 7.917,
-          "cdn_bytes_saving_pct": -0.0,
+          "mb_per_min": 7.853,
+          "cdn_bytes_saving_pct": 0.81,
           "saving_95ci_pct": [
-            -0.0,
-            0.0
+            0.62,
+            0.98
           ],
-          "avg_vmaf_neg": 59.19,
-          "rebuf_ratio_pct": 1.743,
-          "switches": 8.78,
+          "avg_vmaf_neg": 59.18,
+          "d_avg_vmaf_neg": 1.63,
+          "rebuf_ratio_pct": 1.738,
+          "d_rebuf_ratio_pp": -0.006,
+          "switches": 8.6,
           "qoe_vmaf": 53.749,
+          "d_qoe_vmaf": 1.498,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_bola": {
           "label": "SR-Aware BOLA",
-          "mb_per_min": 7.506,
-          "cdn_bytes_saving_pct": 5.19,
+          "mb_per_min": 7.771,
+          "cdn_bytes_saving_pct": 1.85,
           "saving_95ci_pct": [
-            4.43,
-            5.88
+            1.43,
+            2.21
           ],
-          "avg_vmaf_neg": 58.34,
-          "rebuf_ratio_pct": 1.209,
-          "switches": 8.44,
-          "qoe_vmaf": 53.881,
+          "avg_vmaf_neg": 59.07,
+          "d_avg_vmaf_neg": 1.52,
+          "rebuf_ratio_pct": 1.605,
+          "d_rebuf_ratio_pp": -0.138,
+          "switches": 8.6,
+          "qoe_vmaf": 53.877,
+          "d_qoe_vmaf": 1.625,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_robust_mpc": {
           "label": "SR-Aware RobustMPC",
-          "mb_per_min": 7.753,
-          "cdn_bytes_saving_pct": 2.07,
+          "mb_per_min": 7.525,
+          "cdn_bytes_saving_pct": 4.95,
           "saving_95ci_pct": [
-            1.63,
-            2.44
+            4.17,
+            5.61
           ],
-          "avg_vmaf_neg": 59.03,
-          "rebuf_ratio_pct": 1.49,
-          "switches": 8.9,
-          "qoe_vmaf": 53.941,
+          "avg_vmaf_neg": 58.92,
+          "d_avg_vmaf_neg": 1.38,
+          "rebuf_ratio_pct": 1.473,
+          "d_rebuf_ratio_pp": -0.27,
+          "switches": 8.28,
+          "qoe_vmaf": 53.896,
+          "d_qoe_vmaf": 1.644,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
+        }
+      },
+      "by_bucket": {
+        "Easy": {
+          "standard_abr": {
+            "mb_per_min": 7.917,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 72.63
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 7.735,
+            "cdn_bytes_saving_pct": 2.3,
+            "avg_vmaf_neg": 74.56
+          },
+          "sr_bola": {
+            "mb_per_min": 7.632,
+            "cdn_bytes_saving_pct": 3.6,
+            "avg_vmaf_neg": 74.49
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 6.885,
+            "cdn_bytes_saving_pct": 13.04,
+            "avg_vmaf_neg": 73.97
+          }
+        },
+        "Medium": {
+          "standard_abr": {
+            "mb_per_min": 7.916,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 54.23
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 7.916,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 55.93
+          },
+          "sr_bola": {
+            "mb_per_min": 7.84,
+            "cdn_bytes_saving_pct": 0.96,
+            "avg_vmaf_neg": 55.79
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 7.874,
+            "cdn_bytes_saving_pct": 0.53,
+            "avg_vmaf_neg": 55.87
+          }
+        },
+        "Hard": {
+          "standard_abr": {
+            "mb_per_min": 7.917,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 38.62
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 7.917,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 39.55
+          },
+          "sr_bola": {
+            "mb_per_min": 7.856,
+            "cdn_bytes_saving_pct": 0.77,
+            "avg_vmaf_neg": 39.45
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 7.86,
+            "cdn_bytes_saving_pct": 0.73,
+            "avg_vmaf_neg": 39.46
+          }
         }
       }
     },
@@ -1119,63 +1280,143 @@
       "policies": {
         "standard_abr": {
           "label": "Standard ABR",
-          "mb_per_min": 31.333,
+          "mb_per_min": 30.687,
           "cdn_bytes_saving_pct": 0.0,
           "saving_95ci_pct": [
             0.0,
             0.0
           ],
-          "avg_vmaf_neg": 80.05,
-          "rebuf_ratio_pct": 3.496,
-          "switches": 2.67,
-          "qoe_vmaf": 72.135,
+          "avg_vmaf_neg": 80.56,
+          "d_avg_vmaf_neg": 0.0,
+          "rebuf_ratio_pct": 3.486,
+          "d_rebuf_ratio_pp": 0.0,
+          "switches": 2.63,
+          "qoe_vmaf": 72.649,
+          "d_qoe_vmaf": 0.0,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_rate_cap": {
           "label": "SR-Aware Rate-Cap",
-          "mb_per_min": 31.333,
-          "cdn_bytes_saving_pct": 0.0,
+          "mb_per_min": 28.085,
+          "cdn_bytes_saving_pct": 8.48,
           "saving_95ci_pct": [
-            -0.0,
-            0.0
+            8.42,
+            8.52
           ],
-          "avg_vmaf_neg": 80.1,
-          "rebuf_ratio_pct": 3.496,
-          "switches": 2.67,
-          "qoe_vmaf": 72.23,
+          "avg_vmaf_neg": 80.23,
+          "d_avg_vmaf_neg": -0.33,
+          "rebuf_ratio_pct": 3.444,
+          "d_rebuf_ratio_pp": -0.042,
+          "switches": 2.44,
+          "qoe_vmaf": 72.463,
+          "d_qoe_vmaf": -0.186,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_bola": {
           "label": "SR-Aware BOLA",
-          "mb_per_min": 14.175,
-          "cdn_bytes_saving_pct": 54.76,
+          "mb_per_min": 26.059,
+          "cdn_bytes_saving_pct": 15.08,
           "saving_95ci_pct": [
-            54.27,
-            55.17
+            14.58,
+            15.63
           ],
-          "avg_vmaf_neg": 71.62,
-          "rebuf_ratio_pct": 3.061,
-          "switches": 3.43,
-          "qoe_vmaf": 64.517,
+          "avg_vmaf_neg": 78.89,
+          "d_avg_vmaf_neg": -1.67,
+          "rebuf_ratio_pct": 3.162,
+          "d_rebuf_ratio_pp": -0.324,
+          "switches": 4.43,
+          "qoe_vmaf": 71.47,
+          "d_qoe_vmaf": -1.18,
           "rebuffer_non_regression": true,
           "qoe_non_regression": false
         },
         "sr_robust_mpc": {
           "label": "SR-Aware RobustMPC",
-          "mb_per_min": 27.903,
-          "cdn_bytes_saving_pct": 10.95,
+          "mb_per_min": 25.686,
+          "cdn_bytes_saving_pct": 16.3,
           "saving_95ci_pct": [
-            9.5,
-            12.34
+            15.38,
+            17.22
           ],
-          "avg_vmaf_neg": 78.63,
-          "rebuf_ratio_pct": 3.307,
-          "switches": 2.28,
-          "qoe_vmaf": 71.224,
+          "avg_vmaf_neg": 78.96,
+          "d_avg_vmaf_neg": -1.61,
+          "rebuf_ratio_pct": 3.293,
+          "d_rebuf_ratio_pp": -0.194,
+          "switches": 2.11,
+          "qoe_vmaf": 71.567,
+          "d_qoe_vmaf": -1.083,
           "rebuffer_non_regression": true,
           "qoe_non_regression": false
+        }
+      },
+      "by_bucket": {
+        "Easy": {
+          "standard_abr": {
+            "mb_per_min": 31.333,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 87.41
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 23.897,
+            "cdn_bytes_saving_pct": 23.73,
+            "avg_vmaf_neg": 86.28
+          },
+          "sr_bola": {
+            "mb_per_min": 22.248,
+            "cdn_bytes_saving_pct": 28.99,
+            "avg_vmaf_neg": 85.64
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 18.843,
+            "cdn_bytes_saving_pct": 39.86,
+            "avg_vmaf_neg": 84.85
+          }
+        },
+        "Medium": {
+          "standard_abr": {
+            "mb_per_min": 29.898,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 81.83
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 29.898,
+            "cdn_bytes_saving_pct": -0.0,
+            "avg_vmaf_neg": 81.96
+          },
+          "sr_bola": {
+            "mb_per_min": 27.706,
+            "cdn_bytes_saving_pct": 7.33,
+            "avg_vmaf_neg": 80.28
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 28.897,
+            "cdn_bytes_saving_pct": 3.35,
+            "avg_vmaf_neg": 80.74
+          }
+        },
+        "Hard": {
+          "standard_abr": {
+            "mb_per_min": 31.333,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 65.72
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 31.333,
+            "cdn_bytes_saving_pct": -0.0,
+            "avg_vmaf_neg": 65.75
+          },
+          "sr_bola": {
+            "mb_per_min": 29.02,
+            "cdn_bytes_saving_pct": 7.38,
+            "avg_vmaf_neg": 63.94
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 30.436,
+            "cdn_bytes_saving_pct": 2.86,
+            "avg_vmaf_neg": 64.62
+          }
         }
       }
     },
@@ -1190,63 +1431,143 @@
       "policies": {
         "standard_abr": {
           "label": "Standard ABR",
-          "mb_per_min": 31.785,
+          "mb_per_min": 31.123,
           "cdn_bytes_saving_pct": 0.0,
           "saving_95ci_pct": [
             0.0,
             0.0
           ],
-          "avg_vmaf_neg": 80.32,
-          "rebuf_ratio_pct": 2.611,
-          "switches": 1.64,
-          "qoe_vmaf": 74.598,
+          "avg_vmaf_neg": 80.85,
+          "d_avg_vmaf_neg": 0.0,
+          "rebuf_ratio_pct": 2.609,
+          "d_rebuf_ratio_pp": 0.0,
+          "switches": 1.63,
+          "qoe_vmaf": 75.118,
+          "d_qoe_vmaf": 0.0,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_rate_cap": {
           "label": "SR-Aware Rate-Cap",
-          "mb_per_min": 31.785,
-          "cdn_bytes_saving_pct": 0.0,
+          "mb_per_min": 28.461,
+          "cdn_bytes_saving_pct": 8.55,
           "saving_95ci_pct": [
-            -0.0,
-            0.0
+            8.55,
+            8.56
           ],
-          "avg_vmaf_neg": 80.33,
-          "rebuf_ratio_pct": 2.611,
-          "switches": 1.64,
-          "qoe_vmaf": 74.623,
+          "avg_vmaf_neg": 80.47,
+          "d_avg_vmaf_neg": -0.38,
+          "rebuf_ratio_pct": 2.598,
+          "d_rebuf_ratio_pp": -0.011,
+          "switches": 1.57,
+          "qoe_vmaf": 74.784,
+          "d_qoe_vmaf": -0.334,
           "rebuffer_non_regression": true,
           "qoe_non_regression": true
         },
         "sr_bola": {
           "label": "SR-Aware BOLA",
-          "mb_per_min": 14.134,
-          "cdn_bytes_saving_pct": 55.53,
+          "mb_per_min": 26.216,
+          "cdn_bytes_saving_pct": 15.77,
           "saving_95ci_pct": [
-            55.24,
-            55.86
+            15.28,
+            16.3
           ],
-          "avg_vmaf_neg": 71.54,
-          "rebuf_ratio_pct": 2.489,
-          "switches": 3.49,
-          "qoe_vmaf": 65.849,
+          "avg_vmaf_neg": 78.99,
+          "d_avg_vmaf_neg": -1.86,
+          "rebuf_ratio_pct": 2.522,
+          "d_rebuf_ratio_pp": -0.087,
+          "switches": 4.0,
+          "qoe_vmaf": 73.2,
+          "d_qoe_vmaf": -1.918,
           "rebuffer_non_regression": true,
           "qoe_non_regression": false
         },
         "sr_robust_mpc": {
           "label": "SR-Aware RobustMPC",
-          "mb_per_min": 30.257,
-          "cdn_bytes_saving_pct": 4.81,
+          "mb_per_min": 27.017,
+          "cdn_bytes_saving_pct": 13.19,
           "saving_95ci_pct": [
-            3.81,
-            5.88
+            12.44,
+            13.98
           ],
-          "avg_vmaf_neg": 79.06,
-          "rebuf_ratio_pct": 2.549,
-          "switches": 1.51,
-          "qoe_vmaf": 73.55,
+          "avg_vmaf_neg": 79.21,
+          "d_avg_vmaf_neg": -1.64,
+          "rebuf_ratio_pct": 2.541,
+          "d_rebuf_ratio_pp": -0.068,
+          "switches": 1.44,
+          "qoe_vmaf": 73.71,
+          "d_qoe_vmaf": -1.408,
           "rebuffer_non_regression": true,
           "qoe_non_regression": false
+        }
+      },
+      "by_bucket": {
+        "Easy": {
+          "standard_abr": {
+            "mb_per_min": 31.785,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 87.59
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 24.178,
+            "cdn_bytes_saving_pct": 23.93,
+            "avg_vmaf_neg": 86.39
+          },
+          "sr_bola": {
+            "mb_per_min": 22.353,
+            "cdn_bytes_saving_pct": 29.67,
+            "avg_vmaf_neg": 85.68
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 21.922,
+            "cdn_bytes_saving_pct": 31.03,
+            "avg_vmaf_neg": 85.43
+          }
+        },
+        "Medium": {
+          "standard_abr": {
+            "mb_per_min": 30.314,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 82.17
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 30.314,
+            "cdn_bytes_saving_pct": -0.0,
+            "avg_vmaf_neg": 82.26
+          },
+          "sr_bola": {
+            "mb_per_min": 27.886,
+            "cdn_bytes_saving_pct": 8.01,
+            "avg_vmaf_neg": 80.41
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 29.311,
+            "cdn_bytes_saving_pct": 3.31,
+            "avg_vmaf_neg": 80.81
+          }
+        },
+        "Hard": {
+          "standard_abr": {
+            "mb_per_min": 31.785,
+            "cdn_bytes_saving_pct": 0.0,
+            "avg_vmaf_neg": 66.1
+          },
+          "sr_rate_cap": {
+            "mb_per_min": 31.785,
+            "cdn_bytes_saving_pct": -0.0,
+            "avg_vmaf_neg": 66.1
+          },
+          "sr_bola": {
+            "mb_per_min": 29.222,
+            "cdn_bytes_saving_pct": 8.06,
+            "avg_vmaf_neg": 64.1
+          },
+          "sr_robust_mpc": {
+            "mb_per_min": 30.771,
+            "cdn_bytes_saving_pct": 3.19,
+            "avg_vmaf_neg": 64.74
+          }
         }
       }
     }
