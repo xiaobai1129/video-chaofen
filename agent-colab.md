@@ -332,9 +332,9 @@ esac
 
 ---
 
-## 六、 大规模与 24h 无人值守实战进阶规范（11 条跨项目复用经验）
+## 六、 大规模与 24h 无人值守实战进阶规范（16 条跨项目复用经验）
 
-> 以下 11 条规范提炼自 24 小时不间断多卡/MPS 并发训练、上百 GB 流式数据集治理、同云盘多机并行与本机多终端 SSH 复用的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移、冷启动碎片化、无头 SSH 2h 闲置回收、双实例并存互踩与 Colab CLI 单通道代理 `HTTP 429` 争用** 问题，可直接作为所有新项目的默认基线。
+> 以下 16 条规范提炼自 24 小时不间断多卡/MPS 并发训练、上百 GB 流式数据集治理、多实例跨天推理收官、同云盘多机并行与本机多终端 SSH 复用的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移与测速污染、冷启动碎片化、无头 SSH 2h 闲置回收、长推理强断回滚、跨实例日志覆写、关机前 DriveFS 未落盘、双实例并存互踩与 Colab CLI 单通道代理 `HTTP 429` 争用** 问题，可直接作为所有新项目的默认基线。
 
 ### 经验 1：警惕 DriveFS 本地写回缓存隐形占盘与 750GB/天配额陷阱（拒绝软链溢出 + 中间张量域内紧凑化）
 
@@ -1030,6 +1030,84 @@ esac
        ```
        **注意：这会同时断开依赖它的所有终端和端口转发！** 务必先保存工作并退出相关会话后再执行（若控制套接字已丢失则此命令无效，需按上方步骤定位具体残留进程处理）。
      - **本机配置与脚本备份回退规范**：修改 `~/.ssh/config` 或本地启动脚本前先留存带日期后缀的备份（如 `~/.ssh/config.bak-colab-sharing-YYYYMMDD`、`~/.local/bin/colab-dsh.bak-sharing-YYYYMMDD`）；如需回退，先比较当前文件与备份的差异，避免覆盖期间新增的其他主机配置或脚本修改。
+
+### 经验 12：长耗时推理/评估的「Chunk 级断点续跑 + `complete` 完备哨兵 + 内容寻址缓存」
+
+- **痛点根因**：大规模论文补实验与多模型推理评测（如百级视频流 × 多分辨率 × VMAF/LPIPS）单模型耗时往往长达 **2–4 小时**。若脚本仅在“单个模型全部样本跑完”后才原子落盘，一旦撞上 Colab 24h 强断，可能白白损失 2–3 小时算力；同时，流式写盘的 JSON 在跑完第 1 个子项后即已非空，若总控脚本仍用 `[ -s report.json ]` 判完备，会误判未完成的实验为“已完成”而直接跳过；此外，多个实验反复重算相同的公共基线（Bicubic / FSR1 / VMAF）也会浪费数十小时。
+- **跨项目准则（三层防回滚与加速设计）**：
+  1. **样本/Chunk 级流式断点续跑（将单次强断损失压到 `< 10 分钟`）**：
+     - 凡单次循环耗时超过 **20–30 分钟** 的推理/评测任务，必须在循环内部按 **每 20–50 条样本（或每 15 分钟）** 追加/原子落盘中间记录（如 `*.partial.jsonl` 或按 `sample_id`/`stream_id` 索引的缓存字典）。
+     - 重启时优先加载已完成 `sample_id` 集合并跳过，仅补跑剩余样本，全部完成后再汇总写入最终报告并清理临时分片。
+  2. **流式部分落盘 + 顶层 `"complete": true` 语义完备哨兵**：
+     - 流式结果 JSON 在全部子模型/子任务跑完前始终保持 `"complete": false`；每完成 1 个子模型立即通过 `.tmp` + `os.replace()` 原子写盘，全部完成后才将 `"complete"` 置为 `true`。
+     - 总控编排器严禁用 `[ -s report.json ]` 判断阶段是否完成，必须统一校验完备哨兵：
+       ```bash
+       is_json_complete() {
+           local f="$1"
+           [ -s "$f" ] && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get('complete') is True else 1)" "$f" 2>/dev/null
+       }
+       ```
+  3. **内容寻址的公共基线/评测缓存层（Content-Addressed Eval Cache）**：
+     - 将跨实验复用的昂贵基线评测记录按 **方法 + split + 分辨率 + 样本数 + 配置/清单 12 位 Hash** 命名缓存（如 `dataset/.cache_eval_<method>_<split>_<res>_<N>_<hash>.json`），并随云盘同步。
+     - 后续实验与新实例启动时精确校验指纹秒级命中，避免重复评测公共基线。
+
+### 经验 13：纯 SSH 终端安全推清 DriveFS 上传队列与云端落盘可验证校验（`flush_gdrive_before_shutdown.sh`）
+
+- **痛点根因**：在 Colab 中文件写入 `/content/drive/MyDrive/...` 只是写入本地 DriveFS FUSE 缓存，`sync` 命令也只保证落盘到本地系统盘，**并不保证已上传至 Google 云端**。若直接关闭或重置实例，仍在上传队列中的大权重、`.tar` 分片与 `git_repo_backup.tar.gz` 会静默丢失；而纯 SSH 模式下通常没有打开 Notebook 去运行 `google.colab.drive.flush_and_unmount()`。
+- **跨项目准则（关机前可验证的“四步刷盘”标准）**：
+  1. **读取 DriveFS 本地 SQLite 元数据实时核验云端一致性**（严禁直接锁定原库，先拷贝只读快照到临时目录）：
+     - 查 `operations` 表确认剩余待上传操作数；
+     - 查 `items` 表核对关键文件的 `id` 是否已从 `local-*` 变为正式云端 ID，且 `file_size == local_size`：
+       ```python
+       # 复制 /root/.config/Google/DriveFS/<uid>/metadata_sqlite_db* 到 /tmp 后只读查询
+       ops = conn.execute("SELECT count(*) FROM operations").fetchone()[0]
+       row = conn.execute(
+           "SELECT id, file_size FROM items WHERE local_title=? AND is_tombstone=0 AND trashed=0 "
+           "ORDER BY modified_date DESC LIMIT 1", (os.path.basename(f),)
+       ).fetchone()
+       synced = (row is not None) and (not row[0].startswith("local-")) and (row[1] == local_size)
+       ```
+  2. **停守护进程后，在 SSH 中直接调用官方二进制推清队列并卸载**：
+     - 先执行 `colab_sync.sh --sync` 并停止所有同步/保活/分片守护进程（防止继续产生新写入），再调用与 Notebook `flush_and_unmount()` 等价的底层命令：
+       ```bash
+       /opt/google/drive/drive --push_changes_and_quit --single_process --timeout_sec=3600
+       ```
+  3. **⚠️ 关键警示**：`--push_changes_and_quit` 会卸载 `/content/drive` 与 `/content/gdrive`，导致依赖云盘软链的 `~/.dsh/*`、Antigravity 等配置立即失效——**必须将其作为销毁实例前的绝对最后一步**。
+
+### 经验 14：跨实例日志防覆写、看门狗目标解耦与里程碑 Git 闭环
+
+- **痛点根因**：
+  1. **日志静默覆写**：新实例一启动 `colab_sync.sh --daemon` 和主控脚本，新生成的短日志（`master_pipeline.log`、`keepalive.log`）因 mtime 更新，会立刻被 `cp -uf` 同步到云盘，**直接抹掉上一轮实例的完整断电现场与耗时记录**；
+  2. **看门狗目标漂移（`pipe=disabled`）**：项目从训练期（`auto_full_pipeline.py`）切入推理收官期（`run_master_pipeline.sh`）后，若 `keepalive.py` 仍写死监控旧脚本名，看门狗会自动退化为 `pipe=disabled(None)`，主任务意外崩溃后不会拉起也不会告警；
+  3. **产物与 Git 历史脱节**：长流水线跑完多个阶段若只同步文件不做版本提交，出问题难以回溯各里程碑状态。
+- **跨项目准则**：
+  1. **跨实例日志防覆写**：
+     - 新实例冷启动并拉起守护进程前，自动将云盘已有同名日志归档至 `logs/archive/<YYYYMMDD_HHMMSS>_*.log`；
+     - 或主控脚本统一写入带实例时间戳的日志（如 `logs/master_pipeline_<run_id>.log`）并以软链 `logs/master_pipeline.latest.log` 指向当前日志，严禁用无时间戳同名文件通过 `cp -uf` 覆盖云盘历史日志。
+  2. **看门狗与当前主控编排器解耦绑定**：
+     - `keepalive.py` 通过命令行参数（如 `--watch-pattern`、`--restart-cmd`）或状态文件动态绑定当前活跃的主控脚本，并在 `keepalive_heartbeat.json` 中同步写入当前阶段进度摘要，杜绝阶段切换后看门狗失效。
+  3. **里程碑级 `sync_step()` Git 闭环**：
+     - 总控流水线每完成一个大阶段，自动执行：`git add` 产物 → 自动 `git commit -m "..."` → `rsync` 报告/缓存/日志到云盘 → 原子刷新 `git_repo_backup.tar.gz` → `sync`，确保每个里程碑都同时拥有云盘资产与可审计的 Git 提交记录。
+
+### 经验 15：按阶段裁剪的「最小冷启动清单 + 3 路并发恢复 + 滚动交接与 Pre-24h 快照」
+
+- **痛点根因**：进入项目中后期（如推理收官期），全量 `colab_sync.sh --restore` 会把不再需要的历史大权重、旧分片全部从 DriveFS 慢速拉一遍；若同时在脚本中残留 `rsync -a --delete .git/ "$GDRIVE/.git/"`，对 DriveFS 上数千个小对象做同步不仅极慢还极易损坏；此外，串行 `rsync` + 串行 `tar` + 串行 `pip install` 会把冷启动拖到 10–15 分钟，且漏拷贝 `.gitconfig` 会导致新实例自动 `git commit` 静默失败。
+- **跨项目准则**：
+  1. **彻底禁用 `rsync .git/`，统一单包快照 + 身份配置恢复**：
+     - 同步与恢复 Git 历史**只用** `git_repo_backup.tar.gz`（原子 `.tmp` + `mv` 打包）配合 `git checkout -f HEAD -- .`；同时恢复仓库与 `/root/.gitconfig`，保证自动提交身份完整。
+  2. **按阶段维护最小恢复清单 + 3 路并发冷启动（压至 2–4 分钟）**：
+     - 只拉取当前剩余阶段必需的目录/分片（剔除已完结实验的大权重，大权重目录同样建议单 `.tar` 归档以避开 DriveFS 小文件遍历瓶颈）；
+     - 将 **① 权重同步/解压、② 数据集分片解压、③ `pip install` 依赖安装** 拆为 3 路后台并发执行（`& ... wait`），充分利用 I/O、CPU 与网络带宽。
+  3. **滚动交接文档 + Pre-24h 自动交接快照**：
+     - 跨实例接力时维护滚动交接文档（如 `MMDD交接.md`），固定包含：**已完成产物表、剩余任务实测耗时估算、阶段裁剪后的最小拷贝清单、一键恢复与续跑命令**；
+     - 在 `keepalive.py` 触发 23.5h `pre24h` 刷盘时，同步输出结构化的 `logs/auto_handoff_status.json`（含已完成项、当前运行模型与样本进度、预计剩余时间），让下一次换机接力实现“零翻日志、一分钟拉起”。
+
+### 经验 16：跨实例异构 GPU 接力的「硬件指纹绑定与测速防污染规范」
+
+- **痛点根因**：Colab 多日接力常因配额或机型波动发生跨卡迁移（如 L4 ↔ A100 ↔ RTX PRO 6000）。精度/指标类评测（PSNR/VMAF/LPIPS）跨卡等价，但**延迟、FPS、显存与能效微基准**高度依赖具体硬件；若不同实例的测速结果混拼进同一份 JSON 或论文表格，会导致实验数据失真。
+- **跨项目准则**：
+  - 所有耗时/吞吐类基准产物（如 `EXP_INF_08_runtime_microbench.json`）必须强制写入真实硬件指纹（`gpu_name`、`cuda_version`、`torch_version`、`cpu_count`）；
+  - 跨卡接力时，**严禁将新卡测速结果直接覆盖或混拼进旧卡基准表**；如需在新卡补充性能对比，应按 `gpu_name` 分键独立存储或全量重跑整张测速表。
 
 ---
 
