@@ -504,6 +504,19 @@ def run_exp_inf_07_perceptual_metrics(
     ev.ROOT = root
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     lpips_fn = lpips.LPIPS(net="alex").to(device).eval()
+    # Fix DISTS-pytorch Debian/Colab packaging bug: looks for os.path.join(sys.prefix, 'weights.pt')
+    # while wheel installs weights.pt inside DISTS_pytorch/ or /usr/local/weights.pt
+    _dists_expected = Path(sys.prefix) / "weights.pt"
+    if not _dists_expected.exists():
+        import DISTS_pytorch as _dp
+        for _cand in (Path(_dp.__file__).resolve().parent / "weights.pt", Path("/usr/local/weights.pt")):
+            if _cand.is_file():
+                try:
+                    os.symlink(str(_cand), str(_dists_expected))
+                except OSError:
+                    import shutil
+                    shutil.copy2(str(_cand), str(_dists_expected))
+                break
     dists_fn = DISTS().to(device).eval()
     msssim_3scale_loss = MultiScaleStructureLoss().to(device).eval()
     raft_fn = raft_large(weights=Raft_Large_Weights.DEFAULT).to(device).eval()
