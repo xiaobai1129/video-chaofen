@@ -1,0 +1,74 @@
+{
+  "Keys_Bicubic": {
+    "lpips_alex": 0.1979,
+    "dists": 0.1344,
+    "ms_ssim_y": 0.95026,
+    "ms_ssim_y_3scale": 0.89391,
+    "tOF": 0.3807,
+    "tLP": 0.00766
+  },
+  "Exact_Lanczos3": {
+    "lpips_alex": 0.1949,
+    "dists": 0.1316,
+    "ms_ssim_y": 0.95023,
+    "ms_ssim_y_3scale": 0.89392,
+    "tOF": 0.3801,
+    "tLP": 0.0074
+  },
+  "FFmpeg_CAS05": {
+    "lpips_alex": 0.1778,
+    "dists": 0.1266,
+    "ms_ssim_y": 0.94938,
+    "ms_ssim_y_3scale": 0.8915,
+    "tOF": 0.3799,
+    "tLP": 0.00588
+  },
+  "AMD_FSR1": {
+    "lpips_alex": 0.1771,
+    "dists": 0.1587,
+    "ms_ssim_y": 0.9478,
+    "ms_ssim_y_3scale": 0.88271,
+    "tOF": 0.3821,
+    "tLP": 0.00915
+  },
+  "client_L_720p_noprior_best": {
+    "lpips_alex": 0.1982,
+    "dists": 0.1463,
+    "ms_ssim_y": 0.94957,
+    "ms_ssim_y_3scale": 0.89481,
+    "tOF": 0.3901,
+    "tLP": 0.0082
+  },
+  "client_L_720p_prior_best": {
+    "lpips_alex": 0.1947,
+    "dists": 0.138,
+    "ms_ssim_y": 0.95064,
+    "ms_ssim_y_3scale": 0.89665,
+    "tOF": 0.3851,
+    "tLP": 0.00905
+  },
+  "client_P_720p_prior_best": {
+    "lpips_alex": 0.2245,
+    "dists": 0.1524,
+    "ms_ssim_y": 0.95098,
+    "ms_ssim_y_3scale": 0.89841,
+    "tOF": 0.3923,
+    "tLP": 0.00917
+  },
+  "client_S_720p_noprior_best": {
+    "lpips_alex": 0.2052,
+    "dists": 0.1537,
+    "ms_ssim_y": 0.9494,
+    "ms_ssim_y_3scale": 0.89549,
+    "tOF": 0.3977,
+    "tLP": 0.00788
+  },
+  "client_S_720p_prior_best": {
+    "lpips_alex": 0.205,
+    "dists": 0.1462,
+    "ms_ssim_y": 0.95055,
+    "ms_ssim_y_3scale": 0.89718,
+    "tOF": 0.3899,
+    "tLP": 0.00919
+  }
+}
