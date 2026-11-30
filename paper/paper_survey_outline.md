@@ -4,7 +4,7 @@
 > - **第一部分**：相关顶刊顶会文献综述（按研究脉络分 10 组，标注与本工作 V3 的关系与差异）；
 > - **第二部分**：论文定位、目标期刊与 V3 论文框架（含标题候选、摘要草稿、贡献点、章节-数据映射、图表规划）；
 > - **第三部分**：现有实测结果盘点（V1/V2 全量结果 + V3 全矩阵折叠/打包/GLES 3.2 着色器对齐数据）；
-> - **第四部分**：待补实验索引（精简版单卡路线见 [`list.md`](./list.md)）；
+> - **第四部分**：论文补充实验完成归档（十项实验汇总见 [`项目结项总结.md`](../项目结项总结.md) 与 [`reports/paper_inf/`](../reports/paper_inf/)）；
 > - **第五部分**：学术诚信与风险提示。
 >
 > ⚠️ **引用说明**：下列文献的作者/年份/会议信息依据公开资料整理，正式写作前请逐条在 Google Scholar / DBLP 核对 BibTeX，并补充 **2025–2026 年最新**的同方向论文（尤其 CVPR/ICCV/ECCV 2025、TCSVT/TMM/TBC 2025–2026 的压缩视频超分、JVET NNPF 与端侧超分工作），以免审稿人质疑文献陈旧。
@@ -329,11 +329,11 @@ flowchart LR
 
 ---
 
-## 第四部分：待补实验（已移至 list.md）
+## 第四部分：论文补充实验完成归档
 
-> 📌 投稿前需要补的全部实验、执行顺序、代码改动点、产出路径、验收标准与单卡 GPU 预算，统一维护在 **[`list.md`](./list.md)**。本文档只保留调研、综述与论文框架。
+> 📌 投稿所需的全部十项补充实验（`EXP-INF-01` ～ `EXP-INF-10`）已于 `2026-11-28` 100% 收官，结构化报告统一存放在 **[`../reports/paper_inf/`](../reports/paper_inf/)**，完整量化结论归档见 **[`../项目结项总结.md`](../项目结项总结.md)** 与 **[`../README.md`](../README.md)**。
 
-**已确定的实验边界**（详见 `list.md` 第 0 节）：V3（`idea3.md`）全部实现；只做数据集训练与离线仿真，**不做真机测试、不做主观实验、不采集自有视频**；单台 RTX PRO 6000；首投 **IEEE TCSVT**；Val / Test 统一补 CRF 18 / 42 网格端点。
+**实验边界总结**：V3.5 全部实现并冻结权重 SHA-256；只使用公开数据集与离线仿真，**不做真机测试、不做主观实验、不采集自有视频**；首投目标 **IEEE TCSVT**；Val / Test 均已补齐 CRF 18 / 42 网格端点（`50/50` 曲线对有效）。
 
 | `list.md` 阶段 | 内容 | 对应论文部分 |
 | :--- | :--- | :--- |
@@ -388,4 +388,4 @@ flowchart LR
 | 评测协议 | [`scripts/eval_protocol/`](../scripts/eval_protocol/) |
 | V1 / V2 结果 | [`reports/round1_v1_badcase_and_bdrate.json`](../reports/round1_v1_badcase_and_bdrate.json)、[`reports/round2_v2_badcase_and_bdrate.json`](../reports/round2_v2_badcase_and_bdrate.json) |
 | 折叠与着色器打包 | [`reports/export_fold_summary.json`](../reports/export_fold_summary.json)、[`reports/shader_pack_summary.json`](../reports/shader_pack_summary.json) |
-| 改进思路与病根诊断 | [`idea.md`](../idea.md)、[`idea2.md`](../idea2.md)、[`idea3.md`](../idea3.md) |
+| 演进脉络、十项补充实验与负结果复盘 | [`项目结项总结.md`](../项目结项总结.md)、[`reports/paper_inf/`](../reports/paper_inf/) |

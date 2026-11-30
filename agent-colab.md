@@ -1225,7 +1225,7 @@ esac
   3. **云盘小文件风暴**：若尝试把整个 `agy-accounts` 傻瓜式 `cp -r` 到本地，`brain/` 与 `conversations/` 下累积的数万个历史对话小文件会让 Drive FUSE 卡死数分钟。
 
 #### 3. 多实例并存时的标准解法：Local-Clone 纯本地轻量克隆 + 独立端口 + 独立会话备份
-在第 $N$ 台（$N \ge 2$）并行实例上启动容器内 `dsh web` 时，遵循以下 4 条铁律（完整可一键粘贴脚本见项目 [`pro6000-2.md`](./pro6000-2.md) Step 2）：
+在第 $N$ 台（$N \ge 2$）并行实例上启动容器内 `dsh web` 时，遵循以下 4 条铁律（可执行启动脚本参考 [`start_dsh_2.sh`](./start_dsh_2.sh)）：
 1. **运行时镜像只读本地化**：将 `dsh_runtime.sqsh` 复制到本容器 `/opt/dsh_runtime.sqsh` 并以只读模式（`loop,ro` 或 `squashfuse`）挂载至 `/opt/dsh_runtime`。
 2. **`/root/.dsh` 100% 纯本地目录（零云盘软链）+ 精准剔除大目录克隆凭据**：
    - 先清理 `/root/.dsh` 顶层可能残留的软链（`find /root/.dsh -maxdepth 1 -type l -exec rm -f {} +`），确保不误改云盘文件；

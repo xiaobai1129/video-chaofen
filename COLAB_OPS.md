@@ -1,8 +1,8 @@
 # video-chaofen：Colab 跨实例同步、保活与恢复运维手册
 
-> 本文档专用于 `video-chaofen`（CodecSR-Client）项目在 Google Colab 环境下的 **实时云盘同步、防断连保活、数据集分片备份与跨实例无缝接力** 操作说明（已同步至 **V3.5 终版 + 10/10 论文补充推理全收官版**）。  
-> - **项目背景、全栈技术与 10/10 实验结果总览**：见 [`README.md`](./README.md)  
-> - **仅推理阶段最小冷启动清单（4 分片 3 路并发恢复）**：见 [`1127交接.md`](./1127交接.md)  
+> 本文档专用于 `video-chaofen`（CodecSR-Client）项目在 Google Colab 环境下的 **实时云盘同步、防断连保活、数据集分片恢复与实例收尾刷盘** 操作说明（结项定稿版）。  
+> - **项目概览、全栈技术与最终效果**：见 [`README.md`](./README.md)  
+> - **全周期演进复盘与实验归档**：见 [`项目结项总结.md`](./项目结项总结.md)  
 > - **通用 Colab 工程方法论（20 条跨项目经验）**：见 [`agent-colab.md`](./agent-colab.md)
 
 ---
@@ -11,7 +11,7 @@
 
 ```text
 /root/workspace/video-chaofen/              <->   /content/gdrive[/MyDrive]/colab/video-chaofen/
-├── README.md / COLAB_OPS.md / 1127交接.md         # 项目主文档、运维手册与收官交接清单（实时同步）
+├── README.md / 项目结项总结.md / COLAB_OPS.md    # 项目主说明、结项总结报告与运维手册（实时同步）
 ├── colab_sync.sh / flush_gdrive_before_shutdown.sh # 四路挂载自适应同步 / 保活 / 关机前推清 DriveFS 队列
 ├── keep_alive.ipynb / colab_keepalive.ipynb      # VS Code / Jupyter 会话保活笔记本
 ├── resume_on_new_instance.sh                     # 新实例单命令全自动恢复与 V3 训练入口
@@ -65,11 +65,45 @@ bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh
 4. **数据集分片 4 并发增量解包 + 清单对账自愈**：以最多 4 路并发解压 `val_y_cache.tar`、`shard_0000..0044.tar` 及 `v3_supplement.tar`（`6.2 GB`，逐片写入 `.restored_shards.txt` 跳过已恢复分片），随后运行 [`scripts/data_governance/reconcile_restored_dataset.py`](./scripts/data_governance/reconcile_restored_dataset.py) 核验基础湖清单与物理文件一致性；
 5. **启动 CUDA MPS 与 V3 全量流水线**：启动 `nvidia-cuda-mps-control -d`，打印 `checkpoints/` 与 `checkpoints/v3/` 最新断点摘要，写入 `logs/v3_pipeline.enabled`，并通过 `setsid -f` 幂等拉起 [`scripts/run_v3_graduation_pipeline.py`](./scripts/run_v3_graduation_pipeline.py) `--mode formal`（Stage 1/2/3 等已完成部分自动跳过，未完成模型直接从最新 2 分钟步级检查点无缝续跑）。
 
-### 场景 2：只恢复环境与数据，用于改算法/单跑实验
+### 场景 2：只恢复全量训练环境与数据，不自动拉起训练流水线
 ```bash
 bash /content/gdrive/MyDrive/colab/video-chaofen/resume_on_new_instance.sh --restore-only
 ```
 加上 `--restore-only` 后会完成上述恢复、守护进程与 MPS 启动并清除 `v3_pipeline.enabled`，**不会**自动拉起总控流水线，方便手动调试或通过 `--from-stage N` 从指定阶段切入。
+
+### 场景 3：仅推理/评测最小快速恢复（3 路并发，约 2–4 分钟，跳过 80GB+ 训练分片）
+若只需在新实例上复现/查验 V3.5 冻结权重与 `reports/paper_inf/` 十项推理评测，无需解压 45 个训练分片，直接执行以下最小恢复脚本即可：
+
+```bash
+set -euo pipefail
+mkdir -p /root/workspace/video-chaofen/logs /root/workspace/video-chaofen/dataset /root/workspace/video-chaofen/checkpoints/v3
+GDRIVE=""
+for _cand in /content/gdrive/MyDrive/colab/video-chaofen /content/drive/MyDrive/colab/video-chaofen /content/gdrive/colab/video-chaofen /content/drive/colab/video-chaofen; do
+  [ -d "$_cand" ] && GDRIVE="$_cand" && break
+done
+
+cd /root/workspace/video-chaofen
+rm -rf .git
+tar -xzf "$GDRIVE/git_repo_backup.tar.gz" -C /root/workspace/video-chaofen
+git checkout -f HEAD -- .
+cp -uf "$GDRIVE/.gitconfig" /root/.gitconfig 2>/dev/null || true
+chmod +x *.sh scripts/*.sh
+
+(
+  rsync -a --update "$GDRIVE/checkpoints/v3/" /root/workspace/video-chaofen/checkpoints/v3/
+  rsync -a --update "$GDRIVE/reports/paper_inf/" /root/workspace/video-chaofen/reports/paper_inf/
+) & P1=$!
+(
+  for f in v35_eval_encoded.tar val_y_cache.tar test25_full24_encoded.tar test25_eval_pack.tar; do
+    tar -xf "$GDRIVE/dataset/compact_shards/$f" -C /root/workspace/video-chaofen
+  done
+  cp -f "$GDRIVE"/dataset/.cache_*.json /root/workspace/video-chaofen/dataset/
+) & P2=$!
+(
+  pip install -q -r requirements_project.txt lpips dists-pytorch pytorch-msssim scikit-image gdown
+) & P3=$!
+wait "$P1" "$P2" "$P3"
+```
 
 ---
 
@@ -107,3 +141,12 @@ bash colab_sync.sh --snippets  # 输出 Colab Notebook / 浏览器 Console 前�
   ```bash
   setsid -f bash -c "cd /root/workspace/video-chaofen && PYTHONPATH=/root/workspace/video-chaofen PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python3 -u scripts/run_v3_graduation_pipeline.py --mode formal >> logs/v3/v3_formal_pipeline.log 2>&1" </dev/null >/dev/null 2>&1
   ```
+
+---
+
+## 五、 实例释放/关机前最终核查与云盘刷盘
+
+在销毁或重置 Colab 实例前，按以下三步确保全部资产 100% 落入 Google 云端：
+1. **Git 状态核查**：运行 `git status -uall` 确认无未提交源码或报告修改；
+2. **同步与一致性自检**：运行 `bash colab_sync.sh --sync && bash colab_sync.sh --verify` 刷新 `git_repo_backup.tar.gz` 与云盘目录；
+3. **推清 DriveFS 本地上传队列（绝对最后一步）**：执行 `bash flush_gdrive_before_shutdown.sh --yes`（内部校验 DriveFS SQLite `operations=0` 并调用 `drive --push_changes_and_quit` 推完队列后安全卸载云盘）。
