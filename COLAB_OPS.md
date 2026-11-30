@@ -1,39 +1,43 @@
 # video-chaofen：Colab 跨实例同步、保活与恢复运维手册
 
-> 本文档专用于 `video-chaofen`（CodecSR-Client）项目在 Google Colab 环境下的 **实时云盘同步、防断连保活、数据集分片备份与跨实例无缝续训** 操作说明（已同步至 **V3 全栈版本**）。  
-> - **项目背景、V3 算法规格与命令总览**：见 [`README.md`](./README.md)  
-> - **当前 V3 接力进度与新实例快速交接**：见 [`jiaojie.md`](./jiaojie.md)  
-> - **通用 Colab 工程方法论**：见 [`agent-colab.md`](./agent-colab.md)
+> 本文档专用于 `video-chaofen`（CodecSR-Client）项目在 Google Colab 环境下的 **实时云盘同步、防断连保活、数据集分片备份与跨实例无缝接力** 操作说明（已同步至 **V3.5 终版 + 10/10 论文补充推理全收官版**）。  
+> - **项目背景、全栈技术与 10/10 实验结果总览**：见 [`README.md`](./README.md)  
+> - **仅推理阶段最小冷启动清单（4 分片 3 路并发恢复）**：见 [`1127交接.md`](./1127交接.md)  
+> - **通用 Colab 工程方法论（20 条跨项目经验）**：见 [`agent-colab.md`](./agent-colab.md)
 
 ---
 
 ## 一、 本地与云盘资产映射
 
 ```text
-/root/workspace/video-chaofen/              <->   /content/gdrive/MyDrive/colab/video-chaofen/
-├── README.md / COLAB_OPS.md / jiaojie.md         # 项目文档与 Colab 运维规范（实时同步）
-├── colab_sync.sh                                 # 一键恢复 / 同步 / 守护进程 / 状态 / 校验脚本
-├── keep_alive.ipynb / colab_keepalive.ipynb      # VS Code / Jupyter 会话保活笔记本（k=0 -> k=1 + V3 日志尾行）
-├── resume_on_new_instance.sh                     # 新实例单命令全自动恢复与 V3 续训入口
+/root/workspace/video-chaofen/              <->   /content/gdrive[/MyDrive]/colab/video-chaofen/
+├── README.md / COLAB_OPS.md / 1127交接.md         # 项目主文档、运维手册与收官交接清单（实时同步）
+├── colab_sync.sh / flush_gdrive_before_shutdown.sh # 四路挂载自适应同步 / 保活 / 关机前推清 DriveFS 队列
+├── keep_alive.ipynb / colab_keepalive.ipynb      # VS Code / Jupyter 会话保活笔记本
+├── resume_on_new_instance.sh                     # 新实例单命令全自动恢复与 V3 训练入口
 ├── requirements_lock.txt / requirements_project.txt
-├── git_repo_backup.tar.gz                        # (云盘端) .git 完整提交历史，每 5 分钟刷新
-├── paper/                                        # 论文综述框架与实验清单（实时同步）
+├── git_repo_backup.tar.gz                        # (云盘端) .git 单包原子备份（严禁直接 rsync .git/）
+├── paper/                                        # 论文综述框架与实验清单
 ├── src/
 │   ├── gdrive_sync.py                            # 第 1 层：Python 原子写入 (.tmp + os.replace + os.sync)
-│   └── keepalive.py                              # 45s 后台看门狗（FUSE/Jupyter/同步与 V3 流水线自愈、23.5h 预同步）
+│   ├── keepalive.py                              # 45s 后台看门狗（FUSE/Jupyter/同步自愈、23.5h 预同步）
+│   └── jupyter_ws_keepalive.py                   # 容器内无头本地 Jupyter WebSocket 保活（维持 k>=1, c>=1）
 ├── checkpoints/
-│   ├── ta_540p_*.pt & client_*.pt                # V2 150 轮收官权重
-│   └── v3/                                       # V3 正式权重（ub_{540p,720p}_*、10 档学生、chroma_*）
+│   ├── ta_540p_*.pt & client_*.pt & external_sota/# V2 归档权重与外部零样本 SOTA 对照权重
+│   └── v3/                                       # V3.5 冻结权重（ub_{540p,720p}_*、10 档学生、chroma_*）
 ├── logs/
 │   ├── keepalive_heartbeat.json                  # 45s 保活心跳与状态遥测
-│   ├── v3_pipeline.enabled                       # V3 看门狗启停信号标记
-│   └── v3/                                       # V3 总控日志 v3_formal_pipeline.log 与各模型 metrics CSV
-├── outputs/ & reports/                           # 导出部署模型 (*_deploy.pt)、.bin/.int8.bin 与评测报告（含 v3/）
-├── manifests/                                    # 数据清单与 V3 增补清单 v3_supplement_streams.jsonl
+│   ├── master_pipeline.log & exp0*_*.log         # 十项补充推理总控与分项日志
+│   └── v3/                                       # V3 正式训练流水线日志与各模型 metrics CSV
+├── outputs/ & reports/
+│   ├── reports/paper_inf/                        # ★ EXP-INF-01..10 全部 22 份 JSON 报告与 visual_crops/
+│   └── reports/v3/ & outputs/v3/                 # ★ V3.5 结项报告、SHA256 指纹、导出模型与 FP16/INT8 权重包
+├── manifests/                                    # 训练/验证/25 场景盲测流清单与去重审计报告
 └── dataset/
-    ├── y_cache/gt_compact/encoded/raft_flow/     # (纯本地 NVMe) 基础紧凑训练集，绝不软链到云盘
-    ├── v3_supplement/                            # (纯本地 NVMe) V3 增补流（CRF 18-40 / 720p HEVC Live / 弹幕UI / UGC）
-    └── compact_shards/                           # (云盘端) val_y_cache.tar + shard_0000..0044.tar + shard_index.json + v3_supplement.tar
+    ├── y_cache/gt_compact/encoded/raft_flow/     # (纯本地 NVMe) 紧凑数据与 1400 条 test_full24 编码流
+    ├── .cache_*.json                             # 内容寻址公共基线与 1080p 原生 RD 评测缓存（24 个）
+    └── compact_shards/                           # (云盘端) 45 基础训练分片 + v3_supplement.tar +
+                                                  # 4 个推理评测包 (v35_eval_encoded / val_y_cache / test25_eval_pack / test25_full24_encoded)
 ```
 
 ---

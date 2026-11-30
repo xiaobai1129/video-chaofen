@@ -3,7 +3,17 @@ set -euo pipefail
 
 cd /root/workspace/video-chaofen
 mkdir -p logs reports/paper_inf
-GDRIVE=/content/drive/MyDrive/colab/video-chaofen
+GDRIVE=""
+for _cand in \
+    /content/gdrive/MyDrive/colab/video-chaofen \
+    /content/drive/MyDrive/colab/video-chaofen \
+    /content/gdrive/colab/video-chaofen \
+    /content/drive/colab/video-chaofen; do
+    if [ -d "$_cand" ]; then
+        GDRIVE="$_cand"
+        break
+    fi
+done
 
 sync_step() {
     local msg="$1"

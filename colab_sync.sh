@@ -15,7 +15,7 @@ LOCAL_ROOT="/root/workspace/${PROJECT_NAME}"
 MODE="${1:---restore}"
 ARG2="${2:-}"
 
-# 1. Auto-detect & normalize Google Drive mount point
+# 1. Auto-detect & normalize Google Drive mount point (including direct mounts without MyDrive)
 resolve_gdrive_base() {
     if [ -d "/content/gdrive/MyDrive" ]; then
         echo "/content/gdrive/MyDrive"
@@ -28,6 +28,10 @@ resolve_gdrive_base() {
             fi
         fi
         echo "/content/drive/MyDrive"
+    elif [ -d "/content/gdrive/colab" ]; then
+        echo "/content/gdrive"
+    elif [ -d "/content/drive/colab" ]; then
+        echo "/content/drive"
     else
         return 1
     fi

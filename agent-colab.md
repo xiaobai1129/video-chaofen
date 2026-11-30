@@ -10,13 +10,18 @@
    - 本地工作区放在 `/root/workspace/<project_name>`（或 `/content/<project_name>`）。
    - **严禁直接在 Google Drive FUSE 挂载目录下读写上万张零散图片、频繁保存大模型权重或直接跑 DataLoader**：Drive FUSE 的元操作与随机读极慢，极易卡死训练甚至导致文件截断损坏。
 2. **Google Drive 只作为持久化冷备份与跨实例中转站**：
-   - 云盘目录统一约定为 `/content/gdrive/MyDrive/colab/<project_name>`。
-   - **路径兼容软链接**：Colab 官方 Notebook `drive.mount('/content/drive')` 默认挂载在 `/content/drive/MyDrive`，而脚本常写 `/content/gdrive/MyDrive`。初始化时务必先做兼容检测与软链接（提取自 `reproduce_all.sh`）：
+   - 云盘目录统一约定为 `/content/gdrive/MyDrive/colab/<project_name>`（在 DSH / 容器直挂等不含 `MyDrive` 层级的环境中则为 `/content/gdrive/colab/<project_name>`）。
+   - **路径四路兼容探测**：Colab 官方 Notebook `drive.mount('/content/drive')` 挂载在 `/content/drive/MyDrive`，常见脚本写 `/content/gdrive/MyDrive`，而部分容器/rclone/DSH 环境直接将云盘根挂载在 `/content/gdrive`（无 `MyDrive` 子目录）。所有脚本严禁硬编码单一路径，初始化时统一做自适应探测（详见**经验 17**）：
      ```bash
-     if [ -d "/content/drive/MyDrive" ] && [ ! -e "/content/gdrive/MyDrive" ]; then
-         mkdir -p /content/gdrive
-         ln -sfn /content/drive/MyDrive /content/gdrive/MyDrive
-     fi
+     resolve_gdrive_base() {
+         if [ -d "/content/gdrive/MyDrive" ]; then echo "/content/gdrive/MyDrive"
+         elif [ -d "/content/drive/MyDrive" ]; then
+             mkdir -p /content/gdrive && ln -sfn /content/drive/MyDrive /content/gdrive/MyDrive 2>/dev/null || true
+             echo "/content/drive/MyDrive"
+         elif [ -d "/content/gdrive/colab" ]; then echo "/content/gdrive"
+         elif [ -d "/content/drive/colab" ]; then echo "/content/drive"
+         else return 1; fi
+     }
      ```
 3. **只放必要资产在本地磁盘，防止系统盘写满崩溃**：
    - 云盘上的 `.tar.gz` 压缩包直接原地流式解压到本地，**不要**先把几 GB 的压缩包复制一份到本地再解压。
@@ -162,13 +167,17 @@ PROJECT_NAME="YOUR_NEW_PROJECT"
 LOCAL_ROOT="/root/workspace/${PROJECT_NAME}"
 MODE="${1:---restore}"
 
-# 1. 自动识别并兼容 Google Drive 挂载路径
+# 1. 自动识别并兼容 Google Drive 挂载路径（含无 MyDrive 层级的容器直挂场景）
 if [ -d "/content/gdrive/MyDrive" ]; then
     GDRIVE_BASE="/content/gdrive/MyDrive"
 elif [ -d "/content/drive/MyDrive" ]; then
     mkdir -p /content/gdrive
     ln -sfn /content/drive/MyDrive /content/gdrive/MyDrive 2>/dev/null || true
-    GDRIVE_BASE="/content/gdrive/MyDrive"
+    GDRIVE_BASE="/content/drive/MyDrive"
+elif [ -d "/content/gdrive/colab" ]; then
+    GDRIVE_BASE="/content/gdrive"
+elif [ -d "/content/drive/colab" ]; then
+    GDRIVE_BASE="/content/drive"
 else
     echo "[ERROR] Google Drive 未挂载，请先在 Colab 执行 drive.mount('/content/drive')!"
     exit 1
@@ -332,9 +341,9 @@ esac
 
 ---
 
-## 六、 大规模与 24h 无人值守实战进阶规范（16 条跨项目复用经验）
+## 六、 大规模与 24h 无人值守实战进阶规范（20 条跨项目复用经验）
 
-> 以下 16 条规范提炼自 24 小时不间断多卡/MPS 并发训练、上百 GB 流式数据集治理、多实例跨天推理收官、同云盘多机并行与本机多终端 SSH 复用的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移与测速污染、冷启动碎片化、无头 SSH 2h 闲置回收、长推理强断回滚、跨实例日志覆写、关机前 DriveFS 未落盘、双实例并存互踩与 Colab CLI 单通道代理 `HTTP 429` 争用** 问题，可直接作为所有新项目的默认基线。
+> 以下 20 条规范提炼自 24 小时不间断多卡/MPS 并发训练、上百 GB 流式数据集治理、多实例跨天推理收官、同云盘多机并行与本机多终端 SSH 复用的生产实践，专门解决前五章基础框架在大规模场景下的 **盘空间打爆、静默死锁、云盘限流、跨代卡显存漂移与测速污染、冷启动碎片化、无头 SSH 2h 闲置回收、长推理强断回滚、跨实例日志覆写、关机前 DriveFS 未落盘、云盘直挂路径失配、多进程外部评测宿主机 OOM、Python 3.13 包路径漂移、重型基线超时炸批、双实例并存互踩与 Colab CLI 单通道代理 `HTTP 429` 争用** 问题，可直接作为所有新项目的默认基线。
 
 ### 经验 1：警惕 DriveFS 本地写回缓存隐形占盘与 750GB/天配额陷阱（拒绝软链溢出 + 中间张量域内紧凑化）
 
@@ -1108,6 +1117,79 @@ esac
 - **跨项目准则**：
   - 所有耗时/吞吐类基准产物（如 `EXP_INF_08_runtime_microbench.json`）必须强制写入真实硬件指纹（`gpu_name`、`cuda_version`、`torch_version`、`cpu_count`）；
   - 跨卡接力时，**严禁将新卡测速结果直接覆盖或混拼进旧卡基准表**；如需在新卡补充性能对比，应按 `gpu_name` 分键独立存储或全量重跑整张测速表。
+
+### 经验 17：云盘挂载路径的「四路自适应探测」（防无 `MyDrive` 直挂容器同步静默失效）
+
+- **痛点根因**：Colab Notebook 原生 `drive.mount('/content/drive')` 会带一层 `/MyDrive` 子目录（`/content/drive/MyDrive/colab/<proj>`），但在部分 DSH 容器、Antigravity 工作区或 rclone/FUSE 直挂环境中，云盘根目录直接挂载在 `/content/gdrive/colab/<proj>`（**中间没有 `MyDrive` 层级**，且 `/content/gdrive` 本身为只读或受管挂载点，无法在其下 `ln -sfn` 创建软链）。若主控脚本（如 `run_master_pipeline.sh`）硬编码 `GDRIVE=/content/drive/MyDrive/...` 并用 `if [ -d "$GDRIVE" ]; then rsync ... fi` 判存，会导致**全程静默跳过云盘同步**，实例销毁后数小时实验成果瞬间归零；而 `colab_sync.sh` 若只判 `MyDrive` 则会直接报错退出。
+- **跨项目准则**：
+  - **禁止在任何业务或编排脚本中硬编码 `MyDrive` 路径**；统一通过四路候选顺序自动探测云盘项目根目录，且探测不到时若处于生产流水线应**显式告警**而非静默跳过：
+    ```bash
+    resolve_gdrive_project() {
+        local proj="$1"
+        for cand in \
+            "/content/gdrive/MyDrive/colab/${proj}" \
+            "/content/drive/MyDrive/colab/${proj}" \
+            "/content/gdrive/colab/${proj}" \
+            "/content/drive/colab/${proj}"; do
+            if [ -d "$cand" ]; then
+                echo "$cand"
+                return 0
+            fi
+        done
+        return 1
+    }
+    ```
+
+### 经验 18：高吞吐离线评测的「全 GPU 指标留驻 + `/dev/shm` 外部工具管道 + 有界懒加载缓存 + 恢复后强断言门禁」
+
+- **痛点根因**：
+  1. **PCIe 往返与磁盘临时文件瓶颈**：在数百条视频/图像序列上算客观指标时，若逐帧拷回 CPU NumPy 算 PSNR/梯度，再把裸帧写到本地磁盘调外部 C/CLI 二进制（如 `vmaf` / `ffmpeg`），每条流会凭空多出 `~8 秒` 的 CPU-PCIe 与磁盘 I/O 开销；
+  2. **多模型评测缓存打爆 52GB 宿主机内存**：Colab L4 标准机型仅有约 `52 GB` Host RAM，若把百级测试源序列无上限缓存在内存中，跑第 3–4 个模型时即触发宿主机 OOM 被内核强杀；同时 `vmaf` 每个子进程落盘临时裸流约占 `0.71 GB`，并发数盲目拉满会写爆 `/dev/shm`；
+  3. **增量覆盖包漏解压导致“静默退化为旧小子集”与旧缓存倒灌**：恢复多包分片时，若漏解压增量编码包（如 `test25_full24_encoded.tar`），评测脚本按存在性过滤会静默退化到旧的 76 条子集而不报错；若先拷最新 `.cache_*.json` 后解压旧 `.tar`，包内打包时的旧缓存反而会覆盖云盘上的最新缓存。
+- **跨项目准则**：
+  1. **像素/时域指标全留 GPU + 外部 CLI 走 `/dev/shm` 内存盘并严格限流**：
+     - 将 PSNR、边缘过冲、光流翘曲（`tOF`/`tLP`）全部改为 PyTorch GPU 张量批处理（实测单流提速 `> 3×`）；
+     - 必须调外部 CLI 工具（如 `libvmaf`）时，临时裸文件统一写入 `/dev/shm` 并在 `finally` 块立即 `unlink`；并发度按 **CPU 核数与 `/dev/shm` 容量双重封顶**：例如每个 worker 内部开 `--threads 2` 且占 `~0.7 GB` 内存盘时，设 `workers = min(nproc - 2, int(shm_free_gb * 0.6 / 0.75), 16)`。
+  2. **使用容量封顶的 LRU 懒加载缓存（`_BoundedLazyCache`）**：
+     - 跨多模型复用已解码参考序列时，封装带条目数或字节上限的 `OrderedDict` LRU 缓存（而非普通 `dict`），将常驻 Host RAM 严格控制在安全水位内。
+  3. **“先全量解包、最后覆盖 `.cache`、启动前硬断言样本数与权重 SHA-256”铁律**：
+     - 冷启动脚本必须**先解压全部 `.tar` 数据分片，最后一步再 `cp -f "$GDRIVE"/dataset/.cache_*.json`** 覆盖本地缓存；
+     - 在启动耗时主控流水线前，加入两道**硬断言（Assertion Gate）**：① 校验展开后的关键样本文件精确数量（如 `assert mp4_count == 1400`），严防静默退化到残缺子集；② 校验核心冻结权重的 SHA-256 与入库指纹表 100% 一致。
+
+### 经验 19：Colab 新版 Debian / Python 3.12–3.13 环境的「`sys.prefix` 权重路径漂移自愈」与「无头 EGL / OpenGL ES 着色器实机级校验」
+
+- **痛点根因**：
+  1. **Python 3.13 系统路径分叉**：Colab 升级至新版 Debian + Python 3.12/3.13 后，`sys.prefix` 指向 `/usr`，而 `pip install` 默认将第三方包及其附带的模型权重安装到 `/usr/local/lib/python3.13/dist-packages/<pkg>/`。部分学术开源包（典型如 `DISTS-pytorch`）在源码中硬编码 `os.path.join(sys.prefix, 'weights.pt')`（即去读不存在的 `/usr/weights.pt`），导致长流水线跑到最后一步感知指标时直接抛出 `FileNotFoundError` 崩溃；
+  2. **无 X11 桌面环境下的端侧图形着色器验证盲区**：Colab 容器没有物理显示器与 X11 Server，常规 OpenGL 窗口上下文初始化直接失败，容易误以为无法在云端验证移动端 Compute Shader。
+- **跨项目准则**：
+  1. **第三方学术包内置权重的启动前路径自愈（Auto-Link Guard）**：
+     - 引入依赖包内置权重的第三方指标库时，在入口初始化函数中通过 `Path(pkg.__file__).resolve().parent` 动态定位真实安装目录，若检测到 `sys.prefix` 预期路径缺失则自动软链或拷贝补齐，并在冷启动时做 1 次 `1×3×64×64` 冒烟前向校验：
+       ```python
+       import sys, shutil, pathlib, DISTS_pytorch
+       expected = pathlib.Path(sys.prefix) / "weights.pt"
+       actual = pathlib.Path(DISTS_pytorch.__file__).resolve().parent / "weights.pt"
+       if not expected.exists() and actual.exists():
+           try:
+               expected.symlink_to(actual)
+           except OSError:
+               shutil.copyfile(actual, expected)
+       ```
+  2. **利用 Headless EGL + OpenGL ES 3.2 在云端闭环着色器数值校验**：
+     - 在 Colab 容器中通过 `EGL_PLATFORM=surfaceless`（配合 `libegl1` / `libgles2` / `PyOpenGL`，硬件驱动或 Mesa `llvmpipe` 软件光栅）直接创建无窗口 OpenGL ES 3.2 上下文，绑定 `SSBO` 编译并运行真实 `.comp` Compute Shader，与 PyTorch `baked-FP16` 输出做逐像素 PSNR / 最大绝对误差比对，并将 `GL_RENDERER` 字符串诚实记入报告（明确区分软件光栅数值验证与真机硬件测速）。
+
+### 经验 20：重型外部基线的「单流预基准与 24h 时间盒剪枝（Time-Box Pruning）」及「小文件外部仓库直拉 + 纯 CPU 任务前置」
+
+- **痛点根因**：
+  1. **重型 SOTA 基线引发 >24h 算力黑洞**：论文对比常引入外部开源大模型（如多帧光流超分 `BasicVSR++`）。若不测单帧速度直接塞进 900 条流的评测循环，单模型在中端卡（L4）上耗时高达 **~39 小时**，远超 Colab 24h 硬上限，拖垮整条收官流水线；
+  2. **DriveFS 同步数千个外部小文件卡死**：将包含数千个几 KB 文本文件（如公开网络带宽轨迹库 `Real-world-bandwidth-traces`）的外部仓库放进云盘再用 `rsync` 恢复，会在 DriveFS FUSE 元数据遍历上卡死十余分钟；
+  3. **秒级纯 CPU 修正任务被多小时 GPU 队列阻塞**：把耗时仅 10–20 秒的纯 CPU 统计检验或仿真修正排在数小时 GPU 推理之后，一旦中途调参或中断会白等半天。
+- **跨项目准则**：
+  1. **全量开跑前必做单流 `batch=1` 预基准与 24h 时间盒剪枝**：
+     - 先在 1 条标准样本上实测所有待测外部模型的单帧耗时，推算 `总样本数 × 帧数 × 单帧耗时`；凡单卡预计耗时超过 **12 小时** 的超重型外部基线，主控脚本必须提供显式开关（如 `--skip-heavy-baseline`）默认跳过或仅在验证集/高算力卡（A100/PRO 6000）独占运行。
+  2. **海量小文件外部资产“云盘单包化”或“公网浅克隆直拉”**：
+     - 严禁通过 DriveFS 逐文件 `rsync` 含上千个小文件的外部代码/轨迹库；要么在云盘端存为单个 `.zip/.tar.gz` 解压，要么在冷启动脚本中直接从 GitHub 执行 `git clone --depth 1`（`< 5 秒` 拉齐到本地 NVMe）。
+  3. **CPU 与 GPU 任务物理拆解、纯 CPU 快任务前置落袋**：
+     - 将零 GPU 依赖的统计显著性检验（Bootstrap / Wilcoxon）、系统仿真（如 ABR 轨迹回放）拆为独立纯 CPU 脚本，在拉起长时 GPU 流水线**之前**优先跑完并提交 Git，实现“快产出先落袋、慢算力挂后台”。
 
 ---
 

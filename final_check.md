@@ -71,6 +71,11 @@ done
 - **Git**：`main @ 77bc9b1` 与 `origin/main` 一致；结项文档更新（README / jiaojie / final_check 等）另行提交。本地分支 `exp/inst2-v2 @ 7449280` 是第二实例的实验分支，**没有推送到远端**，按需决定是否保留。
 - **云盘**：同步守护进程、keepalive、分片同步守护进程均在运行，云盘根目录 `/content/drive/MyDrive/colab/video-chaofen`。
 
+### 2026-11-30（10/10 论文补充推理实验全收官核查）
+- **流水线与产物**：`EXP-INF-01` ～ `EXP-INF-10` 全部 10 项补充推理实验均已通过完备性校验（`reports/paper_inf/` 下 22 份 JSON 报告全部 `PASS` / `complete=True` / 含完整 9 方法，另有 `visual_crops/` 下 57 张高清局部对比与 `x-t` 时空切片 PNG）；`logs/master_pipeline.log` 已于 `2026-11-28 19:59:24 UTC` 正常输出 `[ALL DONE]`。
+- **数据与缓存**：云盘 `dataset/compact_shards/` 下 4 个推理评测分片（`v35_eval_encoded.tar`、`val_y_cache.tar`、`test25_eval_pack.tar`、`test25_full24_encoded.tar`）与 24 个 `dataset/.cache_*.json` 齐全。
+- **文档与运维脚本**：`README.md`、`agent-colab.md`（新增经验 17–20）、`COLAB_OPS.md`、`补实验清单_仅推理.md` 及 `colab_sync.sh` / `scripts/run_master_pipeline.sh` 四路云盘挂载探测已同步更新。
+
 ---
 
 ## 4. 待补充检查项
